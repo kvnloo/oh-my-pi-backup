@@ -11,6 +11,7 @@ import {
 	summarizeUsageResetCredits,
 	usageUnavailable,
 } from "../../session/usage-display";
+import { resolveUsageModelSelectors } from "../../utils/usage-display";
 import type { SlashCommandRuntime } from "../types";
 import { formatCodexUsageReportLabel, reportMatchesActiveAccount } from "./active-oauth-account";
 import { formatCoarseDuration, formatProviderName, renderAsciiBar } from "../../modes/view-model/chrome/format";
@@ -189,7 +190,11 @@ export async function buildUsageReportText(runtime: SlashCommandRuntime): Promis
 			const activeAccount = currentProvider
 				? runtime.session.modelRegistry.authStorage.oauth.identity(currentProvider, runtime.session.sessionId)
 				: undefined;
-			const usageModelSelectors = provider.getUsageReportingModelSelectors?.(reports) ?? [];
+			const usageModelSelectors = resolveUsageModelSelectors(
+				reports,
+				runtime.session.settings,
+				next => provider.getUsageReportingModelSelectors?.(next) ?? [],
+			);
 			const report = renderUsageReports(
 				reports,
 				Date.now(),
