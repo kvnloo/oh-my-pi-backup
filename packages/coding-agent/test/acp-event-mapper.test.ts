@@ -137,6 +137,7 @@ class ReplayTestSession {
 	setClientBridge = () => {};
 	setMcpServerInstructionsSource = () => {};
 	registerSessionChangeCallback = () => () => {};
+	holdStallReminderDelivery = (): Disposable => ({ [Symbol.dispose]() {} });
 	subscribe = () => () => {};
 	refreshMCPTools = async () => {};
 }
