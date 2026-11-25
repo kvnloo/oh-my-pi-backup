@@ -7711,8 +7711,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#commandController.handleToolsCommand();
 	}
 
-	handleContextCommand(): Promise<void> {
-		return this.#commandController.handleContextCommand();
+	handleContextCommand(showAll = false): Promise<void> {
+		return this.#commandController.handleContextCommand(showAll);
 	}
 
 	#vibeSessionTransitionBlocked(): boolean {
