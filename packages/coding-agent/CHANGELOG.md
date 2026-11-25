@@ -9,6 +9,12 @@
 - Threshold handoffs between turns can reuse the conversation's warm cache on providers that opt in with `"handoff-session": "live"` ([#23948](https://github.com/can1357/oh-my-pi/issues/23948)).
 - Extensions can use new rule directives without failing on omp versions that lack them, through `optionalRules` in `registerProvider` or a `pi.supportsCatalogRule(name)` check ([#23949](https://github.com/can1357/oh-my-pi/issues/23949)).
 - `sideTurnCache` can be set per model in `models.yml` and by extensions ([#23950](https://github.com/can1357/oh-my-pi/issues/23950)).
+- Added the "Thinking titles instead of summaries" setting (`thinkingTitles`), which shows what Claude is working on in the thinking block and the working line while it thinks.
+- Added Grok Voice 3.0 for `/live` calls on Stencil Cloud: set `live.model` to `xai/grok-voice-3.0`. It uses this machine's microphone and speaker, not a remote viewer's.
+- `generate_image` now works with only a Stencil login, using Grok Imagine Image 2.0 when no other image provider is available.
+- Mid-turn asides can be minimized to one line with `Alt+S` (`app.btw.fold`) or, in Tern, the minimize button. They also minimize on their own when you send another aside or the agent finishes its turn; a request passed to the agent stays visible
+- In Tern, `Alt+S` also minimizes a `/btw` note when it is newer than the latest aside
+- Added opt-in periodic stall assessments for the main agent, with todo changes, transcript-backed agent histories and active time that remain available after parked sessions are released, preserved transcript ownership when killed agents are revived, background job completions, non-owning service completion observations, and configurable idle waking (`stallReminders`, default interval: 60 minutes) ([#15078](https://github.com/can1357/oh-my-pi/pull/15078) by [@pedropaulovc](https://github.com/pedropaulovc)).
 
 ### Changed
 
