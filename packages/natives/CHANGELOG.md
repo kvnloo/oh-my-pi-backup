@@ -27,6 +27,7 @@
 - macOS background element clicks scroll a clipped element that offers scroll-into-view into view once, re-check it and click the confirmed point; AX messaging timeouts are capped by the call's remaining time.
 - `scroll` on X11 and Wayland treats `dx`/`dy` as pixels like Windows (one wheel notch per 100 px) instead of one notch per unit, and refuses scrolls over 27,300 px per axis
 - Windows takeover input stops with `UserIntervened` at the user's first key, click or pointer move, releasing anything it held, as on macOS and X11
+- Fixed Windows `computer` clicks on a WPF button behind other windows being refused or rerun in takeover: unless another window covers the point, the click runs the button's `Click` through its default action and leaves the window behind, as `press()` does ([#21900](https://github.com/can1357/oh-my-pi/pull/21900) by [@will-bogusz](https://github.com/will-bogusz))
 
 ## [19.6.0] - 2026-12-12
 
@@ -140,10 +141,6 @@
 - Fixed Windows WPF background scrolls partially applying oversized requests: either axis exceeding 273 steps after applying wheel settings now refuses before sending input, leaving the whole request to the real-wheel fallback ([#21893](https://github.com/can1357/oh-my-pi/pull/21893) by [@will-bogusz](https://github.com/will-bogusz))
 - Fixed shell `read -t` timing out partway through a regular file, where bash ignores the timeout and reads the whole line ([#21864](https://github.com/can1357/oh-my-pi/pull/21864) by [@itskaism](https://github.com/itskaism))
 - Fixed the macOS shell `open -R` exiting 0 without revealing the file in Finder ([#21871](https://github.com/can1357/oh-my-pi/issues/21871))
-
-### Fixed
-
-- Fixed Windows `computer` clicks on a WPF button behind other windows being refused or rerun in takeover: unless another window covers the point, the click runs the button's `Click` through its default action and leaves the window behind, as `press()` does
 
 ## [19.4.5] - 2026-12-05
 
