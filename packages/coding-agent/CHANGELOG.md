@@ -5,6 +5,7 @@
 ### Fixed
 
 - Dialogs that give their keys to a list or field inside them no longer stop responding when that part is redrawn, e.g. `/mcp add <name>` after picking a transport, or the Agent Hub transcript viewer after its agent goes away ([#22844](https://github.com/can1357/oh-my-pi/pull/22844) by [@JustasMasiulis](https://github.com/JustasMasiulis))
+- On Linux, the default `power.sleepPrevention: "idle"` now lets displays lock and power off during a turn while holding a `login1` `sleep` inhibitor that may also block manual suspend ([#21931](https://github.com/can1357/oh-my-pi/pull/21931) by [@ners](https://github.com/ners))
 
 ## [19.6.1] - 2026-12-14
 
