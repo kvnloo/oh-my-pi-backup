@@ -12,6 +12,7 @@
 - Each session now remembers its model preset by name: edits to that preset reach it, and `/modelpreset switch` changes the preset new sessions start on (`modelPreset`) instead of rewriting `modelRoles`. A preset's roles override `modelRoles` rather than replacing them: roles it leaves out come from config, a `null` role unsets one, and a `--config` file still wins. Assigning a role in `/models`, or changing a role or `defaultThinkingLevel` the preset sets through `/settings` or `cfg://`, while on a preset changes only that session until `/modelpreset save` writes it back, and resuming, forking or rewinding such a session warns that its edits are unsaved ([#22741](https://github.com/can1357/oh-my-pi/pull/22741) by [@JustasMasiulis](https://github.com/JustasMasiulis)).
 
 ### Fixed
+- Surfaced an isolated-task capture failure instead of reporting an empty delta when the committed-tree diff cannot be replayed ([#21697](https://github.com/can1357/oh-my-pi/pull/21697) by [@jchanghong023](https://github.com/jchanghong023)).
 
 - Switching model presets in one omp instance no longer changes the role models (and subagent models) of sessions running elsewhere, and resuming a session restores the preset it was on ([#22741](https://github.com/can1357/oh-my-pi/pull/22741) by [@JustasMasiulis](https://github.com/JustasMasiulis)).
 - A bash command that prints binary data such as a PNG to stdout no longer attaches tiny bogus `omp-image-*.png` images to its result ([#22744](https://github.com/can1357/oh-my-pi/issues/22744))
@@ -724,8 +725,6 @@
 - The ask card stays within a one- or two-row dock instead of drawing past the terminal, leaving the composer on screen ([#12398](https://github.com/can1357/oh-my-pi/issues/12398), [#21486](https://github.com/can1357/oh-my-pi/pull/21486) by [@JamieJ5926](https://github.com/JamieJ5926))
 - Memory recall and shutdown no longer hang indefinitely when the local embedding worker never finishes starting; the load fails after 15 minutes instead ([#12276](https://github.com/can1357/oh-my-pi/issues/12276), [#21552](https://github.com/can1357/oh-my-pi/pull/21552) by [@JamieJ5926](https://github.com/JamieJ5926)).
 - In RPC mode, a client that stops reading stdout can no longer fill the disk or keep the process from exiting: the output spool holds at most 128 MiB of undelivered output, and shutdown gives up on pending output after 30 seconds without progress, exiting with code `1` ([#21437](https://github.com/can1357/oh-my-pi/pull/21437) by [@Xytronix](https://github.com/Xytronix))
-- Fixed Node and Bun programs run from the bash tool in an interactive Windows session reporting `process.connected` as `true`, because they inherited omp's restart-supervisor IPC channel ([#21748](https://github.com/can1357/oh-my-pi/issues/21748))
-- Surfaced an isolated-task capture failure instead of reporting an empty delta when the committed-tree diff cannot be replayed ([#21697](https://github.com/can1357/oh-my-pi/pull/21697) by [@jchanghong023](https://github.com/jchanghong023)).
 
 ## [19.4.3] - 2026-12-04
 
