@@ -6,6 +6,7 @@
 
 - Added `thinkingTitles` to show short live titles of what Claude is working on instead of thinking summaries.
 - Image generation and editing now work through Stencil with `xai/grok-imagine-image-2.0` and `xai/grok-imagine-image`, with up to five reference images.
+- Added `/usage` and `omp usage` quota reporting and per-bucket credential ranking for `antigravity-cli` via `agy usage --json` ([#22159](https://github.com/can1357/oh-my-pi/pull/22159) by [@pedropaulovc](https://github.com/pedropaulovc))
 
 ### Changed
 
