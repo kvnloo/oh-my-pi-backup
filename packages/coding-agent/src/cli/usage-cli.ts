@@ -25,7 +25,8 @@ import {
 	usageSubscriptionPlan,
 } from "@oh-my-pi/pi-ai";
 import { AuthBrokerClient } from "@oh-my-pi/pi-ai/auth-broker";
-import { AuthBrokerError } from "@oh-my-pi/pi-ai/error";
+import { AuthBrokerError, AuthGatewayError } from "@oh-my-pi/pi-ai/error";
+import { fetchGatewayUsageReports } from "../session/gateway-usage";
 import { OAUTH_ORG_POLICY_BLOCK_SCOPE } from "@oh-my-pi/pi-ai/auth-storage";
 import type { ClientUsageClientSummary } from "@oh-my-pi/pi-ai/usage";
 import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
@@ -33,7 +34,7 @@ import { peakBuckets, sparkline } from "@oh-my-pi/pi-tui/term/painters/chart";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { errorMessage, formatDuration, formatNumber, getProjectDir, sanitizeText } from "@oh-my-pi/pi-utils";
 import chalk from "@oh-my-pi/pi-utils/chalk";
-import { ModelRegistry } from "../config/model-registry";
+import { type AuthGatewayEndpoint, ModelRegistry } from "../config/model-registry";
 import { isManagedMCPOAuthCredentialId } from "../mcp/oauth-flow";
 import { Settings } from "../config/settings";
 import { discoverAuthStorage, loadCliExtensionProviders } from "../sdk";
@@ -1197,6 +1198,21 @@ export function formatUsageHistory(
 	return lines.join("\n");
 }
 
+/** Reports from the auth gateways this install's pi-native providers ride; a failing gateway costs one stderr warning. */
+function fetchGatewayUsageReportsWithWarnings(modelRegistry: ModelRegistry): Promise<UsageReport[]> {
+	return fetchGatewayUsageReports(modelRegistry, (endpoint, error) => {
+		process.stderr.write(chalk.yellow(formatGatewayUsageFailure(endpoint, error)));
+	});
+}
+
+function formatGatewayUsageFailure(endpoint: AuthGatewayEndpoint, error: unknown): string {
+	const hint =
+		error instanceof AuthGatewayError && error.status === 403
+			? ' Give this client "usage": true in the gateway\'s clients file.'
+			: "";
+	return `Auth gateway ${endpoint.baseUrl} (${endpoint.providers.join(", ")}): usage unavailable: ${errorMessage(error)}.${hint}\n`;
+}
+
 /**
  * Load extension usage providers and refresh broker credentials, so usage
  * lookups see every provider and account the live session would.
@@ -1846,10 +1862,13 @@ export async function runUsageCommand(cmd: UsageCommandArgs): Promise<void> {
 			getAccountPolicy: (provider, identity) => authStorage.oauth.policy(provider, identity),
 		};
 		const modelRegistry = await loadUsageSources(cmd, settings, authStorage);
-		const reports =
-			(await authStorage.usage.reports({
+		const [localReports, gatewayReports] = await Promise.all([
+			authStorage.usage.reports({
 				baseUrlResolver: provider => modelRegistry.getProviderBaseUrl(provider),
-			})) ?? [];
+			}),
+			fetchGatewayUsageReportsWithWarnings(modelRegistry),
+		]);
+		const reports = [...(localReports ?? []), ...gatewayReports];
 		const storedAccounts = collectStoredAccounts(authStorage);
 		let accounts = selectReportableAccounts(
 			storedAccounts,
