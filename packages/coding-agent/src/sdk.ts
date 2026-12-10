@@ -440,6 +440,7 @@ import {
 	cfgToolsCommandInline,
 	cfgSessionToolGates,
 } from "./tools/settings";
+import { filterStalePlanModeContextMessages } from "./plan-mode/state";
 import { cfgToolsFormat } from "./session/context-settings";
 import { cfgAutolearnEnabled, cfgAutolearnMaxTurns } from "./autolearn/settings";
 import { cfgBrowserEnabled } from "./tools/browser/settings";
@@ -5253,7 +5254,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			const current = messages.some(isLegacyImageDescription)
 				? messages.filter(message => !isLegacyImageDescription(message))
 				: messages;
-			const withContext = await extensionRunner.emitContext(current, signal);
+			const withContext = filterStalePlanModeContextMessages(
+				await extensionRunner.emitContext(current, signal),
+				session?.getPlanModeState(),
+			);
 			return wrapSteeringForModel(withContext);
 		};
 		// Per-request provider-context transforms. Obfuscate FIRST so secrets are
