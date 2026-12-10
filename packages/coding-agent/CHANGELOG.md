@@ -5,6 +5,7 @@
 ### Added
 
 - Added `/design` mode for concise architecture-contract planning (with a `Design` status badge) and the `Approve and prewalk` plan-review handoff choice to stay on the planning model through `todo` and the first edit before switching to the execution model ([#22465](https://github.com/can1357/oh-my-pi/pull/22465) by [@asuffield](https://github.com/asuffield)).
+- Subagents can now inherit the parent session's live conversation prefix up to a tree-anchored entry (`inheritContext`) so forked subagents share the parent's prompt cache ([#22466](https://github.com/can1357/oh-my-pi/pull/22466) by [@asuffield](https://github.com/asuffield)).
 
 - `/precise` now auto-continues to measure or diagnose an anomaly the assistant reported but only guessed at
 
