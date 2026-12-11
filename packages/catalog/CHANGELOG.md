@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Gemini models on Google's APIs and Qwen Omni on vLLM and SGLang declare audio and video input; added the `video` input modality and per-second audio and video token rates ([#22540](https://github.com/can1357/oh-my-pi/pull/22540) by [@qt715](https://github.com/qt715))
+
 ### Fixed
 
 - Fixed HTTP 400 errors in side requests to the bundled `mistral-5-nano` and `mistral-5-flash` models when reasoning effort is set ([#23711](https://github.com/can1357/oh-my-pi/issues/23711)).
