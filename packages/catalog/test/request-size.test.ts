@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import {
 	resolveImageCountBudget,
+	resolveInlineAudioByteBudget,
+	resolveInlineMediaByteBudget,
 	resolveInlineImageByteBudget,
 	resolveRequestBodyByteLimit,
 } from "@oh-my-pi/pi-catalog/compat/request-size";
@@ -108,5 +111,33 @@ describe("inline-image-byte-budget", () => {
 		}
 		expect(codex("https://codex-proxy.example/backend-api")).toMatchObject({ official: false, bytes: undefined });
 		expect(codex("https://chatgpt.com/backend-api-proxy").official).toBe(false);
+	});
+});
+
+describe("inline-media-byte-budget", () => {
+	test("Google AI Ultra takes 90 MiB of audio and video per request; a host off its endpoint takes no rule", () => {
+		const ultra = getBundledModel("google-ai-ultra", "gemini-4-neon")!;
+		expect(resolveInlineMediaByteBudget(ultra, true)).toBe(94_371_840);
+		expect(resolveInlineMediaByteBudget(ultra, false)).toBeUndefined();
+		expect(resolveInlineMediaByteBudget(getBundledModel("google", "gemini-4-neon")!, true)).toBeUndefined();
+	});
+});
+
+describe("inline-audio-byte-budget", () => {
+	const audioBudget = (provider: string, api: Api, baseUrl: string, id: string) => {
+		const model = buildModel(
+			spec(api, provider, id, { baseUrl, reasoning: true, input: ["text", "audio"], contextWindow: 1_000_000 }),
+		);
+		return resolveInlineAudioByteBudget(model, configuredOfficial(model));
+	};
+
+	test("first-party OpenAI Responses takes 50 MiB audio data URLs; a proxy or another Responses host takes no rule", () => {
+		expect(audioBudget("openai", "openai-responses", "https://api.openai.com/v1", "gpt-6.3-astra")).toBe(52_428_800);
+		expect(
+			audioBudget("openai", "openai-responses", "https://llm-proxy.example/v1", "gpt-6.3-astra"),
+		).toBeUndefined();
+		expect(
+			audioBudget("openrouter", "openai-responses", "https://openrouter.ai/api/v1", "openai/gpt-6.3-astra"),
+		).toBe(undefined);
 	});
 });
