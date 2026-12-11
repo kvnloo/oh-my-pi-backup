@@ -5,6 +5,12 @@
 ### Added
 
 - The Fireworks Tier setting now also applies to Fireworks Nexus models that have a Priority lane ([#23851](https://github.com/can1357/oh-my-pi/pull/23851) by [@eggpeat](https://github.com/eggpeat)).
+- `models.yml` models can declare `video` input, and the new `stripAudioInput`, `stripVideoInput`, `openaiAudioFormats`, `openaiAudioInputFormat`, `openaiVideoInputFormat`, `useAudioInVideo`, `supportsResponsesAudioInput` and `supportsResponsesVideoInput` compat keys configure how hosts receive audio and video ([#22540](https://github.com/can1357/oh-my-pi/pull/22540) by [@qt715](https://github.com/qt715))
+
+### Changed
+
+- A custom model's explicit `input` list in `models.yml` now wins over the catalog's built-in modality rules for its model line ([#22540](https://github.com/can1357/oh-my-pi/pull/22540) by [@qt715](https://github.com/qt715))
+
 ### Fixed
 
 - `/usage` now shows how far a window past its limit is used (for example, `107% used` in red) instead of `0% free` or `100%`.
