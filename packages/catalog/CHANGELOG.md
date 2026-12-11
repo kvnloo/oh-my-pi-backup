@@ -2,14 +2,18 @@
 
 ## [Unreleased]
 
-### Removed
+### Added
 
-- Removed the `stripDeepseekSpecialTokens` compat flag (`strip-deepseek-special-tokens` rule axis); the DeepSeek reply scanner now drops those tokens on every host.
+- Gemini models on Google's APIs and Qwen Omni on vLLM and SGLang declare audio and video input; added the `video` input modality and per-second audio and video token rates ([#22540](https://github.com/can1357/oh-my-pi/pull/22540) by [@qt715](https://github.com/qt715))
 
 ### Changed
 
 - Qwen tool calls written as text are recovered on any provider that speaks Ollama's own API, including ones you define yourself.
 - The Ollama adapter takes its text tool-call grammar from the catalog rules (DeepSeek, Kimi, Qwen) and accepts `compat.streamMarkupHealingPattern`.
+
+### Removed
+
+- Removed the `stripDeepseekSpecialTokens` compat flag (`strip-deepseek-special-tokens` rule axis); the DeepSeek reply scanner now drops those tokens on every host.
 
 ## [19.8.1] - 2026-12-18
 
