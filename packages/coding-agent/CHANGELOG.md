@@ -11,6 +11,9 @@
 - Set `compat.uncachedInstructions: false` in `models.yml` for an OpenAI Responses proxy that rejects `developer` messages; GPT-6.2 and later then send system prompts in `instructions` ([#22716](https://github.com/can1357/oh-my-pi/pull/22716) by [@TatsukiMeng](https://github.com/TatsukiMeng))
 - See each turn's time, tokens and cost under the answer that ends it in the terminal UI too (`4.0s · 3K tok · $0.02 this turn`), the same line Tern shows.
 - Pick what usage lines show with `display.usage.items`: turn time, tokens and cost under a turn's last answer (the default), and each request's time, Δ, duration, input, output, cache, time to first token, speed and cost under it. Turn them all off with `display.usage.enabled`.
+- The terminal UI shows each turn's time, tokens and cost under the answer that ends it (`4.0s · 3K tok · $0.02 this turn`), the same line the native app shows
+- `display.usage.enabled` turns usage lines under replies on or off, and `display.usage.items` picks what they show: turn time, tokens and cost under a turn's last answer (the default), and per-request time, Δ, input, output, cache, time to first token and speed under each request. They replace `display.showTokenUsage` and `display.showTurnTime`, which migrate to the matching items
+- Custom model definitions in `models.yml` now accept `audio` and `video` input modalities without dropping them ([#22540](https://github.com/can1357/oh-my-pi/pull/22540) by [@qt715](https://github.com/qt715)).
 
 ### Changed
 
