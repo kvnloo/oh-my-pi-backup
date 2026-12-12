@@ -160,6 +160,7 @@ import {
 	splitPdfImageReadPath,
 } from "./read-pdf";
 import { ternShowsMedia } from "./tern-media";
+import { isGeminiFilesUploadEnabled } from "../blob-broker/settings";
 import { formatDimensionNote, resizeImage } from "../utils/image-resize";
 import {
 	VideoError,
@@ -1793,7 +1794,8 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 	}
 
 	#mediaCeilingBytes(): number {
-		return mediaCeilingBytesForModel(this.session.getActiveModel?.());
+		const allowGeminiFilesUpload = this.session.settings ? isGeminiFilesUploadEnabled(this.session.settings) : false;
+		return mediaCeilingBytesForModel(this.session.getActiveModel?.(), { allowGeminiFilesUpload });
 	}
 
 	/**
@@ -1858,7 +1860,9 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				.sourcePath(absolutePath)
 				.done();
 		}
-		const target = audioInputTargetForModel(activeModel);
+		const target = audioInputTargetForModel(activeModel, {
+			allowGeminiFilesUpload: this.session.settings ? isGeminiFilesUploadEnabled(this.session.settings) : false,
+		});
 		if (selector && meta.durationSec !== undefined && selector.startSec >= meta.durationSec) {
 			throw new ToolError(
 				`Audio range ':${selector.raw}' starts past end of '${resolvedDisplayPath}' (${meta.durationSec.toFixed(1)}s).`,
