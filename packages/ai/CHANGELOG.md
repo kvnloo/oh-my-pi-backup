@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Audio and video reach Gemini (Generative AI, Vertex and Interactions), OpenRouter and OpenAI-compatible Chat Completions hosts such as Qwen Omni on vLLM, instead of being replaced by placeholders ([#22567](https://github.com/can1357/oh-my-pi/pull/22567) by [@qt715](https://github.com/qt715))
+
 ### Changed
 
 - A DeepSeek tool call whose markup is malformed is now shown as a failed tool call naming the tool, instead of being stripped from the reply and followed by a retry message. With `StreamOptions.textToolCalls` off, every tool call written as text is reported that way and none runs.
