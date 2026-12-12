@@ -108,6 +108,8 @@ export type CompactionQueuedMessage = {
 	richText?: readonly RichTextPart[];
 	mode: "steer" | "followUp";
 	images?: ImageContent[];
+	audios?: AudioContent[];
+	audioLinks?: (string | undefined)[];
 };
 
 /**
@@ -121,6 +123,8 @@ export type YieldCompaction = ConversationPosition & {
 	richText?: readonly RichTextPart[];
 	images?: ImageContent[];
 	imageLinks?: (string | undefined)[];
+	audios?: AudioContent[];
+	audioLinks?: (string | undefined)[];
 	instructions?: string;
 	mode?: CompactMode;
 };
@@ -133,6 +137,7 @@ export type SubmittedUserInput = {
 	images?: ImageContent[];
 	imageLinks?: (string | undefined)[];
 	audios?: AudioContent[];
+	audioLinks?: (string | undefined)[];
 	customType?: string;
 	/** The `.`/`c` continue shortcut: dispatch through `session.resume()` instead of
 	 *  prompting with `text`, so no visible user turn is added. */
@@ -874,7 +879,12 @@ export interface InteractiveModeContext {
 		text: string,
 		mode: "steer" | "followUp",
 		images?: ImageContent[],
-		options?: { preserveDraft?: boolean; richText?: readonly RichTextPart[] },
+		options?: {
+			preserveDraft?: boolean;
+			richText?: readonly RichTextPart[];
+			audios?: AudioContent[];
+			audioLinks?: (string | undefined)[];
+		},
 	): void;
 	flushCompactionQueue(options?: { willRetry?: boolean }): Promise<void>;
 	/** Start the compaction queued for the next yield, if any; it runs once the session is idle. */
@@ -916,6 +926,7 @@ export interface InteractiveModeContext {
 			images?: ImageContent[];
 			imageLinks?: (string | undefined)[];
 			audios?: AudioContent[];
+			audioLinks?: (string | undefined)[];
 			customType?: string;
 			display?: boolean;
 			streamingBehavior?: "steer" | "followUp";
@@ -1157,10 +1168,15 @@ export interface InteractiveModeContext {
 	 */
 	handleQueueCommand(
 		message: string,
-		detached?: Pick<SubmittedUserInput, "text" | "richText" | "images" | "imageLinks">,
+		detached?: Pick<SubmittedUserInput, "text" | "richText" | "images" | "imageLinks" | "audios" | "audioLinks">,
 	): Promise<void>;
 	/** `title` heads the side question instead of its text, e.g. a side file command's `/sitrep the migration`. */
-	handleBtwCommand(question: string, images?: ImageContent[], title?: string): Promise<boolean>;
+	handleBtwCommand(
+		question: string,
+		images?: ImageContent[],
+		title?: string,
+		audios?: AudioContent[],
+	): Promise<boolean>;
 	handleTanCommand(work: string, images?: ImageContent[]): Promise<boolean>;
 	hasActiveBtw(): boolean;
 	handleBtwEscape(): boolean;
@@ -1173,7 +1189,7 @@ export interface InteractiveModeContext {
 	/** The composer talks to a `/btw` note (Tern): plain drafts go to its topic as follow-ups. */
 	readonly isBtwFocused: boolean;
 	/** Sends a draft to the focused `/btw` note's topic; false when no follow-up started. */
-	submitBtwFollowUp(question: string, images?: ImageContent[]): Promise<boolean>;
+	submitBtwFollowUp(question: string, images?: ImageContent[], audios?: AudioContent[]): Promise<boolean>;
 	/** The `/tan` tangent the composer talks to (Tern): plain drafts go to it as the user's messages. */
 	readonly tangentFocus: string | undefined;
 	/** Sends a draft to the tangent the composer talks to; its reply lands as a card. */
@@ -1197,6 +1213,7 @@ export interface InteractiveModeContext {
 		leafId: string,
 		sessionId: string,
 		images?: ImageContent[],
+		audios?: AudioContent[],
 	): Promise<void>;
 	handleOmfgCommand(complaint: string): Promise<void>;
 	hasActiveOmfg(): boolean;

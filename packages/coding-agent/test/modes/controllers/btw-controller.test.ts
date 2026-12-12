@@ -758,6 +758,7 @@ describe("BtwController", () => {
 			"leaf-1",
 			"session-1",
 			[screenshot],
+			undefined,
 		);
 	});
 
