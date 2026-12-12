@@ -1717,7 +1717,8 @@ function isResponsesPromptCacheableContentBlock(block: unknown): block is Respon
 		block.type === "input_text" ||
 		block.type === "input_image" ||
 		block.type === "input_file" ||
-		block.type === "input_audio"
+		block.type === "input_audio" ||
+		block.type === "input_video"
 	);
 }
 
