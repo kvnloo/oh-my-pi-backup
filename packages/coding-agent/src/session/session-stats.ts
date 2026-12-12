@@ -20,6 +20,7 @@ import {
 	type NonMessageTokenSource,
 } from "./context-usage";
 import type { ContextUsageBreakdown, SessionStats } from "./agent-session-types";
+import { withVideoReferences } from "./messages";
 import { getLatestCompactionEntry } from "./session-context";
 import type { SessionEntry } from "./session-entries";
 import type { SessionManager } from "./session-manager";
@@ -309,7 +310,9 @@ export class SessionStatsTracker {
 		let usedTokens = 0;
 		let anchored = false;
 		const pendingTokens =
-			pendingMessages && pendingMessages.length > 0 ? tokenizer.countMessages(pendingMessages) : 0;
+			pendingMessages && pendingMessages.length > 0
+				? tokenizer.countMessages(withVideoReferences(pendingMessages))
+				: 0;
 		const pending = this.#pendingContextSnapshot;
 
 		let anchorEntry: SessionMessageEntry | undefined;

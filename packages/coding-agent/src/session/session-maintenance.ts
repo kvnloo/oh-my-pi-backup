@@ -141,6 +141,7 @@ import {
 	isUserAuthoredMessage,
 	replaceLiveMessages,
 	type CustomMessage,
+	withVideoReferences,
 } from "./messages";
 import { type CompletionJournal, journalCompletion } from "./model-usage-journal";
 import { isTerminalTextAssistantAnswer, queuedSubmissionQuery } from "./queued-messages";
@@ -3435,8 +3436,8 @@ export class SessionMaintenance {
 		const opts = { excludeEncryptedReasoning: true } as const;
 		return (
 			computeNonMessageTokens(this.#host.nonMessageTokenSource(), tokenizer, this.#host.settings.revision) +
-			tokenizer.countMessages(messages, opts) +
-			tokenizer.countMessages(pendingMessages, opts)
+			tokenizer.countMessages(withVideoReferences(messages), opts) +
+			tokenizer.countMessages(withVideoReferences(pendingMessages), opts)
 		);
 	}
 
@@ -3747,7 +3748,9 @@ export class SessionMaintenance {
 			autoContinue: false,
 			suppressContinuation: true,
 			triggerContextTokens: contextTokens,
-			pendingContextTokens: this.#tokenizer.countMessages(messages, { excludeEncryptedReasoning: true }),
+			pendingContextTokens: this.#tokenizer.countMessages(withVideoReferences(messages), {
+				excludeEncryptedReasoning: true,
+			}),
 			preparedContextTokens: this.#estimateStoredContextTokens(),
 			phase: "pre_turn",
 		});

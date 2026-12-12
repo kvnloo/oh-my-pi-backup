@@ -9,10 +9,11 @@
  * budget ship verbatim without ffmpeg; anything else is stream-copied or transcoded via
  * system ffmpeg to a format the API accepts.
  */
+import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { AudioContent, Context, Message, Model, UserContentBlock } from "@oh-my-pi/pi-ai";
-import { audioFormatFromMime } from "@oh-my-pi/pi-ai/providers/openai-shared";
-import { sendsAudioInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
+import type { AudioContent, Context, Message, Model, UserContentBlock, VideoDataContent } from "@oh-my-pi/pi-ai";
+import { audioFormatFromMime, modelSupportsVideoRead } from "@oh-my-pi/pi-ai/providers/openai-shared";
+import { sendsAudioInputOnWire, sendsVideoInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
 import { logger } from "@oh-my-pi/pi-utils";
 import { LRUCache } from "@oh-my-pi/pi-utils/lru";
 import { TempDir } from "@oh-my-pi/pi-utils/temp";
@@ -25,6 +26,7 @@ import {
 	isNativeResponsesAudioMime,
 } from "./audio-preview";
 import { isOfficialGeminiModel } from "./gemini-endpoint";
+import { type MediaFileSession, resolveSessionMediaPath } from "./media-file";
 import {
 	findMediaBinary,
 	formatByteSize,
@@ -32,10 +34,16 @@ import {
 	inlineAudioEncodedBudgetForModel,
 	inlineMediaRequestBudgetForModel,
 	MAX_GEMINI_MEDIA_UPLOAD_BYTES,
+	isDirectNativeVideoMime,
 	omittedInlineMedia,
+	mediaCeilingBytesForModel,
 	parseMediaTimeRange,
+	probeVideo,
+	remuxVideoToMp4Buffer,
 	runFfmpeg,
 	VideoError,
+	VIDEO_REENCODE_DESCRIPTION,
+	videoMimeForPath,
 	waitForMediaProcess,
 } from "./video";
 
@@ -164,9 +172,14 @@ const EMPTY_AUDIO_METADATA: AudioMetadata = {
 	formatName: undefined,
 };
 
+/** Base64 characters `byteLength` bytes take. */
+function base64Length(byteLength: number): number {
+	return 4 * Math.ceil(byteLength / 3);
+}
+
 /** Exact UTF-8 length of `data:<mime>;base64,<base64>` for a payload of `byteLength` raw bytes. */
 export function inlineDataUrlLength(mimeType: string, byteLength: number): number {
-	return `data:${mimeType};base64,`.length + 4 * Math.ceil(byteLength / 3);
+	return `data:${mimeType};base64,`.length + base64Length(byteLength);
 }
 
 /**
@@ -767,6 +780,8 @@ interface MediaConversion {
 	readonly kind: "audio" | "video";
 	/** Identifies the source bytes and the form wanted. */
 	readonly key: string;
+	/** Base64 length of the result, when it is known without converting. */
+	readonly size?: number;
 	/** The blocks to send in its place; rejects when the source cannot be converted. */
 	readonly convert: () => Promise<readonly UserContentBlock[]>;
 }
@@ -784,7 +799,7 @@ function inlineMediaChars(blocks: readonly UserContentBlock[]): number {
  * the next request finds everything again however long the history is.
  */
 const convertedMedia = new LRUCache<string, readonly UserContentBlock[]>({
-	maxSize: MAX_INLINE_AUDIO_DATA_URL_BYTES,
+	maxSize: base64Length(MAX_GEMINI_MEDIA_UPLOAD_BYTES),
 	sizeCalculation: blocks => Math.max(1, inlineMediaChars(blocks)),
 });
 
@@ -797,7 +812,7 @@ const convertedMediaSizes = new LRUCache<string, number>({ max: 1024, ttl: 10 * 
 
 /** Base64 length `conversion` comes to, 0 when it is known to fail, undefined until it ran. */
 function knownConversionSize(conversion: MediaConversion): number | undefined {
-	return convertedMediaSizes.get(conversion.key);
+	return convertedMediaSizes.get(conversion.key) ?? conversion.size;
 }
 
 /** Converts one block within `room` base64 characters: its blocks, `"over-budget"`, or `null` when it cannot be converted. */
@@ -879,10 +894,73 @@ function audioConversion(
 	};
 }
 
+/** The file behind a video reference, as the model takes it; undefined when no file backs the reference. */
+async function videoConversion(
+	part: UserContentBlock,
+	rawCeiling: number,
+	signal: AbortSignal | undefined,
+	options: NormalizeProviderMediaOptions | undefined,
+): Promise<MediaConversion | undefined> {
+	if (part.type !== "video") return undefined;
+	const resolvedPath = resolveSessionMediaPath(part.sourcePath, options?.sessionManager);
+	if (!resolvedPath) return undefined;
+	const stat = await fs.stat(resolvedPath, { bigint: true }).catch(() => undefined);
+	if (!stat) return undefined;
+	const sourceMime = part.mimeType || videoMimeForPath(resolvedPath) || "video/mp4";
+	const direct = isDirectNativeVideoMime(sourceMime) && stat.size <= rawCeiling;
+	return {
+		kind: "video",
+		// Size and millisecond times alone would serve the old bytes of a file replaced in place.
+		key: `video:${resolvedPath}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${rawCeiling}:${sourceMime}`,
+		...(direct ? { size: base64Length(Number(stat.size)) } : {}),
+		convert: async () => {
+			const remuxed = direct ? undefined : await remuxVideoToMp4Buffer(resolvedPath, rawCeiling, signal);
+			const metadata = part.metadata;
+			const probed = metadata?.durationSeconds
+				? undefined
+				: await probeVideo(resolvedPath, signal).catch(error => {
+						if (signal?.aborted) throw error;
+						return undefined;
+					});
+			const durationSeconds = metadata?.durationSeconds ?? probed?.durationSec;
+			const width = metadata?.width ?? probed?.width;
+			const height = metadata?.height ?? probed?.height;
+			const hasAudio = metadata?.hasAudio ?? (probed ? probed.audioCodec !== undefined : undefined);
+			// Neither a source path nor a preview: the block is built after secrets are redacted and blocked images
+			// are dropped, and it outlives a change of either setting.
+			const video: VideoDataContent = {
+				type: "video_data",
+				data: (remuxed?.buffer ?? (await Bun.file(resolvedPath).bytes())).toBase64(),
+				mimeType: remuxed?.mimeType ?? sourceMime,
+				...(durationSeconds !== undefined ? { durationSeconds } : {}),
+				...(width !== undefined ? { width } : {}),
+				...(height !== undefined ? { height } : {}),
+				...(hasAudio !== undefined ? { hasAudio } : {}),
+			};
+			if (!remuxed?.reencoded) return [video];
+			const limit = formatByteSize(rawCeiling);
+			return [
+				{
+					type: "text",
+					text: `Note: this video was ${VIDEO_REENCODE_DESCRIPTION} to fit the ${limit} video input limit.`,
+				},
+				video,
+			];
+		},
+	};
+}
+
 /** The content of a message that carries media to the model. */
 function mediaContent(message: Message): readonly UserContentBlock[] | undefined {
 	if (message.role !== "user" && message.role !== "developer" && message.role !== "toolResult") return undefined;
 	return Array.isArray(message.content) ? message.content : undefined;
+}
+
+export interface NormalizeProviderMediaOptions {
+	sessionManager?: Partial<MediaFileSession>;
+	allowGeminiFilesUpload?: boolean;
+	/** Step the oldest media is dropped in, as a percent of the budget (`images.evictionStep`). */
+	readonly evictionStepPercent?: number;
 }
 
 /**
@@ -912,28 +990,40 @@ function requestAudioTarget(model: Model): AudioInputTarget | undefined {
 
 /**
  * Transcode outbound `audio` blocks when a model's `compat.openaiAudioFormats`
- * declares a narrower list of accepted input_audio formats (e.g. `wav`, `mp3`).
- * Media past the request's inline budget is replaced by a note, oldest first,
- * without being converted.
+ * declares a narrower list of accepted input_audio formats (e.g. `wav`, `mp3`),
+ * and load `video` references into `video_data` blocks for models that take
+ * native video but have no client-side `video_read`. A reference whose video
+ * cannot be sent stays, and providers send its preview.
+ *
+ * Media past the request's budget is replaced by a note, oldest first, without
+ * being converted.
  */
 export async function normalizeProviderContextMediaForModel(
 	context: Context,
 	model: Model,
 	signal?: AbortSignal,
-	evictionStepPercent?: number,
+	options?: NormalizeProviderMediaOptions,
 ): Promise<Context> {
-	const target = requestAudioTarget(model);
-	if (!target) return context;
+	const audioTarget = requestAudioTarget(model);
+	const loadsVideo = sendsVideoInputOnWire(model) && !modelSupportsVideoRead(model);
+	if (!audioTarget && !loadsVideo) return context;
+
+	const videoCeiling = mediaCeilingBytesForModel(model, {
+		allowGeminiFilesUpload: options?.allowGeminiFilesUpload,
+	});
 	const replacements = new Map<UserContentBlock, readonly UserContentBlock[]>();
-	let room = inlineMediaRequestBudgetForModel(model);
+	// Videos over the inline limit are uploaded, so then the upload limit bounds what one request loads.
+	let room = Math.max(inlineMediaRequestBudgetForModel(model), loadsVideo ? base64Length(videoCeiling) : 0);
 	const conversions: { part: UserContentBlock; conversion: MediaConversion }[] = [];
 	for (const message of context.messages) {
 		for (const part of mediaContent(message) ?? []) {
-			const conversion = audioConversion(part, target, signal);
+			const conversion =
+				(audioTarget && audioConversion(part, audioTarget, signal)) ??
+				(loadsVideo ? await videoConversion(part, videoCeiling, signal, options) : undefined);
 			if (conversion) conversions.push({ part, conversion });
 		}
 	}
-	const dropped = steppedMediaDrops(conversions, room, evictionStepPercent);
+	const dropped = steppedMediaDrops(conversions, room, options?.evictionStepPercent);
 	for (let index = conversions.length - 1; index >= 0; index--) {
 		const { part, conversion } = conversions[index]!;
 		const blocks = index < dropped ? "over-budget" : await convertMedia(conversion, room, signal);
