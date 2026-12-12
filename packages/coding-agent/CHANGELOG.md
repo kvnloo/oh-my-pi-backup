@@ -23,6 +23,8 @@
 - `/refresh` applies edits to `SYSTEM.md`, `SYSTEM_TEMPLATE.md`, `APPEND_SYSTEM.md`, the files passed to `--system-prompt`, `--system-prompt-template` and `--append-system-prompt`, skills, task agents, custom commands, plugins, and (in the TUI) MCP servers; previously it kept the prompt files read at launch and left the rest to `/reload-plugins`. A malformed discovered `SYSTEM_TEMPLATE.md` now warns and uses the bundled prompt instead of failing startup. A `--system-prompt` or `--append-system-prompt` path omp cannot inspect (for example, permission denied) now fails startup instead of being sent as literal prompt text.
 - `/reload-plugins` and `/refresh` reload skills and custom commands in print mode; previously they did nothing there.
 - `models.yml` models can declare `video` input, and the new `stripAudioInput`, `stripVideoInput`, `openaiAudioFormats`, `openaiAudioInputFormat`, `openaiVideoInputFormat`, `useAudioInVideo`, `supportsResponsesAudioInput` and `supportsResponsesVideoInput` compat keys configure how hosts receive audio and video ([#22540](https://github.com/can1357/oh-my-pi/pull/22540) by [@qt715](https://github.com/qt715))
+- `read` sends video, and audio to Gemini, OpenRouter and OpenAI-compatible hosts, natively to models that accept it; `path:start-end` reads a clip, and audio is converted to a format the model accepts ([#22568](https://github.com/can1357/oh-my-pi/pull/22568) by [@qt715](https://github.com/qt715))
+- Inline audio and video that would push a request past the provider's limit is dropped oldest first, with a note telling the model how to read it again ([#22568](https://github.com/can1357/oh-my-pi/pull/22568) by [@qt715](https://github.com/qt715))
 
 ### Changed
 
