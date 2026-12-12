@@ -142,7 +142,7 @@ async function ask(options: AskOptions = {}) {
 	const ctx = makeCtx(session, options.settings);
 	if (options.native) setNative(ctx.shell, true);
 	const controller = track(new BtwController(ctx));
-	await controller.start(options.question ?? "Question?", options.images);
+	await controller.start(options.question ?? "Question?", { images: options.images });
 	await drain();
 	return { ctx, controller, turn, session };
 }
@@ -279,7 +279,7 @@ describe("BtwController", () => {
 		const ctx = makeCtx(fakeSession(answering()));
 		await using ui = await nativeShell(ctx.shell);
 		const controller = track(new BtwController(ctx));
-		await controller.start(imageQuestion, [picture]);
+		await controller.start(imageQuestion, { images: [picture] });
 		await drain();
 		const note = noteIn(ctx.shell);
 		expect(note.text()).toMatch(/Explain .*#1 please/);
@@ -294,7 +294,7 @@ describe("BtwController", () => {
 		const ctx = makeCtx(fakeSession(answering()), { "terminal.showImages": false });
 		await using ui = await nativeShell(ctx.shell);
 		const controller = track(new BtwController(ctx));
-		await controller.start(imageQuestion, [picture]);
+		await controller.start(imageQuestion, { images: [picture] });
 		await drain();
 		expect(noteIn(ctx.shell).text()).toMatch(/Explain .*#1 please/);
 		expect(() => ui.node("image")).toThrow("No image");
@@ -313,7 +313,7 @@ describe("BtwController", () => {
 		await drain();
 		const note = noteIn(ctx.shell);
 		note.press("btw-focus");
-		expect(await controller.submitFollowUp("Compare [Image #1]", [picture])).toBe(true);
+		expect(await controller.submitFollowUp("Compare [Image #1]", { images: [picture] })).toBe(true);
 		await drain();
 
 		const checkTurns = (role: string) => {
@@ -757,7 +757,7 @@ describe("BtwController", () => {
 			},
 			"leaf-1",
 			"session-1",
-			[screenshot],
+			{ images: [screenshot], audios: undefined },
 		);
 	});
 
