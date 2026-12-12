@@ -5,6 +5,7 @@
 ### Fixed
 
 - Fixed sign-in and checkout popups leaving a saved "omp" tab group behind after they close ([#24065](https://github.com/can1357/oh-my-pi/pull/24065) by [@jorgoose](https://github.com/jorgoose)).
+- Restoring queued prompts in the browser panel says when audio or video attachments could not be handed back, instead of dropping them silently ([#22571](https://github.com/can1357/oh-my-pi/pull/22571) by [@qt715](https://github.com/qt715))
 
 ## [19.8.7] - 2026-12-21
 
