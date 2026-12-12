@@ -71,7 +71,6 @@ import {
 import { convertMessageToLlm } from "@oh-my-pi/pi-agent-core/compaction/messages";
 import type {
 	AssistantMessage,
-	ImageContent,
 	Message,
 	Model,
 	TextContent,
@@ -80,6 +79,8 @@ import type {
 	VideoDataContent,
 	VideoReferenceContent,
 } from "@oh-my-pi/pi-ai";
+import { modelSupportsVideoRead } from "@oh-my-pi/pi-ai/providers/openai-shared";
+import { sendsVideoInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
 import { copyPerCallContextMessage, copySideRequestStart } from "@oh-my-pi/pi-ai/utils/block-symbols";
 import { isRecord, logger, prompt } from "@oh-my-pi/pi-utils";
 import { COLLAB_PROMPT_MESSAGE_TYPE, type RichText } from "@oh-my-pi/pi-wire";
@@ -798,16 +799,6 @@ function getArrayContentText(content: UserContentBlock[]): string {
 	return textParts === undefined ? (firstText ?? "") : textParts.join("\n");
 }
 
-function getArrayContentImages(content: UserContentBlock[]): ImageContent[] {
-	let images: ImageContent[] | undefined;
-	for (const part of content) {
-		if (part.type !== "image") continue;
-		if (images === undefined) images = [];
-		images.push(part);
-	}
-	return images ?? [];
-}
-
 const richSteeringEnvelopes = new WeakSet<UserMessage>();
 
 function wrapSteeringUserMessage(message: SteeringUserMessage): UserMessage {
@@ -1110,7 +1101,7 @@ export function sanitizeRehydratedOpenAIResponsesAssistantMessage(message: Assis
 	};
 }
 
-function customMessageContentToLlmContent(content: CustomMessage["content"]): (TextContent | ImageContent)[] {
+function customMessageContentToLlmContent(content: CustomMessage["content"]): UserContentBlock[] {
 	return typeof content === "string" ? [{ type: "text", text: content }] : content;
 }
 
@@ -1147,25 +1138,26 @@ export function projectSkillPromptText(
 	return model === undefined ? text : richTextToLlmText(model, { obfuscator });
 }
 
-function convertImageBearingCustomMessage(message: CustomMessage | HookMessage): Message[] | undefined {
-	if (!isCustomMessageContent(message.content)) return undefined;
-	if (typeof message.content === "string") return undefined;
-	const textBlocks = message.content.filter((content): content is TextContent => content.type === "text");
-	const imageBlocks = message.content.filter((content): content is ImageContent => content.type === "image");
-	if (imageBlocks.length === 0) return undefined;
+/** Splits a custom message that carries media: its text keeps developer authority, its media goes as user content. */
+function convertMediaBearingCustomMessage(message: CustomMessage | HookMessage): Message[] | undefined {
+	if (!isCustomMessageContent(message.content) || typeof message.content === "string") return undefined;
+	const text = message.content.filter((block): block is TextContent => block.type === "text");
+	const media = message.content.filter(block => block.type !== "text");
+	if (media.length === 0) return undefined;
 
 	const converted: Message[] = [];
-	if (textBlocks.length > 0) {
+	if (text.length > 0) {
 		converted.push({
 			role: "developer",
-			content: textBlocks,
+			content: text,
 			attribution: message.attribution,
 			timestamp: message.timestamp,
 		});
 	}
+	const label = media.every(block => block.type === "image") ? "Images" : "Media";
 	converted.push({
 		role: "user",
-		content: [{ type: "text", text: `Images attached to ${message.customType}.` }, ...imageBlocks],
+		content: [{ type: "text", text: `${label} attached to ${message.customType}.` }, ...media],
 		attribution: message.attribution,
 		timestamp: message.timestamp,
 	});
@@ -1210,7 +1202,7 @@ interface ConvertArrayMemo {
 	generation: number;
 	projection?: object;
 	includeInterruptedThinking: boolean;
-	supportsVideoRead: boolean;
+	projectsVideoReferences: boolean;
 	length: number;
 	output: Message[];
 	tail: AgentMessage | undefined;
@@ -1333,7 +1325,7 @@ function convertOne(m: AgentMessage, interruptedNext: boolean, obfuscator?: Secr
 			const ircIncoming = m.customType === "irc:incoming";
 			if (ircIncoming || isUserInvokedSkillPrompt(m)) {
 				const details = ircIncoming ? undefined : (m as CustomMessage<SkillPromptDetails>).details;
-				let content: (TextContent | ImageContent)[];
+				let content: UserContentBlock[];
 				if (
 					details &&
 					(details.argsRichText !== undefined || details.bodyRichText !== undefined || details.steering)
@@ -1342,7 +1334,9 @@ function convertOne(m: AgentMessage, interruptedNext: boolean, obfuscator?: Secr
 					// Queue identity and original draft stay intact until after atom projection.
 					const text = details.steering && projected ? renderSteeringEnvelope(projected) : projected;
 					content = [{ type: "text", text }];
-					if (typeof m.content !== "string") content.push(...getArrayContentImages(m.content));
+					if (typeof m.content !== "string") {
+						content.push(...m.content.filter(block => block.type !== "text"));
+					}
 				} else {
 					content = customMessageContentToLlmContent(m.content);
 				}
@@ -1368,14 +1362,14 @@ function convertOne(m: AgentMessage, interruptedNext: boolean, obfuscator?: Secr
 				});
 				return converted ? [converted] : [];
 			}
-			const split = convertImageBearingCustomMessage(m);
+			const split = convertMediaBearingCustomMessage(m);
 			if (split) return split;
 			const converted = convertMessageToLlm(m);
 			return converted ? [converted] : [];
 		}
 		case "hookMessage": {
 			if (!isCustomMessageContent(m.content)) return [];
-			const split = convertImageBearingCustomMessage(m);
+			const split = convertMediaBearingCustomMessage(m);
 			if (split) return split;
 			const converted = convertMessageToLlm(m);
 			return converted ? [converted] : [];
@@ -1496,6 +1490,7 @@ interface VideoAttachmentMeta {
 	readonly videoId: string;
 	readonly sourcePath: string;
 	readonly mimeType: string;
+	readonly metadata?: VideoReferenceContent["metadata"];
 }
 
 /** Collect `video-attachment` companion notices immediately preceding `messages[userIndex]`. */
@@ -1519,39 +1514,89 @@ function precedingVideoAttachments(
 				const keptPath = typeof prev.details.keptPath === "string" ? prev.details.keptPath : undefined;
 				const mimeType = typeof prev.details.mimeType === "string" ? prev.details.mimeType : "video/mp4";
 				byImageIndex ??= new Map();
-				byImageIndex.set(idx, { index: idx, videoId, sourcePath: keptPath ?? pathValue, mimeType });
+				const metadata = isRecord(prev.details.videoMetadata)
+					? (prev.details.videoMetadata as VideoReferenceContent["metadata"])
+					: undefined;
+				byImageIndex.set(idx, {
+					index: idx,
+					videoId,
+					sourcePath: keptPath ?? pathValue,
+					mimeType,
+					...(metadata ? { metadata } : {}),
+				});
 			}
 		}
 	}
 	return byImageIndex;
 }
 
-/** Project contact-sheet preview images into native `VideoContent` blocks when the model supports `video_read`. */
+/** `content` with the contact sheet of each attached video replaced by a reference to the video; undefined when it has none. */
+function withVideoBlocks(
+	content: readonly UserContentBlock[],
+	attachments: ReadonlyMap<number, VideoAttachmentMeta>,
+): UserContentBlock[] | undefined {
+	let imageOrdinal = 0;
+	let changed = false;
+	const projected = content.map((block): UserContentBlock => {
+		if (block.type !== "image") return block;
+		imageOrdinal++;
+		const meta = attachments.get(imageOrdinal);
+		if (!meta) return block;
+		changed = true;
+		return {
+			type: "video",
+			videoId: meta.videoId,
+			sourcePath: meta.sourcePath,
+			mimeType: meta.mimeType,
+			preview: block,
+			...(meta.metadata ? { metadata: meta.metadata } : {}),
+		};
+	});
+	return changed ? projected : undefined;
+}
+
+/** Project contact-sheet preview images into `video` references for models that take the video itself. */
 function projectUserVideoReferences(
 	fragment: Message[],
 	attachments: ReadonlyMap<number, VideoAttachmentMeta>,
 ): Message[] {
 	return fragment.map(msg => {
 		if (msg.role !== "user" || !Array.isArray(msg.content)) return msg;
-		let imageOrdinal = 0;
-		let changed = false;
-		const content: UserContentBlock[] = msg.content.map(block => {
-			if (block.type !== "image") return block;
-			imageOrdinal++;
-			const meta = attachments.get(imageOrdinal);
-			if (!meta) return block;
-			changed = true;
-			const video: VideoReferenceContent = {
-				type: "video",
-				videoId: meta.videoId,
-				sourcePath: meta.sourcePath,
-				mimeType: meta.mimeType,
-				preview: block,
-			};
-			return video;
-		});
-		return changed ? { ...msg, content } : msg;
+		const content = withVideoBlocks(msg.content, attachments);
+		return content ? { ...msg, content } : msg;
 	});
+}
+
+/** Whether `message` is a prompt whose attachments have companions: typed by the user, or a skill they invoked. */
+function isAttachmentPrompt(message: AgentMessage): message is UserMessage | CustomMessage {
+	return message.role === "user" || (message.role === "custom" && isUserInvokedSkillPrompt(message));
+}
+
+/** Projections by stored prompt, so that repeated counts hit the tokenizer's per-message cache. */
+const videoPrompts = new WeakMap<AgentMessage, { companion: AgentMessage; projected: AgentMessage }>();
+
+/**
+ * `messages` with every attached video as the `video` reference a request carries in place of its contact sheet, for
+ * counting tokens: the tokenizer prices a reference by what its model is sent for it. The same array without videos.
+ */
+export function withVideoReferences(messages: AgentMessage[]): AgentMessage[] {
+	let out: AgentMessage[] | undefined;
+	for (let index = 1; index < messages.length; index++) {
+		const message = messages[index]!;
+		if (!isAttachmentPrompt(message) || typeof message.content === "string") continue;
+		const companion = messages[index - 1]!;
+		let entry = videoPrompts.get(message);
+		if (entry?.companion !== companion) {
+			const attachments = precedingVideoAttachments(messages, index);
+			const content = attachments && withVideoBlocks(message.content, attachments);
+			if (!content) continue;
+			entry = { companion, projected: { ...message, content } as AgentMessage };
+			videoPrompts.set(message, entry);
+		}
+		out ??= messages.slice();
+		out[index] = entry!.projected;
+	}
+	return out ?? messages;
 }
 
 function convertMessageAt(
@@ -1560,7 +1605,7 @@ function convertMessageAt(
 	includeInterruptedThinking: boolean,
 	voice: VoiceScope,
 	convert: (m: AgentMessage, interruptedNext: boolean) => Message[],
-	supportsVideoRead = false,
+	projectsVideoReferences = false,
 ): readonly Message[] {
 	const m = messages[index];
 	// Check the assistant's original neighbor even when the reader cannot see
@@ -1569,12 +1614,10 @@ function convertMessageAt(
 		const next = messages[index + 1];
 		return convert(m, next?.role === "custom" && next.customType === INTERRUPTED_THINKING_MESSAGE_TYPE);
 	}
-	if (supportsVideoRead && m.role === "user") {
-		const attachments = precedingVideoAttachments(messages, index);
-		if (attachments && attachments.size > 0) {
-			return projectUserVideoReferences(convert(m, false), attachments);
-		}
-	}
+	const videos =
+		projectsVideoReferences && isAttachmentPrompt(m) ? precedingVideoAttachments(messages, index) : undefined;
+	const converted = (): Message[] =>
+		videos ? projectUserVideoReferences(convert(m, false), videos) : convert(m, false);
 	if (!includeInterruptedThinking && m.role === "custom" && m.customType === INTERRUPTED_THINKING_MESSAGE_TYPE) {
 		return NO_LLM_MESSAGES;
 	}
@@ -1587,10 +1630,10 @@ function convertMessageAt(
 			if (!wasOpen) return NO_LLM_MESSAGES;
 		} else if (wasOpen && !change) {
 			const notice = liveEndedNotice(m);
-			if (notice) return [notice, ...convert(m, false)];
+			if (notice) return [notice, ...converted()];
 		}
 	}
-	return convert(m, false);
+	return converted();
 }
 
 /** A converted viewer message and its position in the source and converted histories. */
@@ -1617,8 +1660,8 @@ export interface ContextViewMessage {
 export function convertMessagesForContextView(messages: AgentMessage[], model?: Model): ContextViewMessage[] {
 	const modelMessages = wrapSteeringForModel(messages);
 	const includeInterruptedThinking = model !== undefined && readerIncludesThinking(model);
-	const supportsVideoRead =
-		model?.compat !== undefined && "supportsVideoRead" in model.compat && model.compat.supportsVideoRead === true;
+	const projectsVideoReferences =
+		model !== undefined && (modelSupportsVideoRead(model) || sendsVideoInputOnWire(model));
 	const result: ContextViewMessage[] = [];
 	const voice: VoiceScope = { open: false };
 	for (let sourceIndex = 0; sourceIndex < modelMessages.length; sourceIndex++) {
@@ -1628,7 +1671,7 @@ export function convertMessagesForContextView(messages: AgentMessage[], model?: 
 			includeInterruptedThinking,
 			voice,
 			convertOne,
-			supportsVideoRead,
+			projectsVideoReferences,
 		)) {
 			const replay = toProviderReplayMessage(message);
 			if (replay) result.push({ message: replay, sourceIndex, convertedIndex: result.length });
@@ -1695,15 +1738,15 @@ export function convertToLlm(messages: AgentMessage[], model?: Model, obfuscator
 	const projection = obfuscator?.projectionKey;
 	const len = messages.length;
 	const includeInterruptedThinking = model !== undefined && readerIncludesThinking(model);
-	const supportsVideoRead =
-		model?.compat !== undefined && "supportsVideoRead" in model.compat && model.compat.supportsVideoRead === true;
+	const projectsVideoReferences =
+		model !== undefined && (modelSupportsVideoRead(model) || sendsVideoInputOnWire(model));
 	const memo = convertArrayCache.get(messages);
 	const reusable =
 		memo !== undefined &&
 		memo.generation === convertGeneration &&
 		memo.projection === projection &&
 		memo.includeInterruptedThinking === includeInterruptedThinking &&
-		memo.supportsVideoRead === supportsVideoRead;
+		memo.projectsVideoReferences === projectsVideoReferences;
 	const tail = len > 0 ? messages[len - 1] : undefined;
 
 	// Exact-repeat: same array, same length, same trailing identity → reuse the
@@ -1750,7 +1793,14 @@ export function convertToLlm(messages: AgentMessage[], model?: Model, obfuscator
 			prefixOutputLen = out.length;
 			prefixVoiceOpen = voice.open;
 		}
-		const fragment = convertMessageAt(messages, i, includeInterruptedThinking, voice, convert, supportsVideoRead);
+		const fragment = convertMessageAt(
+			messages,
+			i,
+			includeInterruptedThinking,
+			voice,
+			convert,
+			projectsVideoReferences,
+		);
 		for (const msg of fragment) out.push(msg);
 	}
 	if (len === 0) prefixOutputLen = 0;
@@ -1761,7 +1811,7 @@ export function convertToLlm(messages: AgentMessage[], model?: Model, obfuscator
 		generation: convertGeneration,
 		projection,
 		includeInterruptedThinking,
-		supportsVideoRead,
+		projectsVideoReferences,
 		length: len,
 		output: out,
 		tail,
