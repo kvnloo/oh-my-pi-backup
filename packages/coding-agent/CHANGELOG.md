@@ -14,6 +14,7 @@
 - The terminal UI shows each turn's time, tokens and cost under the answer that ends it (`4.0s · 3K tok · $0.02 this turn`), the same line the native app shows
 - `display.usage.enabled` turns usage lines under replies on or off, and `display.usage.items` picks what they show: turn time, tokens and cost under a turn's last answer (the default), and per-request time, Δ, input, output, cache, time to first token and speed under each request. They replace `display.showTokenUsage` and `display.showTurnTime`, which migrate to the matching items
 - Custom model definitions in `models.yml` now accept `audio` and `video` input modalities without dropping them ([#22540](https://github.com/can1357/oh-my-pi/pull/22540) by [@qt715](https://github.com/qt715)).
+- Native audio and video files work directly in `read` (including `:start-end` clip slicing and `:grid` fallback), container remuxing, and automatic audio format transcoding ([#22568](https://github.com/can1357/oh-my-pi/pull/22568) by [@qt715](https://github.com/qt715)).
 
 ### Changed
 
