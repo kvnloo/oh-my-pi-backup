@@ -77,6 +77,8 @@ import type {
 	UserMessage,
 	VideoReferenceContent,
 } from "@oh-my-pi/pi-ai";
+import { modelSupportsVideoRead } from "@oh-my-pi/pi-ai/providers/openai-shared";
+import { sendsVideoInputOnWire } from "@oh-my-pi/pi-ai/providers/vision-guard";
 import { copyPerCallContextMessage, copySideRequestStart } from "@oh-my-pi/pi-ai/utils/block-symbols";
 import { isRecord, logger, prompt } from "@oh-my-pi/pi-utils";
 import { COLLAB_PROMPT_MESSAGE_TYPE, type RichText } from "@oh-my-pi/pi-wire";
@@ -793,16 +795,6 @@ function getArrayContentText(content: UserContentBlock[]): string {
 	return textParts === undefined ? (firstText ?? "") : textParts.join("\n");
 }
 
-function getArrayContentImages(content: UserContentBlock[]): ImageContent[] {
-	let images: ImageContent[] | undefined;
-	for (const part of content) {
-		if (part.type !== "image") continue;
-		if (images === undefined) images = [];
-		images.push(part);
-	}
-	return images ?? [];
-}
-
 const richSteeringEnvelopes = new WeakSet<UserMessage>();
 
 function wrapSteeringUserMessage(message: SteeringUserMessage): UserMessage {
@@ -1084,7 +1076,7 @@ export function sanitizeRehydratedOpenAIResponsesAssistantMessage(message: Assis
 	};
 }
 
-function customMessageContentToLlmContent(content: CustomMessage["content"]): (TextContent | ImageContent)[] {
+function customMessageContentToLlmContent(content: CustomMessage["content"]): UserContentBlock[] {
 	return typeof content === "string" ? [{ type: "text", text: content }] : content;
 }
 
@@ -1184,7 +1176,7 @@ interface ConvertArrayMemo {
 	generation: number;
 	projection?: object;
 	includeInterruptedThinking: boolean;
-	supportsVideoRead: boolean;
+	projectsVideoReferences: boolean;
 	length: number;
 	output: Message[];
 	tail: AgentMessage | undefined;
@@ -1307,7 +1299,7 @@ function convertOne(m: AgentMessage, interruptedNext: boolean, obfuscator?: Secr
 			const ircIncoming = m.customType === "irc:incoming";
 			if (ircIncoming || isUserInvokedSkillPrompt(m)) {
 				const details = ircIncoming ? undefined : (m as CustomMessage<SkillPromptDetails>).details;
-				let content: (TextContent | ImageContent)[];
+				let content: UserContentBlock[];
 				if (
 					details &&
 					(details.argsRichText !== undefined || details.bodyRichText !== undefined || details.steering)
@@ -1316,7 +1308,17 @@ function convertOne(m: AgentMessage, interruptedNext: boolean, obfuscator?: Secr
 					// Queue identity and original draft stay intact until after atom projection.
 					const text = details.steering && projected ? renderSteeringEnvelope(projected) : projected;
 					content = [{ type: "text", text }];
-					if (typeof m.content !== "string") content.push(...getArrayContentImages(m.content));
+					if (typeof m.content !== "string") {
+						content.push(
+							...m.content.filter(
+								block =>
+									block.type === "image" ||
+									block.type === "audio" ||
+									block.type === "video" ||
+									block.type === "video_data",
+							),
+						);
+					}
 				} else {
 					content = customMessageContentToLlmContent(m.content);
 				}
@@ -1470,6 +1472,7 @@ interface VideoAttachmentMeta {
 	readonly videoId: string;
 	readonly sourcePath: string;
 	readonly mimeType: string;
+	readonly metadata?: VideoReferenceContent["metadata"];
 }
 
 /** Collect `video-attachment` companion notices immediately preceding `messages[userIndex]`. */
@@ -1493,7 +1496,16 @@ function precedingVideoAttachments(
 				const keptPath = typeof prev.details.keptPath === "string" ? prev.details.keptPath : undefined;
 				const mimeType = typeof prev.details.mimeType === "string" ? prev.details.mimeType : "video/mp4";
 				byImageIndex ??= new Map();
-				byImageIndex.set(idx, { index: idx, videoId, sourcePath: keptPath ?? pathValue, mimeType });
+				const metadata = isRecord(prev.details.videoMetadata)
+					? (prev.details.videoMetadata as VideoReferenceContent["metadata"])
+					: undefined;
+				byImageIndex.set(idx, {
+					index: idx,
+					videoId,
+					sourcePath: keptPath ?? pathValue,
+					mimeType,
+					...(metadata ? { metadata } : {}),
+				});
 			}
 		}
 	}
@@ -1521,6 +1533,7 @@ function projectUserVideoReferences(
 				sourcePath: meta.sourcePath,
 				mimeType: meta.mimeType,
 				preview: block,
+				...(meta.metadata ? { metadata: meta.metadata } : {}),
 			};
 			return video;
 		});
@@ -1534,7 +1547,7 @@ function convertMessageAt(
 	includeInterruptedThinking: boolean,
 	voice: VoiceScope,
 	convert: (m: AgentMessage, interruptedNext: boolean) => Message[],
-	supportsVideoRead = false,
+	projectsVideoReferences = false,
 ): readonly Message[] {
 	const m = messages[index];
 	// Check the assistant's original neighbor even when the reader cannot see
@@ -1543,7 +1556,7 @@ function convertMessageAt(
 		const next = messages[index + 1];
 		return convert(m, next?.role === "custom" && next.customType === INTERRUPTED_THINKING_MESSAGE_TYPE);
 	}
-	if (supportsVideoRead && m.role === "user") {
+	if (projectsVideoReferences && m.role === "user") {
 		const attachments = precedingVideoAttachments(messages, index);
 		if (attachments && attachments.size > 0) {
 			return projectUserVideoReferences(convert(m, false), attachments);
@@ -1591,8 +1604,8 @@ export interface ContextViewMessage {
 export function convertMessagesForContextView(messages: AgentMessage[], model?: Model): ContextViewMessage[] {
 	const modelMessages = wrapSteeringForModel(messages);
 	const includeInterruptedThinking = model !== undefined && readerIncludesThinking(model);
-	const supportsVideoRead =
-		model?.compat !== undefined && "supportsVideoRead" in model.compat && model.compat.supportsVideoRead === true;
+	const projectsVideoReferences =
+		model !== undefined && (modelSupportsVideoRead(model) || sendsVideoInputOnWire(model));
 	const result: ContextViewMessage[] = [];
 	const voice: VoiceScope = { open: false };
 	for (let sourceIndex = 0; sourceIndex < modelMessages.length; sourceIndex++) {
@@ -1602,7 +1615,7 @@ export function convertMessagesForContextView(messages: AgentMessage[], model?: 
 			includeInterruptedThinking,
 			voice,
 			convertOne,
-			supportsVideoRead,
+			projectsVideoReferences,
 		)) {
 			const replay = toProviderReplayMessage(message);
 			if (replay) result.push({ message: replay, sourceIndex, convertedIndex: result.length });
@@ -1669,15 +1682,15 @@ export function convertToLlm(messages: AgentMessage[], model?: Model, obfuscator
 	const projection = obfuscator?.projectionKey;
 	const len = messages.length;
 	const includeInterruptedThinking = model !== undefined && readerIncludesThinking(model);
-	const supportsVideoRead =
-		model?.compat !== undefined && "supportsVideoRead" in model.compat && model.compat.supportsVideoRead === true;
+	const projectsVideoReferences =
+		model !== undefined && (modelSupportsVideoRead(model) || sendsVideoInputOnWire(model));
 	const memo = convertArrayCache.get(messages);
 	const reusable =
 		memo !== undefined &&
 		memo.generation === convertGeneration &&
 		memo.projection === projection &&
 		memo.includeInterruptedThinking === includeInterruptedThinking &&
-		memo.supportsVideoRead === supportsVideoRead;
+		memo.projectsVideoReferences === projectsVideoReferences;
 	const tail = len > 0 ? messages[len - 1] : undefined;
 
 	// Exact-repeat: same array, same length, same trailing identity → reuse the
@@ -1724,7 +1737,14 @@ export function convertToLlm(messages: AgentMessage[], model?: Model, obfuscator
 			prefixOutputLen = out.length;
 			prefixVoiceOpen = voice.open;
 		}
-		const fragment = convertMessageAt(messages, i, includeInterruptedThinking, voice, convert, supportsVideoRead);
+		const fragment = convertMessageAt(
+			messages,
+			i,
+			includeInterruptedThinking,
+			voice,
+			convert,
+			projectsVideoReferences,
+		);
 		for (const msg of fragment) out.push(msg);
 	}
 	if (len === 0) prefixOutputLen = 0;
@@ -1735,7 +1755,7 @@ export function convertToLlm(messages: AgentMessage[], model?: Model, obfuscator
 		generation: convertGeneration,
 		projection,
 		includeInterruptedThinking,
-		supportsVideoRead,
+		projectsVideoReferences,
 		length: len,
 		output: out,
 		tail,
