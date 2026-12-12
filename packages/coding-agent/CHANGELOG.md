@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- The Agent Hub no longer credits a reply to a model you switched to while the previous model was still writing it. The reply keeps the effort it was requested with, and a fallback's reply stays marked as a fallback.
 - The Agent Hub transcript viewer shows a duration for turns started by a `/skill:` or collab prompt.
 - Codex request usage rows now count orchestration tokens, so their input, output and cache add up to the turn's totals and match its cost.
 - Returning to an idle session or subagent view no longer times its next run without a prompt from the earlier prompt.
