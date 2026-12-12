@@ -1,6 +1,17 @@
-import { type Context, type ImageContent, type Model, messageImageBlocks } from "@oh-my-pi/pi-ai/types";
+import {
+	sendsAudioInputOnWire,
+	sendsImageInputOnWire,
+	sendsVideoInputOnWire,
+} from "@oh-my-pi/pi-ai/providers/vision-guard";
+import { type Context, type MediaContent, type Model, messageMediaBlocks } from "@oh-my-pi/pi-ai/types";
+import { isUnresolvedBlobRef } from "@oh-my-pi/pi-ai/utils/blob-ref";
+import * as AIError from "@oh-my-pi/pi-ai/error";
 import { logger } from "@oh-my-pi/pi-utils";
-import { contextHasImages, decorateContextProviderFiles } from "./context-images";
+import { LRUCache } from "@oh-my-pi/pi-utils/lru";
+import { isOfficialGeminiModel } from "../utils/gemini-endpoint";
+import { inlineMediaEncodedBudgetForModel } from "../utils/video";
+import { decorateContextProviderFiles } from "./context-images";
+import type { ProviderFileCredentialResolver } from "./provider-file-credential";
 import {
 	hashProviderFileContent,
 	hashProviderFileCredential,
@@ -11,10 +22,63 @@ import {
 	type ProviderFileHandle,
 	toProviderFileReference,
 } from "./provider-file-types";
-import type { ProviderFileCredentialResolver } from "./provider-file-credential";
 import { createAnthropicFileClient } from "./provider-files-anthropic";
 import { createGeminiProviderFileClient } from "./provider-files-gemini";
 import { createOpenAIFileClient } from "./provider-files-openai";
+
+const GEMINI_LARGE_MEDIA_TYPES = new Set<MediaContent["type"]>(["audio", "video_data"]);
+
+/** Largest Gemini audio/video blocks to upload so the remaining inline media fits the model's inline budget. */
+export function selectGeminiOverflowBlocks(context: Context, model: Model): ReadonlySet<MediaContent> | undefined {
+	const inlineBudget = inlineMediaEncodedBudgetForModel(model);
+	let totalEncodedBytes = 0;
+	const candidates: { block: MediaContent; encodedBytes: number }[] = [];
+	for (const block of messageMediaBlocks(context.messages)) {
+		if (block.providerFile || block.url) continue;
+		if (!isUploadEligibleInlineMedia(block, model)) continue;
+		const encodedBytes = inlineMediaEncodedBytes(block);
+		totalEncodedBytes += encodedBytes;
+		if (GEMINI_LARGE_MEDIA_TYPES.has(block.type)) {
+			candidates.push({ block, encodedBytes });
+		}
+	}
+	if (totalEncodedBytes <= inlineBudget || candidates.length === 0) return undefined;
+	candidates.sort((a, b) => b.encodedBytes - a.encodedBytes);
+	const selected = new Set<MediaContent>();
+	let remaining = totalEncodedBytes;
+	for (const candidate of candidates) {
+		if (remaining <= inlineBudget) break;
+		selected.add(candidate.block);
+		remaining -= candidate.encodedBytes;
+	}
+	return selected.size > 0 ? selected : undefined;
+}
+
+/**
+ * True when an official Gemini request holds uploaded audio or video that cannot go inline instead: its bytes are gone,
+ * or with the audio and video already inline it is over the budget. Images always fall back to a URL or inline data.
+ */
+export function uploadedMediaExceedsInline(context: Context, model: Model): boolean {
+	if (!isOfficialGeminiModel(model)) return false;
+	const inlineBudget = inlineMediaEncodedBudgetForModel(model);
+	let encodedBytes = 0;
+	let uploaded = false;
+	for (const block of messageMediaBlocks(context.messages)) {
+		if (block.url || !GEMINI_LARGE_MEDIA_TYPES.has(block.type)) continue;
+		const hasBytes = block.data.length > 0 && !isUnresolvedBlobRef(block.data);
+		if (block.providerFile) {
+			if (!hasBytes) return true;
+			uploaded = true;
+		}
+		if (hasBytes) encodedBytes += inlineMediaEncodedBytes(block);
+	}
+	return uploaded && encodedBytes > inlineBudget;
+}
+
+/** The abort reason the caller supplied, or an abort-classified error when it gave none. */
+function abortError(signal: AbortSignal | undefined, message: string): Error {
+	return signal?.reason instanceof Error ? signal.reason : new AIError.AbortError(message);
+}
 
 /** Select a provider-native file client for a model and resolved credential. */
 export type ProviderFileClientFactory = (model: Model, credential: string) => ProviderFileClient | null;
@@ -25,13 +89,39 @@ const DEFAULT_CLIENT_FACTORIES: readonly ProviderFileClientFactory[] = [
 	createOpenAIFileClient,
 ];
 
-function decodeImage(block: ImageContent): Uint8Array | undefined {
-	if (block.data.length === 0) return undefined;
+function decodeMedia(block: MediaContent): Uint8Array | undefined {
+	if (block.data.length === 0 || isUnresolvedBlobRef(block.data)) return undefined;
 	try {
 		return Buffer.from(block.data, "base64");
 	} catch {
 		return undefined;
 	}
+}
+
+/** Decoded byte estimate for a base64-encoded media payload. */
+export function inlineMediaRawBytes(block: Pick<MediaContent, "data">): number {
+	return Math.floor((block.data.length * 3) / 4);
+}
+
+/** Wire-encoded base64 byte count for an inline media payload. */
+export function inlineMediaEncodedBytes(block: Pick<MediaContent, "data">): number {
+	return block.data.length;
+}
+
+/** True when `block` carries inline bytes eligible for provider-file upload on `model`. */
+export function isUploadEligibleInlineMedia(
+	block: MediaContent,
+	model: Model,
+	allowedTypes?: { has(type: MediaContent["type"]): boolean },
+): boolean {
+	if (allowedTypes && !allowedTypes.has(block.type)) return false;
+	const sendsOnWire =
+		block.type === "image"
+			? sendsImageInputOnWire(model)
+			: block.type === "audio"
+				? sendsAudioInputOnWire(model)
+				: sendsVideoInputOnWire(model);
+	return sendsOnWire && !block.url && block.data.length > 0 && !isUnresolvedBlobRef(block.data);
 }
 
 interface BlockFileHash {
@@ -40,21 +130,66 @@ interface BlockFileHash {
 }
 
 /**
- * Decoded-content digest per image block. Converted session history keeps
- * block identity across requests, so each image is decoded and hashed once;
+ * Decoded-content digest per media block. Converted session history keeps
+ * block identity across requests, so each item is decoded and hashed once;
  * the stored `data` guards against in-place block mutation.
  */
-const fileHashByBlock = new WeakMap<ImageContent, BlockFileHash>();
+const fileHashByBlock = new WeakMap<MediaContent, BlockFileHash>();
 
 /** Content digest of `block`; `bytes` is present only when this call had to decode. */
-function blockFileHash(block: ImageContent): { hash: string; bytes?: Uint8Array } | undefined {
+function blockFileHash(block: MediaContent): { hash: string; bytes?: Uint8Array } | undefined {
 	const memo = fileHashByBlock.get(block);
 	if (memo?.data === block.data) return { hash: memo.hash };
-	const bytes = decodeImage(block);
+	const bytes = decodeMedia(block);
 	if (!bytes) return undefined;
 	const hash = hashProviderFileContent(bytes);
 	fileHashByBlock.set(block, { data: block.data, hash });
 	return { hash, bytes };
+}
+
+/** How long an audio or video upload that failed is not tried again: every request would repeat it otherwise. */
+const FAILED_UPLOAD_RETRY_MS = 5 * 60_000;
+
+/** An audio or video upload that failed. */
+export interface FailedMediaUpload {
+	readonly message: string;
+	/** Whether the user was told. */
+	reported: boolean;
+}
+
+const failedUploadByBlock = new WeakMap<MediaContent, FailedMediaUpload>();
+
+/** Why `block`, still without a provider file after decoration, could not be uploaded. */
+export function failedMediaUpload(block: MediaContent): FailedMediaUpload | undefined {
+	return failedUploadByBlock.get(block);
+}
+
+/** A repeat of an upload that failed less than {@link FAILED_UPLOAD_RETRY_MS} ago, refused without a request. */
+class RecentUploadFailure extends Error {}
+
+/** Uploads under way and failed lately, shared by the managers that share a handle cache. */
+interface UploadState {
+	readonly running: Map<
+		string,
+		{ promise: Promise<ProviderFileHandle>; waiters: number; controller: AbortController }
+	>;
+	/** Audio and video uploads that failed lately, by upload key. */
+	readonly failed: LRUCache<string, FailedMediaUpload>;
+}
+
+const uploadStateByCache = new WeakMap<ProviderFileCache, UploadState>();
+
+function uploadKey(client: ProviderFileClient, credential: string, contentHash: string): string {
+	return JSON.stringify([client.provider, hashProviderFileCredential(credential), contentHash]);
+}
+
+function uploadStateFor(cache: ProviderFileCache): UploadState {
+	let state = uploadStateByCache.get(cache);
+	if (!state) {
+		state = { running: new Map(), failed: new LRUCache({ max: 256, ttl: FAILED_UPLOAD_RETRY_MS }) };
+		uploadStateByCache.set(cache, state);
+	}
+	return state;
 }
 
 /**
@@ -68,7 +203,7 @@ export class ProviderFileManager {
 	readonly #cache: ProviderFileCache;
 	readonly #resolveCredential: ProviderFileCredentialResolver;
 	readonly #factories: readonly ProviderFileClientFactory[];
-	readonly #uploads = new Map<string, Promise<ProviderFileHandle>>();
+	readonly #uploads: UploadState;
 
 	constructor(
 		cache: ProviderFileCache,
@@ -76,14 +211,32 @@ export class ProviderFileManager {
 		factories: readonly ProviderFileClientFactory[] = DEFAULT_CLIENT_FACTORIES,
 	) {
 		this.#cache = cache;
+		this.#uploads = uploadStateFor(cache);
 		this.#resolveCredential = resolveCredential;
 		this.#factories = factories;
 	}
 
-	async decorateContext(context: Context, model: Model): Promise<Context> {
-		if (!model.input.includes("image") || !contextHasImages(context)) return context;
-		const images = Array.from(messageImageBlocks(context.messages));
-		if (!images.some(block => !block.url && block.data.length > 0)) return context;
+	async decorateContext(
+		context: Context,
+		model: Model,
+		options?: {
+			minBytes?: number;
+			onlyTypes?: readonly MediaContent["type"][];
+			onlyBlocks?: ReadonlySet<MediaContent>;
+			signal?: AbortSignal;
+		},
+	): Promise<Context> {
+		if (options?.signal?.aborted) throw abortError(options.signal, "Provider file decoration aborted");
+		const minBytes = options?.minBytes ?? 0;
+		// model.input lists "video" (not "video_data"), so let isUploadEligibleInlineMedia gate on wire capabilities when onlyTypes is omitted.
+		const allowedTypes = options?.onlyTypes ? new Set(options.onlyTypes) : undefined;
+		const media = Array.from(messageMediaBlocks(context.messages)).filter(
+			block =>
+				(!options?.onlyBlocks || options.onlyBlocks.has(block)) &&
+				isUploadEligibleInlineMedia(block, model, allowedTypes) &&
+				inlineMediaRawBytes(block) >= minBytes,
+		);
+		if (media.length === 0) return context;
 
 		let credential: string | undefined;
 		try {
@@ -107,13 +260,14 @@ export class ProviderFileManager {
 			return context;
 		}
 		if (!client) return context;
-		const candidates = images.filter(
-			block => !block.url && block.data.length > 0 && block.providerFile?.provider !== client.provider,
+		const clientSupportedTypes = new Set(client.supportedMediaTypes ?? ["image"]);
+		const candidates = media.filter(
+			block => clientSupportedTypes.has(block.type) && block.providerFile?.provider !== client.provider,
 		);
 		if (candidates.length === 0) return context;
 
-		const referenceByBlock = new Map<ImageContent, ImageContent["providerFile"]>();
-		const groups = new Map<string, { bytes: Uint8Array | undefined; blocks: ImageContent[] }>();
+		const referenceByBlock = new Map<MediaContent, MediaContent["providerFile"]>();
+		const groups = new Map<string, { bytes: Uint8Array | undefined; blocks: MediaContent[] }>();
 		for (const block of candidates) {
 			const digest = blockFileHash(block);
 			if (!digest) continue;
@@ -136,10 +290,18 @@ export class ProviderFileManager {
 						hash,
 						() => (group.bytes ??= Buffer.from(group.blocks[0].data, "base64")),
 						group.blocks[0].mimeType,
+						options?.signal,
 					);
 					const reference = toProviderFileReference(handle);
-					for (const block of group.blocks) referenceByBlock.set(block, reference);
+					for (const block of group.blocks) {
+						referenceByBlock.set(block, reference);
+						failedUploadByBlock.delete(block);
+					}
 				} catch (error) {
+					if (options?.signal?.aborted) throw error;
+					const failure = this.#uploads.failed.get(uploadKey(client, credential, hash));
+					if (failure) for (const block of group.blocks) failedUploadByBlock.set(block, failure);
+					if (error instanceof RecentUploadFailure) return;
 					logger.warn("blob-broker: provider-file upload failed; trying next image backend", {
 						provider: model.provider,
 						error: error instanceof Error ? error.message : String(error),
@@ -147,14 +309,14 @@ export class ProviderFileManager {
 				}
 			}),
 		);
+		if (options?.signal?.aborted) throw abortError(options.signal, "Provider file decoration aborted");
 		return referenceByBlock.size === 0
 			? context
 			: decorateContextProviderFiles(context, block => referenceByBlock.get(block));
 	}
-
 	/** Remove cached handles carried by a provider-rejected request. */
 	async invalidateContext(context: Context, model: Model): Promise<void> {
-		const blocks = Array.from(messageImageBlocks(context.messages)).filter(
+		const blocks = Array.from(messageMediaBlocks(context.messages)).filter(
 			block => block.providerFile !== undefined && block.data.length > 0,
 		);
 		if (blocks.length === 0) return;
@@ -199,19 +361,78 @@ export class ProviderFileManager {
 		contentHash: string,
 		getBytes: () => Uint8Array,
 		mimeType: string,
+		signal?: AbortSignal,
 	): Promise<ProviderFileHandle> {
+		if (signal?.aborted) return Promise.reject(abortError(signal, "Provider file upload aborted"));
 		const cached = this.#cache.get(client.provider, credential, contentHash);
 		if (cached) return Promise.resolve(cached);
-		const key = JSON.stringify([client.provider, hashProviderFileCredential(credential), contentHash]);
-		let pending = this.#uploads.get(key);
-		if (!pending) {
-			pending = client.upload({ bytes: getBytes(), mimeType }).then(handle => {
-				this.#cache.set(client.provider, credential, contentHash, handle);
-				return handle;
-			});
-			this.#uploads.set(key, pending);
-			void pending.finally(() => this.#uploads.delete(key)).catch(() => undefined);
+		const key = uploadKey(client, credential, contentHash);
+		const failure = this.#uploads.failed.get(key);
+		if (failure) return Promise.reject(new RecentUploadFailure(failure.message));
+		let entry = this.#uploads.running.get(key);
+		if (entry?.controller.signal.aborted) entry = undefined;
+		if (!entry) {
+			const controller = new AbortController();
+			const promise = client
+				.upload({ bytes: getBytes(), mimeType, signal: controller.signal })
+				.then(handle => {
+					if (controller.signal.aborted) {
+						// Every waiter gave up while the upload finished: nothing will reference the file.
+						void client.delete(handle).catch(error => {
+							logger.debug("blob-broker: failed to delete abandoned provider-file upload", {
+								provider: client.provider,
+								error: error instanceof Error ? error.message : String(error),
+							});
+						});
+					} else {
+						this.#cache.set(client.provider, credential, contentHash, handle);
+					}
+					return handle;
+				})
+				.catch(error => {
+					// An image has other backends and always fits inline, so its next request may try again.
+					if (!controller.signal.aborted && !mimeType.startsWith("image/")) {
+						const message = error instanceof Error ? error.message : String(error);
+						this.#uploads.failed.set(key, { message, reported: false });
+					}
+					throw error;
+				})
+				.finally(() => {
+					if (this.#uploads.running.get(key) === entry) this.#uploads.running.delete(key);
+				});
+			entry = { promise, waiters: 0, controller };
+			this.#uploads.running.set(key, entry);
 		}
-		return pending;
+		const { promise: waiterPromise, resolve, reject } = Promise.withResolvers<ProviderFileHandle>();
+		let settled = false;
+		entry.waiters++;
+		const onAbort = () => {
+			if (settled) return;
+			settled = true;
+			entry.waiters = Math.max(0, entry.waiters - 1);
+			if (entry.waiters === 0) {
+				if (this.#uploads.running.get(key) === entry) this.#uploads.running.delete(key);
+				entry.controller.abort();
+			}
+			reject(abortError(signal, "Provider file upload aborted"));
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
+		void entry.promise.then(
+			handle => {
+				signal?.removeEventListener("abort", onAbort);
+				if (settled) return;
+				settled = true;
+				entry.waiters = Math.max(0, entry.waiters - 1);
+				resolve(handle);
+			},
+			error => {
+				signal?.removeEventListener("abort", onAbort);
+				if (settled) return;
+				settled = true;
+				entry.waiters = Math.max(0, entry.waiters - 1);
+				reject(error);
+			},
+		);
+		return waiterPromise;
 	}
 }
