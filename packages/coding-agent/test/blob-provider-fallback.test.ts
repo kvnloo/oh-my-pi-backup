@@ -1,12 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import type { StreamFn } from "@oh-my-pi/pi-agent-core";
-import type { AssistantMessage, Context, Model } from "@oh-my-pi/pi-ai";
+import type { AssistantMessage, Context, ImageContent, Model } from "@oh-my-pi/pi-ai";
 import { reachesBudgetedHost } from "@oh-my-pi/pi-ai";
 import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { resolveInlineImageByteBudget } from "@oh-my-pi/pi-catalog/compat/request-size";
 import { ImageUrlService } from "@oh-my-pi/pi-coding-agent/blob-broker/service";
+import { uploadedMediaExceedsInline } from "@oh-my-pi/pi-coding-agent/blob-broker/provider-files";
+import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { wrapStreamFnWithBlobUrlFallback } from "@oh-my-pi/pi-coding-agent/blob-broker/stream-fallback";
 import { inlineMediaBudgetForModel } from "@oh-my-pi/pi-coding-agent/utils/video";
 
@@ -23,14 +25,23 @@ const model: Model = buildModel({
 	maxTokens: 4096,
 });
 
-function message(text: string, stopReason: "stop" | "error" = "stop"): AssistantMessage {
+function message(
+	text: string,
+	stopReason: "stop" | "error" = "stop",
+	errorOptions?: { errorMessage?: string; errorStatus?: number },
+): AssistantMessage {
 	return {
 		...createAssistantMessage(text),
 		api: model.api,
 		provider: model.provider,
 		model: model.id,
 		stopReason,
-		...(stopReason === "error" ? { errorMessage: "image rejected" } : {}),
+		...(stopReason === "error"
+			? {
+					errorMessage: errorOptions?.errorMessage ?? "image rejected",
+					...(errorOptions?.errorStatus !== undefined ? { errorStatus: errorOptions.errorStatus } : {}),
+				}
+			: {}),
 	};
 }
 
@@ -78,7 +89,10 @@ class FakeFallbackService extends ImageUrlService {
 	}
 }
 
-function scriptedStream(kind: "error" | "success" | "content-error"): AssistantMessageEventStream {
+function scriptedStream(
+	kind: "error" | "success" | "content-error",
+	errorOptions?: { errorMessage?: string; errorStatus?: number },
+): AssistantMessageEventStream {
 	const stream = new AssistantMessageEventStream();
 	queueMicrotask(() => {
 		stream.push({ type: "start", partial: message("") });
@@ -90,7 +104,7 @@ function scriptedStream(kind: "error" | "success" | "content-error"): AssistantM
 			stream.push({ type: "text_start", contentIndex: 0, partial: message("") });
 			stream.push({ type: "text_delta", contentIndex: 0, delta: "partial", partial: message("partial") });
 		}
-		stream.push({ type: "error", reason: "error", error: message("", "error") });
+		stream.push({ type: "error", reason: "error", error: message("", "error", errorOptions) });
 	});
 	return stream;
 }
@@ -171,6 +185,97 @@ describe("provider-file stream fallback", () => {
 		expect(kept.length).toBeGreaterThan(0);
 		expect(kept.length).toBeLessThanOrEqual(withinBudget);
 		expect(kept).toEqual(ids.slice(ids.length - kept.length));
+	});
+
+	it("surfaces transient provider errors instead of falling back, while rejected file references fall back", async () => {
+		const transientCalls: string[] = [];
+		const transientService = new FakeFallbackService();
+		const transientWrapped = wrapStreamFnWithBlobUrlFallback(
+			((_model: Model, context: Context) => {
+				transientCalls.push(channelOf(context));
+				return scriptedStream("error", { errorStatus: 429, errorMessage: "429 Too Many Requests: rate limit" });
+			}) as StreamFn,
+			() => transientService,
+		);
+		expect(await eventTypes(await transientWrapped(model, imageContext("native")))).toEqual(["start", "error"]);
+		expect(transientCalls).toEqual(["native"]);
+		expect(transientService.fallbacks).toEqual([]);
+
+		const rejectedCalls: string[] = [];
+		const rejectedService = new FakeFallbackService();
+		const rejectedWrapped = wrapStreamFnWithBlobUrlFallback(
+			((_model: Model, context: Context) => {
+				const channel = channelOf(context);
+				rejectedCalls.push(channel);
+				return channel === "native"
+					? scriptedStream("error", { errorStatus: 400, errorMessage: "400 Invalid file reference: file_bad" })
+					: scriptedStream("success");
+			}) as StreamFn,
+			() => rejectedService,
+		);
+		expect(await eventTypes(await rejectedWrapped(model, imageContext("native")))).toEqual(["start", "done"]);
+		expect(rejectedCalls).toEqual(["native", "url"]);
+		expect(rejectedService.fallbacks).toEqual(["native"]);
+	});
+
+	it("retries a rejected provider file once when the fallback uploads it again", async () => {
+		const upload = (id: string): Context => {
+			const context = imageContext("native");
+			const [image] = context.messages[0]!.content as ImageContent[];
+			image!.providerFile = { provider: "openai", id };
+			return context;
+		};
+		const sent: (string | undefined)[] = [];
+		const base: StreamFn = (_model, attempt) => {
+			const [image] = attempt.messages[0]!.content as ImageContent[];
+			sent.push(image?.providerFile?.id);
+			return scriptedStream("error", { errorStatus: 400, errorMessage: "400 file expired" });
+		};
+		let uploads = 0;
+		const broker = { fallbackContext: async () => upload(`file_${++uploads}`), quarantine: () => {} };
+		const wrapped = wrapStreamFnWithBlobUrlFallback(base, () => broker);
+		expect(await eventTypes(await wrapped(model, upload("file_old")))).toEqual(["start", "error"]);
+		expect(sent).toEqual(["file_old", "file_1"]);
+		expect(uploads).toBe(1);
+	});
+
+	it("leaves images on the URL and inline path however many there are", () => {
+		const gemini = getBundledModel("google", "gemini-4-neon")!;
+		const heavy = (block: Partial<ImageContent>): Context => ({
+			messages: [
+				{
+					role: "user",
+					content: [{ type: "image", data: "A".repeat(30 * 1024 * 1024), mimeType: "image/png", ...block }],
+					timestamp: 0,
+				},
+			],
+		});
+		expect(uploadedMediaExceedsInline(heavy({ providerFile: { provider: "google", uri: "x" } }), gemini)).toBe(false);
+	});
+
+	it("counts images next to uploaded audio and video when deciding whether it all fits inline", () => {
+		const gemini = getBundledModel("google", "gemini-4-neon")!;
+		const mib = 1024 * 1024;
+		const mixed = (imageChars: number): Context => ({
+			messages: [
+				{
+					role: "user",
+					content: [
+						{ type: "image", data: "A".repeat(imageChars), mimeType: "image/png" },
+						{
+							type: "audio",
+							data: "A".repeat(12 * mib),
+							mimeType: "audio/wav",
+							providerFile: { provider: "google", uri: "x" },
+						},
+					],
+					timestamp: 0,
+				},
+			],
+		});
+		expect(uploadedMediaExceedsInline(mixed(4 * mib), gemini)).toBe(false);
+		// Restored inline, this audio would be over the budget and picked for upload again.
+		expect(uploadedMediaExceedsInline(mixed(12 * mib), gemini)).toBe(true);
 	});
 
 	it("limits restored inline audio and video bytes before retrying, as on the first request", async () => {

@@ -5504,6 +5504,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			settings,
 			() => sessionManager.getCwd(),
 			model => resolveProviderFileCredential(modelRegistry, model, providerSessionId),
+			message => session?.emitNotice("warning", message, "media"),
 		);
 		disposeCallbacks.add(() => blobBroker.dispose());
 		// Always installed; the getter-backed options are snapshotted per request,
@@ -5591,6 +5592,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 						session?.notePrefixRewrite(transformModel);
 						return session?.sentFormEpochFor(transformModel) ?? 0;
 					},
+					signal,
 				);
 				// Byte budget after decoration: URL/file-referenced images carry no inline bytes.
 				transformed = clampProviderContextImageBytes(
@@ -5687,7 +5689,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					currentCostGate,
 				),
 			),
-			() => blobBroker.current,
+			() => blobBroker,
 			() => cfgImagesEvictionStep.get(settings),
 		);
 		// Outbound credential-pattern redaction follows THIS session's `secrets.enabled` per
