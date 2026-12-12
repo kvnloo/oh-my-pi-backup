@@ -24,9 +24,11 @@ function imageSource(context: Context): ImageSource {
  * Wrap `base` with provider-file then URL then inline recovery. `resolveBroker`
  * is consulted per request so live settings changes swap the service.
  */
+export type BlobUrlFallbackBroker = Pick<ImageUrlService, "fallbackContext" | "quarantine">;
+
 export function wrapStreamFnWithBlobUrlFallback(
 	base: StreamFn,
-	resolveBroker: () => ImageUrlService | undefined,
+	resolveBroker: () => BlobUrlFallbackBroker | undefined,
 ): StreamFn {
 	return (model, context, options) => {
 		if (!contextHasProviderFiles(context) && !contextHasImageUrls(context)) return base(model, context, options);
@@ -59,7 +61,8 @@ export function wrapStreamFnWithBlobUrlFallback(
 						event.type === "error" &&
 						!sawAttemptContent &&
 						event.error.stopReason === "error" &&
-						!AIError.isContextOverflow(event.error, model.contextWindow ?? undefined)
+						!AIError.isContextOverflow(event.error, model.contextWindow ?? undefined) &&
+						!(source === "provider-file" && AIError.retriable(AIError.classifyMessage(event.error)))
 					) {
 						const fallback = clampProviderContextImageBytes(
 							await broker.fallbackContext(attemptContext, model),
