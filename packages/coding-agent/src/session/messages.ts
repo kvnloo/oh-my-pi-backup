@@ -1382,7 +1382,11 @@ function convertOne(m: AgentMessage, interruptedNext: boolean, obfuscator?: Secr
 					: [
 							{ type: "text" as const, text },
 							...user.content.filter(
-								block => block.type === "image" || block.type === "audio" || block.type === "video",
+								block =>
+									block.type === "image" ||
+									block.type === "audio" ||
+									block.type === "video" ||
+									block.type === "video_data",
 							),
 						];
 			const converted = convertMessageToLlm({ ...user, content });

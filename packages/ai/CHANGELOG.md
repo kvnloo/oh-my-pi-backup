@@ -5,6 +5,7 @@
 ### Added
 
 - Added the `xiaomi-tts` speech API for Xiaomi MiMo TTS ([#22940](https://github.com/can1357/oh-my-pi/pull/22940) by [@Golden0Voyager](https://github.com/Golden0Voyager))
+- Audio and video reach Gemini (Generative AI, Vertex and Interactions), OpenRouter and OpenAI-compatible Chat Completions hosts such as Qwen Omni on vLLM, instead of being replaced by placeholders ([#22567](https://github.com/can1357/oh-my-pi/pull/22567) by [@qt715](https://github.com/qt715))
 
 ## [19.7.0] - 2026-12-15
 
