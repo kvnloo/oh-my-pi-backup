@@ -5,6 +5,8 @@
 ### Added
 
 - `/login fireworks-nexus` signs in to a Fireworks Nexus plan, and `omp usage` shows its 5-hour and monthly limits ([#23851](https://github.com/can1357/oh-my-pi/pull/23851) by [@eggpeat](https://github.com/eggpeat)).
+- Audio and video reach Gemini (Generative AI, Vertex and Interactions), OpenRouter and OpenAI-compatible Chat Completions hosts such as Qwen Omni on vLLM, instead of being replaced by placeholders ([#22567](https://github.com/can1357/oh-my-pi/pull/22567) by [@qt715](https://github.com/qt715))
+- Extension providers receive the audio and video their models declare, instead of placeholders or previews ([#22567](https://github.com/can1357/oh-my-pi/pull/22567) by [@qt715](https://github.com/qt715))
 
 ## [19.8.9] - 2026-12-22
 
