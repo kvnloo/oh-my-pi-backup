@@ -1,5 +1,5 @@
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { AudioContent, ImageContent, TextContent } from "@oh-my-pi/pi-ai";
+import type { AudioContent, ImageContent, TextContent, VideoDataContent } from "@oh-my-pi/pi-ai";
 import { flattenRichText, type RichTextPart } from "@oh-my-pi/pi-wire";
 import { richTextToPlainCopy } from "../atoms/format";
 import { withAttachmentAtoms } from "../atoms/transform";
@@ -27,7 +27,7 @@ type SkillPromptMessage = Pick<
 	"customType" | "content" | "display" | "details" | "attribution"
 > & {
 	customType: typeof SKILL_PROMPT_MESSAGE_TYPE;
-	content: string | (TextContent | ImageContent | AudioContent)[];
+	content: string | (TextContent | ImageContent | AudioContent | VideoDataContent)[];
 	display: true;
 	details: SkillPromptDetails;
 	attribution: "user";
@@ -74,7 +74,7 @@ export function createSkillPromptMessage(built: BuiltSkillPromptMessage, attache
 			richText: withAttachmentAtoms(details.richText, { images: images?.length, audios: audios?.length }),
 		};
 	}
-	const media = [...(images ?? []), ...(audios ?? [])];
+	const media = [...(images ?? []), ...(audios ?? []), ...(attached?.videos ?? [])];
 	const content: SkillPromptMessage["content"] = media.length
 		? built.message
 			? [{ type: "text", text: built.message }, ...media]

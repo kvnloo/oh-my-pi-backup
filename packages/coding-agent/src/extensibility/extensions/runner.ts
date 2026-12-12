@@ -34,6 +34,7 @@ import { appApproveKeys, appFollowUpKeys } from "../../config/keybindings/matche
 import { isRecord, logger } from "@oh-my-pi/pi-utils";
 import { refreshShellConfigCache } from "@oh-my-pi/pi-utils/procmgr";
 import { MAIN_AGENT_RULE_NAME } from "../../capability/rule";
+import type { PromptClips } from "../../session/agent-session-types";
 import type { ModelRegistry } from "../../config/model-registry";
 import { type Settings, withActiveSettings } from "../../config/settings";
 import type { LocalProtocolOptions } from "../../internal-urls/local-protocol";
@@ -2932,26 +2933,39 @@ export class ExtensionRunner {
 		text: string,
 		images: ImageContent[] | undefined,
 		source: "interactive" | "rpc" | "extension",
+		clips: PromptClips = {},
 	): Promise<InputEventResult> {
 		if (!this.hasHandlers("input")) return {};
 		const ctx = this.createContext();
 		let currentText = text;
 		let currentImages = images;
+		let { audios, videos } = clips;
 
 		for (const ext of this.extensions) {
 			for (const handler of ext.handlers.get("input") ?? []) {
-				const event: InputEvent = { type: "input", text: currentText, images: currentImages, source };
+				const event: InputEvent = {
+					type: "input",
+					text: currentText,
+					images: currentImages,
+					audios,
+					videos,
+					source,
+				};
 				const result = (await this.#runHandlerWithTimeout(handler, event, ctx, ext, extensionHandlerTimeoutMs)) as
 					| InputEventResult
 					| undefined;
 				if (result?.handled) return result;
 				if (typeof result?.text === "string") currentText = result.text;
 				if (Array.isArray(result?.images)) currentImages = result.images;
+				if (Array.isArray(result?.audios)) audios = result.audios;
+				if (Array.isArray(result?.videos)) videos = result.videos;
 			}
 		}
 		const transformed: InputEventResult = {};
 		if (currentText !== text) transformed.text = currentText;
 		if (currentImages !== images) transformed.images = currentImages;
+		if (audios !== clips.audios) transformed.audios = audios;
+		if (videos !== clips.videos) transformed.videos = videos;
 		return transformed;
 	}
 
