@@ -88,6 +88,7 @@ import type {
 	ToolChoice,
 	ToolResultMessage,
 	UsageReport,
+	VideoDataContent,
 } from "@oh-my-pi/pi-ai";
 import {
 	type Effort,
@@ -436,6 +437,7 @@ import type {
 	SessionStats,
 	SteerOptions,
 	UsageFallbackConfirmer,
+	PromptClips,
 	PromptMedia,
 } from "./agent-session-types";
 import { SHUTDOWN_CONSOLIDATE_BUDGET_MS } from "./agent-session-types";
@@ -1838,6 +1840,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * dropped by the ACP host).
 	 */
 	#clientPromptInFlightCount = 0;
+	/** Settles once the model bound at startup carries what discovery found, such as the media it takes. */
+	readonly startupModelRebind: Promise<void> | undefined;
 	/**
 	 * Raised when a client prompt's own run claims the agent; cleared when the
 	 * client bracket drains. A run streaming while this is set counts as
@@ -4043,7 +4047,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// once discovery settles.
 		void this.#retryInactiveAdvisorAfterModelDiscovery();
 		void this.#revalidateFallbackChainsAfterModelDiscovery();
-		if (config.rebindModelAfterDiscovery) void this.#rebindActiveModelAfterModelDiscovery();
+		if (config.rebindModelAfterDiscovery) this.startupModelRebind = this.#rebindActiveModelAfterModelDiscovery();
 		void this.#surfaceModelRegistryWarningsAfterDiscovery();
 		this.#watchWorkspaceAndPowerSettings();
 		this.#watchSessionSettings();
@@ -11560,6 +11564,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				prependMessages: prependNotices,
 				rawText: typedText,
 				audios: options?.audios,
+				videos: options?.videos,
 				onPromptQueued: options?.onPromptQueued,
 				onPromptAdmitted: onPromptQueuedAdmitted,
 				preparedInput: input,
@@ -11605,6 +11610,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (options?.audios?.length) {
 			userContent.push(...options.audios);
 		}
+		if (options?.videos?.length) {
+			userContent.push(...options.videos);
+		}
 
 		// An agent-started run may have begun during the awaits above.
 		if (!options?.streamingBehavior) await this.#waitOutAgentStartedRuns();
@@ -11641,6 +11649,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				prependMessages: prependNotices,
 				rawText: typedText,
 				audios: options?.audios,
+				videos: options?.videos,
 				preprocessed: { images: normalizedImages },
 				preparedInput: input,
 				onPromptAdmitted: onPromptQueuedAdmitted,
@@ -11811,6 +11820,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			typeof message.content === "string"
 				? []
 				: message.content.filter((part): part is AudioContent => part.type === "audio");
+		const videos =
+			typeof message.content === "string"
+				? []
+				: message.content.filter((part): part is VideoDataContent => part.type === "video_data");
 		const richText =
 			message.customType === SKILL_PROMPT_MESSAGE_TYPE && message.attribution === "user"
 				? readSkillPromptDetails(message.details)?.richText
@@ -11820,6 +11833,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			{
 				images: images.length > 0 ? images : undefined,
 				audios: audios.length > 0 ? audios : undefined,
+				videos: videos.length > 0 ? videos : undefined,
 				richText,
 			},
 			followUps,
@@ -12857,7 +12871,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			attribution: options?.attribution,
 			richText: expanded.richText,
 			audios: options?.audios,
-			rawText: text,
+			videos: options?.videos,
+			rawText: options?.typedText ?? text,
 			onPromptQueued: options?.onPromptQueued,
 		});
 		const tracked = preparing.then(
@@ -12924,7 +12939,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				attribution: options?.attribution,
 				richText: expanded.richText,
 				audios: options?.audios,
-				rawText: text,
+				videos: options?.videos,
+				rawText: options?.typedText ?? text,
 				onPromptQueued: options?.onPromptQueued,
 			});
 			return;
@@ -12980,7 +12996,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	async joinActiveTurn(
 		text: string,
 		images?: ImageContent[],
-		options?: { queue?: "steering" | "followUp" },
+		options?: PromptClips & { queue?: "steering" | "followUp"; typedText?: string },
 	): Promise<boolean> {
 		// Liveness first: an idle session hands the content back
 		// (`promptRequired` at the ACP bridge) without validating it — the
@@ -13036,7 +13052,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const mode = options?.queue === "followUp" ? "followUp" : "steer";
 		return await this.#queueUserMessage(expandPromptTemplate(text, [...this.#promptTemplates]), images, mode, {
 			timestamp: Date.now(),
-			rawText: text,
+			rawText: options?.typedText ?? text,
+			audios: options?.audios,
+			videos: options?.videos,
 			requireActiveRun: true,
 			skipIdleDrain: true,
 		});
@@ -13076,6 +13094,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			/** Original structured prompt for raw queue admission, or a previously prepared input. */
 			richText?: readonly RichTextPart[];
 			audios?: AudioContent[];
+			videos?: VideoDataContent[];
 			preparedInput?: {
 				richText?: readonly RichTextPart[];
 				display: string;
@@ -13165,6 +13184,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 		if (options?.audios?.length) {
 			content.push(...options.audios);
+		}
+		if (options?.videos?.length) {
+			content.push(...options.videos);
 		}
 		if (
 			(mode !== "aside" && this.#sessionGeneration !== sessionGeneration) ||
@@ -13308,6 +13330,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			const text = typeof draft === "string" ? draft : draft.text;
 			const images = typeof draft === "string" ? undefined : draft.images;
 			const audios = typeof draft === "string" ? undefined : draft.audios;
+			const videos = typeof draft === "string" ? undefined : draft.videos;
 			const expanded = this.#expandKeepingAtoms(
 				text,
 				text,
@@ -13321,9 +13344,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				rawText: this.#providerBoundary.obfuscateText(text) ?? text,
 				modelText: input.model,
 				richText: input.richText,
-				content: [{ type: "text", text: input.display }, ...(normalized ?? []), ...(audios ?? [])],
+				content: [
+					{ type: "text", text: input.display },
+					...(normalized ?? []),
+					...(audios ?? []),
+					...(videos ?? []),
+				],
 				images,
 				audios,
+				videos,
 				attachments: [],
 			};
 		});
@@ -13343,7 +13372,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 */
 	#reportDroppedPrompt(
 		text: string,
-		options: Pick<PromptOptions, "images" | "audios" | "richText" | "synthetic"> | undefined,
+		options: Pick<PromptOptions, "images" | "audios" | "videos" | "richText" | "synthetic"> | undefined,
 		followUps: PromptFollowUps | undefined,
 		reason?: string,
 	): void {
@@ -13354,6 +13383,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			...(options?.richText && { richText: options.richText }),
 			...(options?.images?.length && { images: options.images }),
 			...(options?.audios?.length && { audios: options.audios }),
+			...(options?.videos?.length && { videos: options.videos }),
 			...(reason !== undefined && { reason }),
 			...(unsent.length > 0 && { followUps: unsent }),
 		});

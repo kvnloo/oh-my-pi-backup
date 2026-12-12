@@ -14,7 +14,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { type AgentMessage, ThinkingLevel } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
+import type { AudioContent, ImageContent, Model, VideoDataContent } from "@oh-my-pi/pi-ai";
 import { OAuthError } from "@oh-my-pi/pi-ai/error";
 import { getOAuthProviders, isLoginListed } from "@oh-my-pi/pi-ai/oauth";
 import { toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
@@ -66,7 +66,9 @@ import { agentMesh } from "../../irc/mesh";
 import { disposeLocalMcpHost } from "../../mcp/host/local";
 import type { MCPManager } from "../../mcp/manager";
 import { reconnectMcpManagerServer } from "../../mcp/oauth-reauth";
-import type { RestoredQueuedMessage } from "../../session/agent-session-types";
+import type { PromptClips, PromptMedia, RestoredQueuedMessage } from "../../session/agent-session-types";
+import { fitPromptClips } from "../../session/prompt-clips";
+import { untilAborted } from "@oh-my-pi/pi-utils/abortable";
 import { CACHE_WARMING_MODES } from "../../session/cache-warmer";
 import { saveLocalHandoff } from "../../session/compaction/local-handoff";
 import { cfgExtendedContext } from "../../session/context-settings";
@@ -327,11 +329,11 @@ export async function runRpcSkillCommand(
 	streamingBehavior: "steer" | "followUp" = "steer",
 	prebuilt?: BuiltSkillPromptMessage,
 	onPromptAdmitted?: () => void,
-	images?: ImageContent[],
+	media?: PromptMedia,
 	onPromptQueued?: (queued: readonly AgentMessage[]) => void,
 ): Promise<boolean> {
 	const built = prebuilt ?? (await session.buildUserSkillPrompt(invocation.skill, invocation));
-	return session.promptCustomMessage(createSkillPromptMessage(built, { images }), {
+	return session.promptCustomMessage(createSkillPromptMessage(built, media), {
 		streamingBehavior,
 		queueChipText: built.details.prompt,
 		onPromptAdmitted,
@@ -382,6 +384,8 @@ export async function dispatchRpcSkillPrompt(input: {
 	onError: (error: Error) => void;
 	extensionUserMessageTracker: RpcExtensionUserMessageTracker;
 	images?: ImageContent[];
+	audios?: AudioContent[];
+	videos?: VideoDataContent[];
 	isCurrent?: () => boolean | Promise<boolean>;
 	/** Lets a loop waiting for its prompt take this skill invocation (see `RpcLoopController.capture`). */
 	loopCapture?: (
@@ -413,7 +417,7 @@ export async function dispatchRpcSkillPrompt(input: {
 						onReachedAgent?.();
 						onPromptAdmitted();
 					},
-					input.images,
+					{ images: input.images, audios: input.audios, videos: input.videos },
 					queued => input.results.queued(input.ticket, queued, giveBack),
 				);
 			return input.loopCapture ? input.loopCapture(input.message, start) : start();
@@ -429,11 +433,11 @@ export async function tryRunRpcSkillCommand(
 	session: RpcSkillCommandSession,
 	text: string,
 	streamingBehavior: "steer" | "followUp" = "steer",
-	images?: ImageContent[],
+	media?: PromptMedia,
 ): Promise<RpcSkillCommandResult | false> {
 	const invocation = resolveRpcSkillInvocation(session, text);
 	if (!invocation) return false;
-	await runRpcSkillCommand(session, invocation, streamingBehavior, undefined, undefined, images);
+	await runRpcSkillCommand(session, invocation, streamingBehavior, undefined, undefined, media);
 	return { agentInvoked: true };
 }
 
@@ -789,8 +793,8 @@ function encodedBytes(value: unknown): number {
 
 /**
  * Build the `remove_queued_message` response within `maxBytes`. The message is already removed,
- * so an oversized response must not become a transport-limit error that loses it: its images are
- * omitted instead (`imagesDropped`).
+ * so an oversized response must not become a transport-limit error that loses it: its attachments
+ * are omitted instead (`imagesDropped` for images, `audioVideoDropped` for audio or video).
  */
 export function fitRemoveQueuedMessageResponse(
 	id: string | undefined,
@@ -804,15 +808,26 @@ export function fitRemoveQueuedMessageResponse(
 		success: true,
 		data,
 	});
-	if (!removed?.images) return response({ removed: removed !== undefined });
-	const full = response({ removed: true, images: removed.images });
-	return encodedBytes(full) <= maxBytes ? full : response({ removed: true, imagesDropped: true });
+	const hasAttachments = Boolean(removed?.images?.length || removed?.audios?.length || removed?.videos?.length);
+	if (!removed || !hasAttachments) return response({ removed: removed !== undefined });
+	const full = response({
+		removed: true,
+		...(removed.images?.length ? { images: removed.images } : {}),
+		...(removed.audios?.length ? { audios: removed.audios } : {}),
+		...(removed.videos?.length ? { videos: removed.videos } : {}),
+	});
+	if (encodedBytes(full) <= maxBytes) return full;
+	return response({
+		removed: true,
+		...(removed.images?.length ? { imagesDropped: true as const } : {}),
+		...(removed.audios?.length || removed.videos?.length ? { audioVideoDropped: true as const } : {}),
+	});
 }
 
 /**
  * Build the `abort_and_restore_queue` response within `maxBytes`. The queue is already withdrawn,
- * so an oversized response must not become a transport-limit error that loses it: images go first
- * (`imagesDropped`, keeping every text), then the newest entries (`truncated`, keeping an
+ * so an oversized response must not become a transport-limit error that loses it: attachments go
+ * first (`imagesDropped` / `audioVideoDropped`, keeping every text), then the newest entries (`truncated`, keeping an
  * oldest-first prefix of steering then follow-ups).
  */
 export function fitAbortAndRestoreQueueResponse(
@@ -829,15 +844,20 @@ export function fitAbortAndRestoreQueueResponse(
 	});
 	const full = response(restored);
 	if (encodedBytes(full) <= maxBytes) return full;
-	const imagesDropped = [...restored.steering, ...restored.followUp].some(entry => entry.images?.length);
-	const flags = imagesDropped ? { imagesDropped: true as const } : {};
+	const entries = [...restored.steering, ...restored.followUp];
+	const imagesDropped = entries.some(entry => Boolean(entry.images?.length));
+	const audioVideoDropped = entries.some(entry => Boolean(entry.audios?.length || entry.videos?.length));
+	const flags = {
+		...(imagesDropped ? { imagesDropped: true as const } : {}),
+		...(audioVideoDropped ? { audioVideoDropped: true as const } : {}),
+	};
 	const textOnly = {
 		steering: restored.steering.map(({ text }) => ({ text })),
 		followUp: restored.followUp.map(({ text }) => ({ text })),
 	};
-	if (imagesDropped) {
-		const withoutImages = response({ ...textOnly, ...flags });
-		if (encodedBytes(withoutImages) <= maxBytes) return withoutImages;
+	if (imagesDropped || audioVideoDropped) {
+		const withoutAttachments = response({ ...textOnly, ...flags });
+		if (encodedBytes(withoutAttachments) <= maxBytes) return withoutAttachments;
 	}
 	const fitted: RpcAbortAndRestoreQueueResult = { steering: [], followUp: [], ...flags, truncated: true };
 	// Exact: each entry adds its own JSON plus a comma after the first in its array.
@@ -2345,6 +2365,10 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			if (!(await isCurrent())) return "cancelled";
 			let text = command.message;
 			let images = command.images;
+			let { audios, videos } = command;
+			// Lines for the clips the model cannot take, sent with the text; commands still see the text as typed.
+			let omitted: readonly string[] = [];
+			const withOmitted = (value: string) => [value, ...omitted].filter(Boolean).join("\n\n");
 			// The slash invocation a builtin rewrote into its prompt; queued-message matching keeps using it.
 			let typedText: string | undefined;
 			// Set when `/goal` holds goal continuation back for the first turn this prompt carries; released once
@@ -2352,23 +2376,42 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			let releaseGoalFirstTurn: (() => void) | undefined;
 			try {
 				// The client's user is attending: peers this instance is talking to get a fresh wake budget.
-				if (text.trim() || images?.length) agentMesh()?.noteUserInput();
+				if (text.trim() || images?.length || audios?.length || videos?.length) agentMesh()?.noteUserInput();
 				const runner = session.extensionRunner;
 				if (runner?.hasHandlers("input")) {
-					const result = await runner.emitInput(text, images, "rpc");
+					const result = await runner.emitInput(text, images, "rpc", { audios, videos });
 					if (!(await isCurrent())) return "cancelled";
 					if (result.handled) return "local";
 					if (result.text !== undefined) text = result.text;
 					if (result.images !== undefined) images = result.images;
+					if (result.audios !== undefined) audios = result.audios;
+					if (result.videos !== undefined) videos = result.videos;
 				}
 				if (!(await isCurrent())) return "cancelled";
-				if (!text.trim() && !images?.length) return "local";
+				if (!text.trim() && !images?.length && !audios?.length && !videos?.length) return "local";
+				let clips: PromptClips = {};
+				if (audios?.length || videos?.length) {
+					// Converting audio runs ffmpeg: an abort or a disconnect stops it.
+					const fitting = new AbortController();
+					builtinCommandAborts.add(fitting);
+					try {
+						// Until discovery settles, the model may not list the audio or video it takes.
+						if (session.startupModelRebind) await untilAborted(fitting.signal, session.startupModelRebind);
+						({ omitted, ...clips } = await fitPromptClips(session, { audios, videos }, fitting.signal));
+					} catch (cause) {
+						if (fitting.signal.aborted) return "cancelled";
+						throw cause;
+					} finally {
+						builtinCommandAborts.delete(fitting);
+					}
+					if (!(await isCurrent())) return "cancelled";
+				}
 				if (command.type === "steer") {
-					await session.steer(text, images);
+					await session.steer(withOmitted(text), images, { ...clips, typedText: text });
 					return "admitted";
 				}
 				if (command.type === "follow_up") {
-					await session.followUp(text, images);
+					await session.followUp(withOmitted(text), images, { ...clips, typedText: text });
 					return "admitted";
 				}
 				if (command.type === "prompt") {
@@ -2380,12 +2423,13 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 						const skillResult = await dispatchRpcSkillPrompt({
 							ticket: promptTicket,
 							session,
-							message: text,
+							message: withOmitted(text),
 							streamingBehavior,
 							results: promptResults,
 							onError: onPromptError(command.id, "prompt"),
 							extensionUserMessageTracker,
 							images,
+							...clips,
 							isCurrent,
 							loopCapture: (skillText, start) => loopController.capture(skillText, start),
 						});
@@ -2493,9 +2537,10 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					// a prompt an extension or custom command handles locally is never repeated.
 					startPrompt: onPromptAdmitted =>
 						loopController.capture(text, (onPromptReachedAgent, giveBack) =>
-							session.prompt(text, {
+							session.prompt(withOmitted(text), {
 								images,
-								typedText,
+								...clips,
+								typedText: typedText ?? text,
 								...(command.type === "prompt" ? { streamingBehavior: command.streamingBehavior } : {}),
 								onPromptAdmitted,
 								onPromptReachedAgent,
