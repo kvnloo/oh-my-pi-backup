@@ -21,6 +21,7 @@
 - GPT-6.3 Astra can now reuse cached system prompts through third-party Responses proxies ([#22716](https://github.com/can1357/oh-my-pi/pull/22716) by [@TatsukiMeng](https://github.com/TatsukiMeng))
 - `generate_image` with an OpenAI API key no longer fails with "The requested model 'gpt-5-search-api' is not supported with the Responses API": OpenAI discovery no longer lists the Chat-Completions-only search models (`gpt-5-search-api`, `*-search-preview`) as Responses models ([#22594](https://github.com/can1357/oh-my-pi/issues/22594))
 - Snapcompact keeps more history on Codex GPT-6.3 Astra, GPT-6.2 Astra and GPT-6.2 Sol when the available context limits the archive ([#22642](https://github.com/can1357/oh-my-pi/pull/22642) by [@will-bogusz](https://github.com/will-bogusz))
+- Added Devin plan-status ACU usage fields to the bundled Devin protocol schema ([#22677](https://github.com/can1357/oh-my-pi/pull/22677) by [@DusKing1](https://github.com/DusKing1)).
 
 ### Removed
 
