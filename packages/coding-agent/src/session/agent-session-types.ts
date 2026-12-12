@@ -19,6 +19,7 @@ import type {
 	ServiceTierByFamily,
 	SimpleStreamOptions,
 	ToolChoice,
+	VideoDataContent,
 } from "@oh-my-pi/pi-ai";
 import type { postmortem } from "@oh-my-pi/pi-utils";
 import type { AdvisorConfig } from "../advisor/advisor-config-types";
@@ -537,6 +538,8 @@ export interface PromptOptions {
 	images?: ImageContent[];
 	/** Audio recording attachments. */
 	audios?: AudioContent[];
+	/** Inline or URL video attachments. */
+	videos?: VideoDataContent[];
 	/** Queue behavior while streaming. `"aside"` is non-interrupting — it does not steer/follow-up
 	 *  an in-flight tool batch, injecting at the next step boundary instead (see
 	 *  AgentSession.sendUserMessage's `deliverAs: "aside"`). */
@@ -598,6 +601,8 @@ export interface DroppedPrompt {
 	images?: ImageContent[];
 	/** Audio attachments submitted with the prompt. */
 	audios?: AudioContent[];
+	/** Video attachments submitted with the prompt. */
+	videos?: VideoDataContent[];
 	/** Why the session refused it (e.g. the cost cap), for hosts to show beside the restored text; absent for an abort. */
 	reason?: string;
 	/** {@link PromptOptions.followUps} that were never sent, in order. */
@@ -607,7 +612,13 @@ export interface DroppedPrompt {
 /** One queued list item: plain SDK input or a complete structured composer draft. */
 export type PromptFollowUp =
 	| string
-	| { text: string; richText: readonly RichTextPart[]; images?: ImageContent[]; audios?: AudioContent[] };
+	| {
+			text: string;
+			richText: readonly RichTextPart[];
+			images?: ImageContent[];
+			audios?: AudioContent[];
+			videos?: VideoDataContent[];
+	  };
 
 /** Options for AgentSession.followUp(). */
 export interface FollowUpOptions {
@@ -615,6 +626,8 @@ export interface FollowUpOptions {
 	richText?: readonly RichTextPart[];
 	/** Audio recording attachments. */
 	audios?: AudioContent[];
+	/** Inline or URL video attachments. */
+	videos?: VideoDataContent[];
 	/** Enqueue as a hidden developer message instead of a user follow-up. */
 	synthetic?: boolean;
 	/** Whether to expand file-based prompt templates (default: true). */
@@ -631,6 +644,8 @@ export interface SteerOptions {
 	richText?: readonly RichTextPart[];
 	/** Audio recording attachments. */
 	audios?: AudioContent[];
+	/** Inline or URL video attachments. */
+	videos?: VideoDataContent[];
 	/** Explicit billing/initiator attribution. */
 	attribution?: MessageAttribution;
 	/** Called synchronously with the messages pushed onto the steering queue. See {@link PromptOptions.onPromptQueued}. */
@@ -743,6 +758,7 @@ export type RestoredQueuedMessage = {
 	richText?: RichText;
 	images?: ImageContent[];
 	audios?: AudioContent[];
+	videos?: VideoDataContent[];
 };
 
 /** Queue labels for legacy RPC consumers and exact documents for the editor and dock. */
