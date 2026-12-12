@@ -273,6 +273,7 @@ import {
 	capArchiveFrameBytes,
 	clampProviderContextImageBytes,
 	clampProviderContextImages,
+	clampProviderContextMediaBytes,
 	dropUnreadableContextImages,
 } from "./session/provider-image-budget";
 import {
@@ -418,6 +419,7 @@ import { ttsTool } from "./tools/tts";
 import type { ActiveRepoContext } from "./modes/view-model/status-line/host";
 import { resolveActiveRepoContext } from "./utils/active-repo-context";
 import { EventBus, emitSubagentFrame } from "./utils/event-bus";
+import { normalizeProviderContextMediaForModel } from "./utils/audio";
 import { normalizeProviderContextImagesForModel } from "./utils/image-loading";
 import { ImageDescriptions, shouldDescribeImagesForTextModel } from "./utils/image-vision-fallback";
 import { formatLocalCalendarDate } from "./utils/local-date";
@@ -5469,6 +5471,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					transformModel,
 					!cfgImagesNoAutoResize.get(settings),
 				);
+				transformed = await normalizeProviderContextMediaForModel(transformed, transformModel, signal);
 				// After the model-specific normalizers: they carry better wording for the
 				// cases they own (STB WebP), so this stays the backstop for everything
 				// else, and it runs before the blob broker uploads any of these bytes.
@@ -5485,7 +5488,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				);
 				// Byte budget after decoration: URL/file-referenced images carry no inline bytes.
 				transformed = clampProviderContextImageBytes(
-					transformed,
+					clampProviderContextMediaBytes(transformed, transformModel),
 					transformModel,
 					cfgImagesEvictionStep.get(settings),
 				);
