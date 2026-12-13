@@ -5,6 +5,7 @@
 ### Fixed
 
 - A transient error carrying `x-should-retry: false` now goes straight to the fallback chain (or ends the turn) instead of being retried on the same model ([#22735](https://github.com/can1357/oh-my-pi/issues/22735))
+- Fixed Factory Droid usage showing no limits for enterprise credit-billed accounts without rolling rate-limit windows ([#22773](https://github.com/can1357/oh-my-pi/pull/22773) by [@DusKing1](https://github.com/DusKing1)).
 
 ## [19.6.0] - 2026-12-12
 
