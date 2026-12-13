@@ -1584,6 +1584,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	#turnIndex = 0;
 	#messageEndPersistenceTail: Promise<void> = Promise.resolve();
 	#pendingMessageEndPersistence = new Map<string, Promise<void>>();
+	/** Completed todo calls awaiting journal append, and whether a newer edit superseded each one. */
+	#pendingTodoResults = new Map<string, boolean>();
 	#persistedMessageKeys: { anchor: string; keys: Set<string> } | undefined;
 
 	// Custom commands (TypeScript slash commands)
@@ -5473,6 +5475,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		const wasFresh = cache !== undefined && cache.anchor === this.#persistedMessageKeysAnchor();
 		// A digest entry carries no persistence key, so the memo stays valid across it.
 		if (message.role === "assistant") this.#tools.recordReplyPrompt(message);
+		if (message.role === "toolResult" && message.toolName === "todo") {
+			if (this.#pendingTodoResults.get(message.toolCallId) && isRecord(message.details)) {
+				message = { ...message, details: { ...message.details, superseded: true } };
+			}
+			this.#pendingTodoResults.delete(message.toolCallId);
+		}
 		const entryId = this.sessionManager.appendMessage(message);
 		if (message.role === "assistant") {
 			(message as PersistedAssistantMessage)[kPersistedSessionEntryId] = entryId;
@@ -5958,6 +5966,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 		if (event.type === "tool_execution_start") {
 			this.#recordToolExecutionStart(event);
+		}
+		// Lifecycle listeners can commit synchronously, before the loop even emits message_end.
+		if (event.type === "tool_execution_end" && event.toolName === "todo" && !event.isError) {
+			this.#pendingTodoResults.set(event.toolCallId, false);
 		}
 
 		// Both buffer resets run before the awaited fan-out: event handlers run
@@ -9977,6 +9989,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// survive to be replayed by a focus rebuild in the reset session (#10447).
 		this.#activeToolExecutionUpdates.clear();
 		this.#runningJobCalls.clear();
+		this.#pendingTodoResults.clear();
 	}
 
 	/**
@@ -13805,6 +13818,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	commitTodoPhases(phases: TodoPhase[]): void {
 		this.#todo.setPhases(phases);
 		this.sessionManager.appendCustomEntry(USER_TODO_EDIT_CUSTOM_TYPE, { phases: this.#todo.phases });
+		for (const id of this.#pendingTodoResults.keys()) this.#pendingTodoResults.set(id, true);
 	}
 
 	/** `todo.backend` when this main session mirrors its list to an extension backend. */
