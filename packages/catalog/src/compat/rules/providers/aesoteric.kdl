@@ -9,7 +9,7 @@ provider "aesoteric" {
 	// Live `/v1/models` carries the full catalog, pricing, modalities, and
 	// reasoning effort ladder; do not backfill from other hosts.
 	skip-cross-provider-reference-fills #true
-	discovery label="Aesoteric"
+	discovery label="Aesoteric" allow-unauthenticated=#true
 
 	// Snapshot of public `GET /v1/models` (2026-12-13), bundled so the provider
 	// is usable offline or before live discovery runs.

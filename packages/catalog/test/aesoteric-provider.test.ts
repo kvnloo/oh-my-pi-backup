@@ -3,11 +3,17 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { seedModels } from "@oh-my-pi/pi-catalog/compat/providers";
 import { carriesReasoning } from "@oh-my-pi/pi-catalog/compat/reasoning-carry";
 import { Effort } from "@oh-my-pi/pi-catalog/effort";
 import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
 import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
-import { aesotericModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
+import {
+	aesotericModelManagerOptions,
+	allowsUnauthenticatedCatalogDiscovery,
+	isCatalogDescriptor,
+	PROVIDER_DESCRIPTORS,
+} from "@oh-my-pi/pi-catalog/provider-models";
 import type { FetchImpl } from "@oh-my-pi/pi-catalog/types";
 
 /** Row mirrors live `GET https://api.aesoteric.ai/v1/models` (2026-12-13). */
@@ -47,6 +53,9 @@ async function discover(data: Record<string, unknown>[], apiKey?: string) {
 	return { requests, models: (specs ?? []).map(spec => buildModel(spec)) };
 }
 
+const AUTHORED_SEED = buildModel(seedModels<"openai-completions">("aesoteric")[0]!);
+const DISCOVERY_REFERENCE = getBundledModels("aesoteric").find(model => model.id === DEEPSEEK_ROW.id) ?? AUTHORED_SEED;
+
 let tempDir: string | undefined;
 
 afterEach(async () => {
@@ -55,18 +64,58 @@ afterEach(async () => {
 });
 
 describe("Aesoteric discovery", () => {
-	test("maps live /v1/models pricing, modalities, effort ladder, and output ceiling", async () => {
-		const { requests, models } = await discover([DEEPSEEK_ROW], "sk-aeso-test");
+	test("authored seed and descriptor enable public catalog discovery without anonymous inference", () => {
+		const descriptor = PROVIDER_DESCRIPTORS.find(item => item.providerId === "aesoteric");
+		expect(descriptor).toBeDefined();
+		expect(descriptor).toMatchObject({
+			defaultModel: DEEPSEEK_ROW.id,
+			dynamicModelsAuthoritative: true,
+			skipCrossProviderReferenceFills: true,
+			catalogDiscovery: {
+				label: "Aesoteric",
+				allowUnauthenticated: true,
+				envVars: ["AESOTERIC_API_KEY"],
+			},
+		});
+		expect(descriptor?.allowUnauthenticated).toBeUndefined();
+		expect(descriptor && isCatalogDescriptor(descriptor) && allowsUnauthenticatedCatalogDiscovery(descriptor)).toBe(
+			true,
+		);
 
-		expect(requests).toEqual([{ url: "https://api.aesoteric.ai/v1/models", authorization: "Bearer sk-aeso-test" }]);
-		const model = models.find(item => item.id === DEEPSEEK_ROW.id);
-		expect(model).toMatchObject({
+		const seeds = seedModels<"openai-completions">("aesoteric").map(spec => buildModel(spec));
+		expect(seeds.map(model => model.id)).toEqual([DEEPSEEK_ROW.id]);
+		expect(seeds[0]).toMatchObject({
 			name: "DeepSeek V4.1 Flash 1017 Abliterated",
 			input: ["text", "image"],
 			contextWindow: 1048576,
 			maxTokens: 131072,
 			reasoning: true,
 			cost: { input: 0.32, output: 1.31, cacheRead: 0.008, cacheWrite: 0 },
+			identity: { class: "deepseek", family: "flash", revision: "4.1.0" },
+			thinking: {
+				mode: "effort",
+				efforts: [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh, Effort.Max],
+			},
+			compat: {
+				reasoningDisableMode: "none-effort",
+				supportsStore: false,
+			},
+		});
+		expect(seeds[0]?.thinking?.requiresEffort).not.toBe(true);
+	});
+
+	test("maps live /v1/models pricing, modalities, effort ladder, and output ceiling", async () => {
+		const { requests, models } = await discover([DEEPSEEK_ROW], "sk-aeso-test");
+
+		expect(requests).toEqual([{ url: "https://api.aesoteric.ai/v1/models", authorization: "Bearer sk-aeso-test" }]);
+		const model = models.find(item => item.id === DEEPSEEK_ROW.id);
+		expect(model).toMatchObject({
+			name: DISCOVERY_REFERENCE.name,
+			input: ["text", "image"],
+			contextWindow: 1048576,
+			maxTokens: 131072,
+			reasoning: true,
+			cost: { input: 0.32, output: 1.31, cacheRead: 0.008, cacheWrite: DISCOVERY_REFERENCE.cost.cacheWrite },
 			identity: { class: "deepseek", family: "flash", revision: "4.1.0" },
 			thinking: {
 				mode: "effort",
@@ -88,33 +137,33 @@ describe("Aesoteric discovery", () => {
 		expect(models.map(model => model.id)).toEqual([DEEPSEEK_ROW.id]);
 	});
 
-	test("partial pricing preserves omitted seed legs and explicit zero overrides stale rates", async () => {
+	test("partial pricing preserves omitted fallback legs and explicit zero overrides stale rates", async () => {
 		const { models: partialModels } = await discover([
 			{
 				...DEEPSEEK_ROW,
 				pricing: { prompt: "0.0000004" },
 			},
 		]);
-		expect(partialModels[0]?.cost).toEqual({ input: 0.4, output: 1.31, cacheRead: 0.008, cacheWrite: 0 });
+		expect(partialModels[0]?.cost).toEqual({ ...DISCOVERY_REFERENCE.cost, input: 0.4 });
 
 		const { models: freeModels } = await discover([
 			{
 				...DEEPSEEK_ROW,
-				pricing: { prompt: "0", completion: "0", input_cache_read: "0" },
+				pricing: { prompt: "0", completion: "0", input_cache_read: "0", input_cache_write: "0" },
 			},
 		]);
 		expect(freeModels[0]?.cost).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 	});
 
-	test("a minimal row without optional fields falls back to its seed values", async () => {
+	test("a minimal row without optional fields falls back to its reference values", async () => {
 		const { models } = await discover([{ id: DEEPSEEK_ROW.id, object: "model" }]);
 
 		expect(models[0]).toMatchObject({
-			name: "DeepSeek V4.1 Flash 1017 Abliterated",
-			input: ["text", "image"],
-			contextWindow: 1048576,
+			name: DISCOVERY_REFERENCE.name,
+			input: DISCOVERY_REFERENCE.input,
+			contextWindow: DISCOVERY_REFERENCE.contextWindow,
 			maxTokens: 131072,
-			cost: { input: 0.32, output: 1.31, cacheRead: 0.008, cacheWrite: 0 },
+			cost: DISCOVERY_REFERENCE.cost,
 			thinking: {
 				efforts: [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh, Effort.Max],
 			},
@@ -159,13 +208,24 @@ describe("Aesoteric discovery", () => {
 		expect(carriesReasoning(source, target)).toBe(false);
 	});
 
-	test("bundled catalog contains the seed and live discovery replaces stale rows while filtering non-text outputs", async () => {
-		const bundled = getBundledModels("aesoteric").find(model => model.id === DEEPSEEK_ROW.id);
-		expect(bundled).toBeDefined();
-		expect(bundled?.cost).toEqual({ input: 0.32, output: 1.31, cacheRead: 0.008, cacheWrite: 0 });
-		expect(bundled?.maxTokens).toBe(131072);
-
+	test("offline fallback serves the authored seed and live discovery replaces it while filtering non-text outputs", async () => {
 		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-aesoteric-"));
+		const cacheDbPath = path.join(tempDir, "models.db");
+
+		const offline = await resolveProviderModels(
+			{
+				...aesotericModelManagerOptions({
+					apiKey: "sk-aeso-test",
+					fetch: async () => new Response(null, { status: 503 }),
+				}),
+				cacheDbPath,
+			},
+			"online",
+		);
+		expect(offline.models.map(model => model.id)).toEqual([AUTHORED_SEED.id]);
+		expect(offline.models[0]?.cost).toEqual(AUTHORED_SEED.cost);
+		expect(offline.models[0]?.maxTokens).toBe(AUTHORED_SEED.maxTokens);
+
 		const fetch: FetchImpl = async () =>
 			Response.json({
 				object: "list",
@@ -186,7 +246,7 @@ describe("Aesoteric discovery", () => {
 		const { models } = await resolveProviderModels(
 			{
 				...aesotericModelManagerOptions({ apiKey: "sk-aeso-test", fetch }),
-				cacheDbPath: path.join(tempDir, "models.db"),
+				cacheDbPath,
 			},
 			"online",
 		);
