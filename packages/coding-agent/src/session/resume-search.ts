@@ -902,7 +902,7 @@ async function scoreStage1Cards(
 			const questionsRecord: Record<string, NoulQuestion> = {};
 			for (const cand of batch) {
 				sessionsRecord[cand.cardId] = cand.cardText;
-				questionsRecord[cand.cardId] = renderQuestion(QUESTIONS.card, { key: cand.cardId, query });
+				questionsRecord[cand.cardId] = renderQuestion(QUESTIONS.card, { key: cand.cardId });
 			}
 			cardJobs.push({
 				batch,
@@ -1072,7 +1072,7 @@ async function verifyStage2Judge(
 				title: truncate(sessionTitle(s), 100),
 				text: item.passage,
 			};
-			questionsRecord[item.key] = renderQuestion(QUESTIONS.passage, { key: item.key, query });
+			questionsRecord[item.key] = renderQuestion(QUESTIONS.passage, { key: item.key });
 		}
 		return {
 			batch,
