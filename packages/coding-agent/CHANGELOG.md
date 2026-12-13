@@ -9,6 +9,7 @@
 - `/precise` now auto-continues to measure or diagnose an anomaly the assistant reported but only guessed at
 - In Tern, clicking a pasted text's label (`📄 #3`) in a sent message opens the whole text in Tern's editor
 - Opt in with `wait.watchdog: true` to stop the main agent sitting in a long `wait` while you hear nothing: after 3 minutes of only waiting, the wait ends and tells the agent to act when a job has printed nothing for 5 minutes, a subagent has made no request for 5 minutes, you have heard nothing for 10 minutes, or finished results are being held back
+- `advisor.holdFinalAnswer` (off by default) hides the final answer in the interactive terminal while waiting advisors review it, so a correction replaces the draft instead of following it; `/advisor show` or a 30-second timer shows the draft early ([#22798](https://github.com/can1357/oh-my-pi/pull/22798) by [@alnaggar-dev](https://github.com/alnaggar-dev))
 
 ### Changed
 
@@ -18,6 +19,7 @@
 
 ### Fixed
 
+- An advisor concern continues the run again after you interrupt the agent to send a queued message; before, it stayed as a card until your next prompt ([#22798](https://github.com/can1357/oh-my-pi/pull/22798) by [@alnaggar-dev](https://github.com/alnaggar-dev))
 - `/clear` now isolates exit recovery, manual retry, and checkpoint rehydration on resume from pre-clear history ([#22812](https://github.com/can1357/oh-my-pi/pull/22812) by [@JustasMasiulis](https://github.com/JustasMasiulis)).
 - Fixed Tern slowing down as a session grows: a tool call streaming after a finished run of compact tool rows no longer resends the whole run on every update, and an update or a new block no longer goes over the whole transcript.
 - Forking or navigating into a tool-call batch now follows the active branch's recorded results without crossing context boundaries or picking later sibling answers (off the active branch it follows the newest answer) ([#22813](https://github.com/can1357/oh-my-pi/pull/22813) by [@JustasMasiulis](https://github.com/JustasMasiulis)).

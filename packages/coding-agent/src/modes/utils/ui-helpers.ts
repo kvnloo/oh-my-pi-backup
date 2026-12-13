@@ -57,6 +57,7 @@ import { normalizeBlobExtension } from "../../utils/image-format";
 import { imageAttachmentSource } from "../../utils/image-source";
 import { previewLine, TRUNCATE_LENGTHS } from "../../utils/render-utils";
 import type { IrcExpiryReplay, ParkedAnchors, ParkedIrcExpiry } from "../controllers/event-controller";
+import { HeldAnswerRebuild } from "../controllers/held-answer-controller";
 import { decodeStreamedToolArgs, streamingStringKeysForTool } from "../controllers/tool-args-reveal";
 import { presentKeyedRow, presentUsageRow, recapBlock } from "../controllers/event-blocks";
 import { usageMetrics } from "../../ui/overlays/panels/usage-row";
@@ -75,6 +76,7 @@ import type {
 	CompactionQueuedMessage,
 	InteractiveModeContext,
 	PendingTool,
+	PresentAssistantOptions,
 	RenderInitialMessagesOptions,
 	RenderSessionContextOptions,
 } from "../types";
@@ -463,6 +465,28 @@ export class UiHelpers {
 	}
 
 	/**
+	 * Present `reply`, the pre-tool part of `message`. A draft the session still holds for review
+	 * (`advisor.holdFinalAnswer`) is drawn unfinalized with its text hidden, so no row of it settles
+	 * before its review ends; the live view's controller takes it over. Whether a draft sent back
+	 * stays collapsed is decided by the replay, from the messages after it.
+	 */
+	#presentReply(
+		ctx: ReplayTarget,
+		message: AssistantMessage,
+		reply: AssistantMessage,
+		options?: PresentAssistantOptions,
+	): AssistantView {
+		if (ctx.viewSession.getAdvisorAnswerHold(message) !== "held") return ctx.presentAssistant(reply, options);
+		const view = ctx.presentAssistant(undefined, options);
+		batch(() => {
+			view.answerReview.set("held");
+			view.message.set(reply);
+		});
+		ctx.eventController?.heldAnswers.adopt(view, message);
+		return view;
+	}
+
+	/**
 	 * Mount the blocks drawing `message` and record the message's block in `transcriptBlocks`.
 	 * Assistant replies draw their pre-tool text only; tool calls and later segments are the
 	 * replay's ({@link renderSessionContext}) or the event controller's.
@@ -485,7 +509,7 @@ export class UiHelpers {
 				return block ? [block] : [];
 			}
 			case "assistant": {
-				const view = ctx.presentAssistant(splitAssistantMessageToolTimeline(message).beforeTools);
+				const view = this.#presentReply(ctx, message, splitAssistantMessageToolTimeline(message).beforeTools);
 				ctx.transcriptBlocks.set(message, view.block);
 				return [view.block];
 			}
@@ -692,6 +716,8 @@ export class UiHelpers {
 			}
 		}
 		const native = ctx.shell.native();
+		// `advisor.holdFinalAnswer`: collapses drafts whose rewrite answered.
+		const heldAnswers = new HeldAnswerRebuild();
 		const messages = sessionContext.messages;
 		const count = resume?.end ?? messages.length;
 		const from = resume?.from ?? 0;
@@ -732,10 +758,17 @@ export class UiHelpers {
 			if (message.role !== "toolResult") flushPendingUsage();
 			if (message.role === "assistant") {
 				const timeline = splitAssistantMessageToolTimeline(message);
-				const assistant = ctx.presentAssistant(timeline.beforeTools, {
+				const assistant = this.#presentReply(ctx, message, timeline.beforeTools, {
 					linkTargets: assistantMessageLinkTargets(message, linkTargets),
 				});
 				ctx.transcriptBlocks.set(message, assistant.block);
+				heldAnswers.assistant(message, assistant);
+				// Only the session knows which replacement is still pending. An unrelated
+				// active run must not hide the draft of an earlier, interrupted rewrite.
+				if (ctx.viewSession.getAdvisorAnswerHold(message) === "revised") {
+					assistant.answerReview.set("revised");
+					ctx.eventController?.heldAnswers.adoptRewrite({ view: assistant, message });
+				}
 				const usage = message.usage;
 				const explained = sessionContext.cacheMissExplainedAt?.[i] ?? false;
 				assistant.cacheInvalidation.set(
@@ -862,6 +895,7 @@ export class UiHelpers {
 				pendingUsage = request && usageMetrics(request).length > 0 ? request : undefined;
 				pendingReadUsageCallIds = pendingUsage ? groupedReadUsageCallIds(message) : undefined;
 			} else if (message.role === "toolResult") {
+				heldAnswers.other(message);
 				if (options.preservedLiveToolCallIds?.has(message.toolCallId)) continue;
 				const errored = erroredCalls.get(message.toolCallId);
 				// The placeholder for a call that never ran keeps the turn's error.
@@ -986,6 +1020,7 @@ export class UiHelpers {
 				// A turn's prompt (see TurnUsageTally.observe) starts its clock, as live; a run starting in view
 				// is counted whole.
 				if (turnUsage.observe(message)) runStartUnseen = false;
+				heldAnswers.other(message);
 				if (irc && (message.role === "custom" || message.role === "hookMessage"))
 					irc.render(message, () => this.addMessageToChat(message, undefined, ctx));
 				else this.addMessageToChat(message, undefined, ctx);

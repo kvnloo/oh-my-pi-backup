@@ -165,6 +165,7 @@ export const BUILTIN_COLLABORATION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpe
 			on: inlineChoice("Enable the advisor"),
 			off: inlineChoice("Disable the advisor"),
 			status: inlineChoice("Show advisor status"),
+			show: inlineChoice("Show the answer held for advisor review"),
 			dump: inlineChoice("Copy the advisor's transcript to clipboard", "[raw]"),
 			configure: inlineChoice("Open the advisor configuration editor (TUI)"),
 		}),
@@ -196,10 +197,12 @@ export const BUILTIN_COLLABORATION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpe
 			if (ADVISOR_TOGGLES.includes(verb)) {
 				ctx.showStatus(await toggleAdvisor(verb, ctx.session, text => ctx.showWarning(text)));
 				ctx.statusLine.refresh();
+			} else if (verb === "show" && !rest) {
+				if (!ctx.session.showAdvisorDraft()) ctx.showStatus("No answer is held for review.");
 			} else if (verb === "status") await ctx.handleAdvisorStatusCommand();
 			else if (verb === "dump") await ctx.handleAdvisorDumpCommand(rest.toLowerCase() === "raw");
 			else if (verb === "configure") ctx.showAdvisorConfigure();
-			else ctx.showStatus(ADVISOR_USAGE);
+			else ctx.showStatus(`${ADVISOR_USAGE} or /advisor show`);
 		}),
 	},
 	{
