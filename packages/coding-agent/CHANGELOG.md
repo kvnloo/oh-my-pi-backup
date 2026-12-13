@@ -5,6 +5,7 @@
 ### Added
 
 - `/precise` now auto-continues to measure or diagnose an anomaly the assistant reported but only guessed at
+- Set `git.openPrOnly: true` (**Open PRs Only** in `/settings`) to show the current branch's pull request in the status line only while it is open, hiding merged and closed ones ([#22750](https://github.com/can1357/oh-my-pi/issues/22750))
 
 ### Fixed
 
