@@ -5,6 +5,7 @@
 ### Added
 
 - Leave a model preset with `/modelpreset clear` (or the "no preset" entry of the `/modelpreset` picker): the session goes back to the configured role models and new sessions start on none ([#22741](https://github.com/can1357/oh-my-pi/pull/22741) by [@JustasMasiulis](https://github.com/JustasMasiulis)).
+- Added `/login aesoteric` and `AESOTERIC_API_KEY` for Aesoteric's OpenAI-compatible API ([#22762](https://github.com/can1357/oh-my-pi/pull/22762) by [@vvsotnikov](https://github.com/vvsotnikov))
 - `/precise` now auto-continues to measure or diagnose an anomaly the assistant reported but only guessed at
 
 ### Changed

@@ -3544,6 +3544,31 @@ function mapAesotericThinking(value: unknown): { hasMetadata: boolean; thinking:
 	};
 }
 
+/** Parse an explicit non-negative per-token USD rate into USD per million tokens; returns `undefined` when omitted or invalid. */
+function parsePerTokenRatePerMillion(value: unknown): number | undefined {
+	if (typeof value === "string" && value.trim() === "") return undefined;
+	const parsed = toNumber(value);
+	if (parsed === undefined || parsed < 0) return undefined;
+	return Number((parsed * 1_000_000).toPrecision(12));
+}
+
+/**
+ * Resolve each Aesoteric pricing leg independently by field presence:
+ * explicit `0` overrides the fallback (free model cards), while omitted or
+ * unparseable legs preserve the seed fallback.
+ */
+function mapAesotericPricing(pricing: unknown, fallback: TokenCost): TokenCost {
+	if (!isRecord(pricing)) return fallback;
+	return {
+		input: parsePerTokenRatePerMillion(pricing.prompt) ?? fallback.input,
+		output: parsePerTokenRatePerMillion(pricing.completion) ?? fallback.output,
+		cacheRead:
+			parsePerTokenRatePerMillion(pricing.input_cache_read ?? pricing.input_cache_reads) ?? fallback.cacheRead,
+		cacheWrite:
+			parsePerTokenRatePerMillion(pricing.input_cache_write ?? pricing.input_cache_writes) ?? fallback.cacheWrite,
+	};
+}
+
 /**
  * Aesoteric `/v1/models` rows carry OpenRouter-style per-token `pricing`,
  * `architecture.input_modalities`, `context_length`, `max_completion_tokens`,
@@ -3561,9 +3586,6 @@ function mapAesotericModel(
 		isRecord(entry.architecture) && Array.isArray(entry.architecture.input_modalities)
 			? entry.architecture.input_modalities
 			: undefined;
-	const priced = isRecord(entry.pricing) ? perTokenPricingCost(entry.pricing) : undefined;
-	const hasPricing =
-		priced !== undefined && (priced.input > 0 || priced.output > 0 || priced.cacheRead > 0 || priced.cacheWrite > 0);
 	const description =
 		typeof entry.description === "string" && entry.description.trim() ? entry.description.trim() : model.description;
 	return {
@@ -3572,7 +3594,7 @@ function mapAesotericModel(
 		reasoning: hasMetadata ? thinking !== undefined : model.reasoning,
 		thinking: hasMetadata ? thinking : model.thinking,
 		input: inputModalities ? toInputCapabilities(inputModalities) : model.input,
-		cost: hasPricing ? priced : model.cost,
+		cost: mapAesotericPricing(entry.pricing, model.cost),
 	};
 }
 

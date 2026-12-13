@@ -25,21 +25,20 @@ provider "aesoteric" {
 	}
 
 	// `DeepSeek-V4.1-Flash-1017-aeso` accepts `none|low|medium|high|xhigh|max`
-	// via `reasoning_effort` (verified from `GET /v1/models`).
+	// via `reasoning_effort` (verified from `GET /v1/models`) and reports
+	// `max_completion_tokens` equal to the full context window (1,048,576),
+	// returning 400 when `input + max_tokens` exceeds context length; cap this
+	// SKU's default output budget so requests leave room for input.
 	models "DeepSeek-V4.1-Flash-1017-aeso" {
 		thinking-efforts "low" "medium" "high" "xhigh" "max"
+		max-tokens-fallback 131072
+		max-tokens-ceiling 131072
 	}
 
 	// `none` disables reasoning cleanly via `reasoning_effort: "none"`.
 	reasoning-disable-mode "none-effort"
 	// `store: true` returns 400 (zero data retention).
 	supports-store #false
-	// `/v1/models` reports `max_completion_tokens` equal to the full context
-	// window (1,048,576), and requests 400 when `input + max_tokens` exceeds
-	// context length; cap the default output budget so requests leave room for
-	// input.
-	max-tokens-fallback 131072
-	max-tokens-ceiling 131072
 
 	// Abliterated weights classify under their base lineage, but their
 	// reasoning must not be carried to or from base DeepSeek hosts.

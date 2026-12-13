@@ -81,11 +81,29 @@ describe("Aesoteric discovery", () => {
 		expect(model?.compat?.stripImageInput).not.toBe(true);
 	});
 
-	test("public discovery works without an API key", async () => {
+	test("discovery HTTP request works without an Authorization header when no key is passed", async () => {
 		const { requests, models } = await discover([DEEPSEEK_ROW]);
 
 		expect(requests).toEqual([{ url: "https://api.aesoteric.ai/v1/models", authorization: null }]);
 		expect(models.map(model => model.id)).toEqual([DEEPSEEK_ROW.id]);
+	});
+
+	test("partial pricing preserves omitted seed legs and explicit zero overrides stale rates", async () => {
+		const { models: partialModels } = await discover([
+			{
+				...DEEPSEEK_ROW,
+				pricing: { prompt: "0.0000004" },
+			},
+		]);
+		expect(partialModels[0]?.cost).toEqual({ input: 0.4, output: 1.31, cacheRead: 0.008, cacheWrite: 0 });
+
+		const { models: freeModels } = await discover([
+			{
+				...DEEPSEEK_ROW,
+				pricing: { prompt: "0", completion: "0", input_cache_read: "0" },
+			},
+		]);
+		expect(freeModels[0]?.cost).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 	});
 
 	test("a minimal row without optional fields falls back to its seed values", async () => {
@@ -108,6 +126,7 @@ describe("Aesoteric discovery", () => {
 			{
 				...DEEPSEEK_ROW,
 				id: "aesoteric-test-mandatory",
+				max_completion_tokens: 262144,
 				reasoning: { supported_efforts: ["low", "high", "max"], default_effort: "high", mandatory: true },
 				architecture: { input_modalities: ["text"], output_modalities: ["text"] },
 			},
@@ -120,6 +139,7 @@ describe("Aesoteric discovery", () => {
 
 		const mandatory = models.find(model => model.id === "aesoteric-test-mandatory");
 		expect(mandatory?.input).toEqual(["text"]);
+		expect(mandatory?.maxTokens).toBe(262144);
 		expect(mandatory?.thinking).toMatchObject({
 			mode: "effort",
 			efforts: [Effort.Low, Effort.High, Effort.Max],
@@ -139,14 +159,30 @@ describe("Aesoteric discovery", () => {
 		expect(carriesReasoning(source, target)).toBe(false);
 	});
 
-	test("bundled catalog contains the seed and live discovery replaces it authoritatively", async () => {
+	test("bundled catalog contains the seed and live discovery replaces stale rows while filtering non-text outputs", async () => {
 		const bundled = getBundledModels("aesoteric").find(model => model.id === DEEPSEEK_ROW.id);
 		expect(bundled).toBeDefined();
 		expect(bundled?.cost).toEqual({ input: 0.32, output: 1.31, cacheRead: 0.008, cacheWrite: 0 });
 		expect(bundled?.maxTokens).toBe(131072);
 
 		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-aesoteric-"));
-		const fetch: FetchImpl = async () => Response.json({ object: "list", data: [DEEPSEEK_ROW] });
+		const fetch: FetchImpl = async () =>
+			Response.json({
+				object: "list",
+				data: [
+					{
+						...DEEPSEEK_ROW,
+						id: "Aesoteric-Next-Model",
+						max_completion_tokens: 65536,
+						architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+					},
+					{
+						id: "Aesoteric-Image-Only",
+						object: "model",
+						architecture: { input_modalities: ["text"], output_modalities: ["image"] },
+					},
+				],
+			});
 		const { models } = await resolveProviderModels(
 			{
 				...aesotericModelManagerOptions({ apiKey: "sk-aeso-test", fetch }),
@@ -154,6 +190,7 @@ describe("Aesoteric discovery", () => {
 			},
 			"online",
 		);
-		expect(models.map(model => model.id)).toEqual([DEEPSEEK_ROW.id]);
+		expect(models.map(model => model.id)).toEqual(["Aesoteric-Next-Model"]);
+		expect(models[0]?.maxTokens).toBe(65536);
 	});
 });
