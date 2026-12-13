@@ -785,23 +785,24 @@ describe("jfind cascade", () => {
 		expect(result.coverage).toBe("complete");
 	});
 
+	function runGit(cwd: string, ...args: string[]): void {
+		const proc = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+		if (proc.exitCode !== 0) throw new Error(proc.stderr.toString("utf8"));
+	}
+
 	it("searches another git branch via rev without the file existing on disk", async () => {
 		const repoDir = await tree({ "README.md": "# Main\n" });
-		const runGit = (...args: string[]) => {
-			const proc = Bun.spawnSync(["git", ...args], { cwd: repoDir, stdout: "pipe", stderr: "pipe" });
-			if (proc.exitCode !== 0) throw new Error(proc.stderr.toString("utf8"));
-		};
-		runGit("init", "-b", "main");
-		runGit("config", "user.name", "Test User");
-		runGit("config", "user.email", "test@example.com");
-		runGit("add", "README.md");
-		runGit("commit", "-m", "initial");
+		runGit(repoDir, "init", "-b", "main");
+		runGit(repoDir, "config", "user.name", "Test User");
+		runGit(repoDir, "config", "user.email", "test@example.com");
+		runGit(repoDir, "add", "README.md");
+		runGit(repoDir, "commit", "-m", "initial");
 
-		runGit("checkout", "-b", "feat/unified-selector");
+		runGit(repoDir, "checkout", "-b", "feat/unified-selector");
 		await Bun.write(path.join(repoDir, "feature.ts"), "export const feature = 1;\n");
-		runGit("add", "feature.ts");
-		runGit("commit", "-m", "add feature");
-		runGit("checkout", "main");
+		runGit(repoDir, "add", "feature.ts");
+		runGit(repoDir, "commit", "-m", "add feature");
+		runGit(repoDir, "checkout", "main");
 
 		const judge = new FakeJudge(request => {
 			if (waveOf(request) === "tree") return 0.9;
@@ -846,15 +847,11 @@ describe("jfind cascade", () => {
 		await fs.symlink("real/target.ts", path.join(repoDir, "link-file.ts"));
 		await fs.symlink("real", path.join(repoDir, "link-dir"));
 
-		const runGit = (...args: string[]) => {
-			const proc = Bun.spawnSync(["git", ...args], { cwd: repoDir, stdout: "pipe", stderr: "pipe" });
-			if (proc.exitCode !== 0) throw new Error(proc.stderr.toString("utf8"));
-		};
-		runGit("init", "-b", "main");
-		runGit("config", "user.name", "Test User");
-		runGit("config", "user.email", "test@example.com");
-		runGit("add", "real/target.ts", "link-file.ts", "link-dir");
-		runGit("commit", "-m", "commit symlinks");
+		runGit(repoDir, "init", "-b", "main");
+		runGit(repoDir, "config", "user.name", "Test User");
+		runGit(repoDir, "config", "user.email", "test@example.com");
+		runGit(repoDir, "add", "real/target.ts", "link-file.ts", "link-dir");
+		runGit(repoDir, "commit", "-m", "commit symlinks");
 
 		const judge = new FakeJudge(request => {
 			if (waveOf(request) === "tree") return 0.9;
