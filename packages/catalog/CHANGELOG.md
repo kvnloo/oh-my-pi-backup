@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added the Aesoteric provider (`aesoteric`) with live model discovery from `https://api.aesoteric.ai/v1/models`, bundled `DeepSeek-V4.1-Flash-1017-aeso`, and `/login aesoteric` (`AESOTERIC_API_KEY`).
+
 ## [19.6.0] - 2026-12-12
 
 ### Added

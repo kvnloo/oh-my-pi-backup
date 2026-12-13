@@ -16,6 +16,7 @@ import { googleModelManagerOptions, googleVertexModelManagerOptions } from "./go
 import { ollamaCloudModelManagerOptions } from "./ollama";
 import {
 	abliterationModelManagerOptions,
+	aesotericModelManagerOptions,
 	aiandModelManagerOptions,
 	aimlApiModelManagerOptions,
 	alibabaCodingPlanModelManagerOptions,
@@ -105,6 +106,7 @@ type ModelManagerFactory = (config: ModelManagerConfig) => ModelManagerOptions<A
 
 const MODEL_MANAGER_FACTORIES: Readonly<Partial<Record<string, ModelManagerFactory>>> = {
 	abliteration: config => abliterationModelManagerOptions(config),
+	aesoteric: config => aesotericModelManagerOptions(config),
 	aiand: config => aiandModelManagerOptions(config),
 	aimlapi: config => aimlApiModelManagerOptions(config),
 	"alibaba-coding-plan": config => alibabaCodingPlanModelManagerOptions(config),

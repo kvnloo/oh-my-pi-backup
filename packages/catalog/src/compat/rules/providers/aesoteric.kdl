@@ -1,0 +1,49 @@
+// Aesoteric (aesoteric.ai): uncensored open-weight models behind an
+// OpenAI-compatible API at api.aesoteric.ai/v1.
+
+provider "aesoteric" {
+	default-model "DeepSeek-V4.1-Flash-1017-aeso"
+	env "AESOTERIC_API_KEY"
+	base-url "https://api.aesoteric.ai/v1"
+	dynamic-models-authoritative #true
+	// Live `/v1/models` carries the full catalog, pricing, modalities, and
+	// reasoning effort ladder; do not backfill from other hosts.
+	skip-cross-provider-reference-fills #true
+	discovery label="Aesoteric"
+
+	// Snapshot of public `GET /v1/models` (2026-12-13), bundled so the provider
+	// is usable offline or before live discovery runs.
+	seed api="openai-completions" base-url="https://api.aesoteric.ai/v1" bundle="always" {
+		model "DeepSeek-V4.1-Flash-1017-aeso" name="DeepSeek V4.1 Flash 1017 Abliterated" {
+			reasoning #true
+			input "text" "image"
+			cost input=0.32 output=1.31 cache-read=0.008 cache-write=0
+			limits context=1048576 max-tokens=131072
+			thinking-mode "effort"
+			thinking-efforts "low" "medium" "high" "xhigh" "max"
+		}
+	}
+
+	// `DeepSeek-V4.1-Flash-1017-aeso` accepts `none|low|medium|high|xhigh|max`
+	// via `reasoning_effort` (verified from `GET /v1/models`).
+	models "DeepSeek-V4.1-Flash-1017-aeso" {
+		thinking-efforts "low" "medium" "high" "xhigh" "max"
+	}
+
+	// `none` disables reasoning cleanly via `reasoning_effort: "none"`.
+	reasoning-disable-mode "none-effort"
+	// `store: true` returns 400 (zero data retention).
+	supports-store #false
+	// `/v1/models` reports `max_completion_tokens` equal to the full context
+	// window (1,048,576), and requests 400 when `input + max_tokens` exceeds
+	// context length; cap the default output budget so requests leave room for
+	// input.
+	max-tokens-fallback 131072
+	max-tokens-ceiling 131072
+
+	// Abliterated weights classify under their base lineage, but their
+	// reasoning must not be carried to or from base DeepSeek hosts.
+	models "*-aeso" "*abliterated*" {
+		portable-reasoning #false
+	}
+}
