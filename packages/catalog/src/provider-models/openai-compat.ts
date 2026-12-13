@@ -3555,18 +3555,38 @@ function parsePerTokenRatePerMillion(value: unknown): number | undefined {
 /**
  * Resolve each Aesoteric pricing leg independently by field presence:
  * explicit `0` overrides the fallback (free model cards), while omitted or
- * unparseable legs preserve the seed fallback.
+ * unparseable legs preserve the seed fallback. An explicit all-zero live card
+ * (`prompt` and `completion` both `0`, with no unreadable cache legs and all
+ * resolved legs `0`) marks `pricingStatus: "free"`; absent or unreadable
+ * all-zero cards stay `"unknown"`, and paid cards leave `pricingStatus` unset.
  */
-function mapAesotericPricing(pricing: unknown, fallback: TokenCost): TokenCost {
-	if (!isRecord(pricing)) return fallback;
-	return {
-		input: parsePerTokenRatePerMillion(pricing.prompt) ?? fallback.input,
-		output: parsePerTokenRatePerMillion(pricing.completion) ?? fallback.output,
-		cacheRead:
-			parsePerTokenRatePerMillion(pricing.input_cache_read ?? pricing.input_cache_reads) ?? fallback.cacheRead,
-		cacheWrite:
-			parsePerTokenRatePerMillion(pricing.input_cache_write ?? pricing.input_cache_writes) ?? fallback.cacheWrite,
+function mapAesotericPricing(
+	pricing: unknown,
+	fallback: TokenCost,
+): Pick<ModelSpec<"openai-completions">, "cost" | "pricingStatus"> {
+	if (!isRecord(pricing)) {
+		return fallback.input + fallback.output + fallback.cacheRead + fallback.cacheWrite === 0
+			? { cost: fallback, pricingStatus: "unknown" }
+			: { cost: fallback };
+	}
+	const parsedInput = parsePerTokenRatePerMillion(pricing.prompt);
+	const parsedOutput = parsePerTokenRatePerMillion(pricing.completion);
+	const rawCacheRead = pricing.input_cache_read ?? pricing.input_cache_reads;
+	const rawCacheWrite = pricing.input_cache_write ?? pricing.input_cache_writes;
+	const parsedCacheRead = parsePerTokenRatePerMillion(rawCacheRead);
+	const parsedCacheWrite = parsePerTokenRatePerMillion(rawCacheWrite);
+	const cost: TokenCost = {
+		input: parsedInput ?? fallback.input,
+		output: parsedOutput ?? fallback.output,
+		cacheRead: parsedCacheRead ?? fallback.cacheRead,
+		cacheWrite: parsedCacheWrite ?? fallback.cacheWrite,
 	};
+	if (cost.input + cost.output + cost.cacheRead + cost.cacheWrite > 0) return { cost };
+	const hasValidCacheRead = rawCacheRead === undefined || rawCacheRead === null || parsedCacheRead !== undefined;
+	const hasValidCacheWrite = rawCacheWrite === undefined || rawCacheWrite === null || parsedCacheWrite !== undefined;
+	return parsedInput === 0 && parsedOutput === 0 && hasValidCacheRead && hasValidCacheWrite
+		? { cost, pricingStatus: "free" }
+		: { cost, pricingStatus: "unknown" };
 }
 
 /**
@@ -3581,6 +3601,7 @@ function mapAesotericModel(
 	reference: ModelSpec<"openai-completions"> | undefined,
 ): ModelSpec<"openai-completions"> {
 	const model = mapWithBundledReference(entry, defaults, reference ?? AESOTERIC_SEED_BY_ID.get(defaults.id));
+	const { pricingStatus: _inheritedPricingStatus, ...baseModel } = model;
 	const { hasMetadata, thinking } = mapAesotericThinking(entry.reasoning);
 	const inputModalities =
 		isRecord(entry.architecture) && Array.isArray(entry.architecture.input_modalities)
@@ -3589,12 +3610,12 @@ function mapAesotericModel(
 	const description =
 		typeof entry.description === "string" && entry.description.trim() ? entry.description.trim() : model.description;
 	return {
-		...model,
+		...baseModel,
 		...(description && { description }),
 		reasoning: hasMetadata ? thinking !== undefined : model.reasoning,
 		thinking: hasMetadata ? thinking : model.thinking,
 		input: inputModalities ? toInputCapabilities(inputModalities) : model.input,
-		cost: mapAesotericPricing(entry.pricing, model.cost),
+		...mapAesotericPricing(entry.pricing, model.cost),
 	};
 }
 

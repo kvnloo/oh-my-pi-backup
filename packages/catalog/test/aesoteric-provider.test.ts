@@ -7,7 +7,7 @@ import { seedModels } from "@oh-my-pi/pi-catalog/compat/providers";
 import { carriesReasoning } from "@oh-my-pi/pi-catalog/compat/reasoning-carry";
 import { Effort } from "@oh-my-pi/pi-catalog/effort";
 import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
-import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
+import { getBundledModels, getModelPricingStatus } from "@oh-my-pi/pi-catalog/models";
 import {
 	aesotericModelManagerOptions,
 	allowsUnauthenticatedCatalogDiscovery,
@@ -128,6 +128,7 @@ describe("Aesoteric discovery", () => {
 			supportsStore: false,
 		});
 		expect(model?.compat?.stripImageInput).not.toBe(true);
+		expect(model && getModelPricingStatus(model)).toBe("fixed");
 	});
 
 	test("discovery HTTP request works without an Authorization header when no key is passed", async () => {
@@ -153,6 +154,33 @@ describe("Aesoteric discovery", () => {
 			},
 		]);
 		expect(freeModels[0]?.cost).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+		expect(freeModels[0] && getModelPricingStatus(freeModels[0])).toBe("free");
+	});
+
+	test("classifies live pricing status across free, paid, and absent/invalid non-seeded cards", async () => {
+		const { models } = await discover([
+			{ id: "aesoteric-free", object: "model", pricing: { prompt: "0", completion: "0" } },
+			{ id: "aesoteric-paid", object: "model", pricing: { prompt: "0.000001", completion: "0.000002" } },
+			{ id: "aesoteric-missing", object: "model" },
+			{ id: "aesoteric-partial-zero", object: "model", pricing: { prompt: "0" } },
+			{ id: "aesoteric-bad-required", object: "model", pricing: { prompt: "0", completion: "abc" } },
+			{ id: "aesoteric-negative", object: "model", pricing: { prompt: "-1", completion: "0" } },
+			{
+				id: "aesoteric-bad-cache",
+				object: "model",
+				pricing: { prompt: "0", completion: "0", input_cache_read: "abc" },
+			},
+		]);
+
+		expect(Object.fromEntries(models.map(model => [model.id, getModelPricingStatus(model)]))).toEqual({
+			"aesoteric-free": "free",
+			"aesoteric-paid": "fixed",
+			"aesoteric-missing": "unknown",
+			"aesoteric-partial-zero": "unknown",
+			"aesoteric-bad-required": "unknown",
+			"aesoteric-negative": "unknown",
+			"aesoteric-bad-cache": "unknown",
+		});
 	});
 
 	test("a minimal row without optional fields falls back to its reference values", async () => {
