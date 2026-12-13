@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- SQLite credential stores can manually disable an OAuth credential and restore its stored login ([#22659](https://github.com/can1357/oh-my-pi/issues/22659))
+
 ### Fixed
 
 - A transient error carrying `x-should-retry: false` now goes straight to the fallback chain (or ends the turn) instead of being retried on the same model ([#22735](https://github.com/can1357/oh-my-pi/issues/22735))

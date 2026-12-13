@@ -19,6 +19,7 @@ import { formatRemainingOnlyTotal } from "./usage-amounts";
 import type { Settings } from "../../config/settings";
 import { usageRefreshIntervalMs } from "../../config/model-settings";
 import type { AuthStorage } from "../../session/auth-storage";
+import { formatManuallyDisabledOAuthAccount, isManuallyDisabledOAuthAccount } from "../../session/auth-account-toggle";
 
 /**
  * Usage reports for a user who asked for them (`/usage`, the dashboard's refresh). With
@@ -31,6 +32,16 @@ export async function requestUsageReports(session: {
 }): Promise<UsageReport[] | null> {
 	if (usageRefreshIntervalMs(session.settings) === null) await session.modelRegistry.authStorage.usage.invalidate();
 	return session.fetchUsageReports();
+}
+
+export async function listManualUsageDisables(authStorage: AuthStorage | undefined): Promise<string[]> {
+	try {
+		const rows = (await authStorage?.credentials.listDisabled()) ?? [];
+		return rows.filter(isManuallyDisabledOAuthAccount).map(formatManuallyDisabledOAuthAccount);
+	} catch {
+		// Usage can still display reports if the credential store is temporarily unavailable.
+		return [];
+	}
 }
 
 function formatWindowSuffix(label: string, windowLabel: string | undefined): string {
@@ -170,6 +181,7 @@ function renderUsageReports(
  */
 export async function buildUsageReportText(runtime: SlashCommandRuntime): Promise<string> {
 	const sessionAiuLines = formatSessionAiuLines(runtime.session.getSessionStats().aiu);
+	const manualDisables = await listManualUsageDisables(runtime.session.modelRegistry?.authStorage);
 	const provider = runtime.session as SlashCommandRuntime["session"] & {
 		fetchUsageReports?: () => Promise<UsageReport[] | null>;
 		getUsageReportingModelSelectors?: (reports: readonly UsageReport[]) => string[];
@@ -196,10 +208,16 @@ export async function buildUsageReportText(runtime: SlashCommandRuntime): Promis
 				providerId => (providerId === currentProvider ? activeAccount : undefined),
 				usageModelSelectors,
 			);
-			const text = unavailable ? `${report}\n\n${unavailable}` : report;
-			return sessionAiuLines.length > 0 ? `${text}\n\nSession spend\n${sessionAiuLines.join("\n")}` : text;
+			return [
+				report,
+				unavailable,
+				manualDisables.join("\n"),
+				sessionAiuLines.length > 0 ? `Session spend\n${sessionAiuLines.join("\n")}` : undefined,
+			]
+				.filter(Boolean)
+				.join("\n\n");
 		}
-		if (unavailable) return unavailable;
+		if (unavailable) return [unavailable, ...manualDisables].join("\n");
 	}
 
 	const stats = runtime.session.sessionManager.getUsageStatistics();
@@ -215,6 +233,7 @@ export async function buildUsageReportText(runtime: SlashCommandRuntime): Promis
 		`Premium requests: ${stats.premiumRequests}`,
 		...sessionAiuLines,
 		`Cost: $${stats.cost.toFixed(6)}`,
+		...manualDisables,
 	].join("\n");
 }
 

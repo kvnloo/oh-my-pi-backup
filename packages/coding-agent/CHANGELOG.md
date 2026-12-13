@@ -4,6 +4,7 @@
 
 ### Added
 
+- Disable and re-enable one stored OAuth account without logging in again using `omp auth disable|enable <provider> [account]` or `/auth disable|enable <provider> [account]`. Usage views show manually disabled accounts ([#22659](https://github.com/can1357/oh-my-pi/issues/22659))
 - `/precise` now auto-continues to measure or diagnose an anomaly the assistant reported but only guessed at
 
 ### Fixed
