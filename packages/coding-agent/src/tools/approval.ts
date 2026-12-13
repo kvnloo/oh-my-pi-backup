@@ -572,8 +572,9 @@ function restrictionSubjects(
 	if (targets.length > 0) {
 		const subjects: { path: string; recursive: boolean }[] = [];
 		for (const target of targets) {
-			const treeFolder = approvalTreeSearchFolderKey(target);
-			const subject = treeFolder ?? approvalRevPathKey(target) ?? target;
+			const unwrapped = approvalRevPathKey(target) ?? target;
+			const treeFolder = approvalTreeSearchFolderKey(unwrapped);
+			const subject = treeFolder ?? unwrapped;
 			// Re-keyed: the path resolves symlinks and drops a directory key's trailing separator.
 			if (path.isAbsolute(subject)) {
 				subjects.push({ path: approvalCacheKeyForPath(subject), recursive: treeFolder !== undefined });

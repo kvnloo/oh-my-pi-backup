@@ -5,7 +5,7 @@ import { InternalUrlRouter } from "../internal-urls/router";
 import { shortenPath } from "../utils/render-utils";
 import { truncateForPrompt } from "./approval";
 import { approvalDirectoryKey } from "./approval-cache";
-import { approvalTargetKey, approvalTreeSearchKey, isApprovalPublicUrl } from "./approval-targets";
+import { approvalRevKey, approvalTargetKey, approvalTreeSearchKey, isApprovalPublicUrl } from "./approval-targets";
 import { normalizePathLikeInput, resolveToCwd } from "./path-utils";
 
 /** List delimiters the execution-side path parser splits a root on. */
@@ -87,7 +87,7 @@ function searchRootApprovalKey(root: string, cwd: string, recursive: boolean, re
 		const absolute = resolveToCwd(root, cwd);
 		const directoryKey = approvalDirectoryKey(absolute);
 		const baseKey = recursive ? approvalTreeSearchKey(directoryKey) : directoryKey;
-		return `git-rev://${encodeURIComponent(rev)}/${baseKey}`;
+		return approvalRevKey(rev, baseKey);
 	}
 	try {
 		const absolute = resolveToCwd(root, cwd);
