@@ -5,6 +5,7 @@
 ### Added
 
 - `/precise` now auto-continues to measure or diagnose an anomaly the assistant reported but only guessed at
+- Eval `sh()` accepts an argv list (`sh(["gh", "api", path, "-f", f"body={text}"])`) that runs the program with literal arguments and no shell parsing ([#22454](https://github.com/can1357/oh-my-pi/issues/22454))
 
 ### Fixed
 
