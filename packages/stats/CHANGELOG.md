@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Back-to-back and watcher-driven stats syncs now reuse their parse workers instead of booting a fresh one per pass, so repeat runs start faster ([#15331](https://github.com/can1357/oh-my-pi/pull/15331) by [@yuzu-octopus](https://github.com/yuzu-octopus))
+
 ## [19.5.1] - 2026-12-11
 
 ### Fixed
@@ -13,9 +17,6 @@
 ### Fixed
 
 - Fixed an issue where local artifact checkouts with many symlinks or symlink loops could cause `omp stats` to use excessive resources or omit project usage during full syncs and live updates ([#22304](https://github.com/can1357/oh-my-pi/pull/22304) by [@koeria](https://github.com/koeria)).
-### Changed
-
-- Back-to-back and watcher-driven stats syncs now reuse their parse workers instead of booting a fresh one per pass, so repeat runs start faster ([#15331](https://github.com/can1357/oh-my-pi/pull/15331) by [@yuzu-octopus](https://github.com/yuzu-octopus))
 
 ## [19.4.1] - 2026-12-01
 
