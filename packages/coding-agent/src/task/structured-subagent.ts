@@ -499,8 +499,17 @@ export async function resolveEffectiveSubagentPolicy(
 	await request.session.settings.reloadFromDisk({
 		includeParents: request.perCallModel !== undefined,
 	});
-	const spawnPolicy = resolveSpawnPolicy(request.session.getSessionSpawns());
+	const spawnPolicy = resolveSpawnPolicy(
+		request.session.getSessionSpawns(),
+		cfgTaskDisabledAgents.get(request.session.settings),
+	);
 	const agentName = request.agent?.trim() || spawnPolicy.defaultAgent;
+	if (!agentName) {
+		throw new StructuredSubagentError(
+			"preflight",
+			"Missing `agent`: no default agent is enabled (`task.disabledAgents`). Name one of the listed agents.",
+		);
+	}
 	const planMode = request.session.getPlanModeState?.()?.enabled === true;
 	assertPlanControlsAllowed(request, planMode);
 	const denial = spawnDenial(request.session, agentName, request.blockedAgent);

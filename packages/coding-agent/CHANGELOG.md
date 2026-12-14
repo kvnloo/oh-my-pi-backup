@@ -59,6 +59,7 @@
 - `win.presentCanvas()` returns `{canvas, presented, durationMs}` instead of nothing, in JavaScript and Python.
 - An empty computer-use `find()` from a search cut short by a huge window now says the search was partial instead of implying the element is absent.
 - Computer-use key chords accept named punctuation such as `cmd+minus`, `equal`, `comma`, `period`, `slash` and `bracketleft` (main keyboard, never the keypad), and an unknown key name suggests close matches.
+- Subagent calls no longer fall back to an agent listed in `task.disabledAgents`. When the default `task` agent is disabled, `task` and eval `agent()` require an explicit `agent`, and their descriptions say so, instead of defaulting to `task` and failing preflight. A `spawns` list defaults to its first enabled agent
 - ACP prompt responses wait for in-flight updates, with a bounded wait when cancelled ([#21525](https://github.com/can1357/oh-my-pi/pull/21525) by [@Phoenix-](https://github.com/Phoenix-))
 - The draft cursor now stays visible and follows edits while a tool approval is open ([#22064](https://github.com/can1357/oh-my-pi/issues/22064), [#22115](https://github.com/can1357/oh-my-pi/pull/22115) by [@J4ck1e2000](https://github.com/J4ck1e2000)).
 - ACP clients receive ordinary tool approval requests as permission cards tied to the tool call ([#21473](https://github.com/can1357/oh-my-pi/pull/21473) by [@Phoenix-](https://github.com/Phoenix-))

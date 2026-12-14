@@ -166,7 +166,7 @@ interface TaskDescriptionOptions {
 
 /** Render the tool description from a cached agent list and current settings. */
 function renderDescription(options: TaskDescriptionOptions): string {
-	const spawnPolicy = resolveSpawnPolicy(options.parentSpawns);
+	const spawnPolicy = resolveSpawnPolicy(options.parentSpawns, options.disabledAgents);
 	const spawningDisabled = !spawnPolicy.enabled;
 	const agents = [...options.agents, ...options.sessionAgents];
 	let filteredAgents =
@@ -428,14 +428,15 @@ function resolveSpawnItems(params: TaskParams): TaskItem[] {
 /**
  * Per-spawn params handed to the executor path: top-level call fields with the
  * item's identity substituted in. Each spawn's `agent` resolves here —
- * the item's own value, else `defaultAgent` from the session spawn policy.
+ * the item's own value, else `defaultAgent` from the session spawn policy
+ * (`planSpawns` already rejected items that have neither).
  * `tasks` never leaks into a spawn; the shared `context` rides along
  * unchanged. Keys are only materialized when present — `#runSpawn`
  * distinguishes an absent `isolated` from an explicit one. The item's
  * `isolated` (batch form) wins over the top-level flag (flat form).
  */
-function spawnParamsFor(params: TaskParams, item: TaskItem, defaultAgent: string): TaskParams {
-	const spawn: TaskParams = { agent: item.agent?.trim() || defaultAgent };
+function spawnParamsFor(params: TaskParams, item: TaskItem, defaultAgent: string | null): TaskParams {
+	const spawn: TaskParams = { agent: item.agent?.trim() || defaultAgent || "" };
 	if (item.name !== undefined) spawn.name = item.name;
 	if (item.task !== undefined) spawn.task = item.task;
 	if (item.steps !== undefined) spawn.steps = item.steps;
@@ -501,7 +502,7 @@ function planSpawns(
 	rawParams: unknown,
 	batchEnabled: boolean,
 	stepsEnabled: boolean,
-	defaultAgent: string,
+	defaultAgent: string | null,
 	settings: Settings,
 ): SpawnPlan | string {
 	const params = normalizeTaskModelPlaceholders(repairTaskParams(rawParams as TaskParams));
@@ -509,6 +510,9 @@ function planSpawns(
 		validateShapeParams(batchEnabled, params) ?? validateSpawnParams(params, batchEnabled, stepsEnabled, settings);
 	if (error) return error;
 	const items = resolveSpawnItems(params);
+	if (defaultAgent === null && items.some(item => !item.agent?.trim())) {
+		return "Missing `agent`: no default agent is enabled (`task.disabledAgents`). Name one of the listed agents.";
+	}
 	return { params, items, spawns: items.map(item => spawnParamsFor(params, item, defaultAgent)) };
 }
 
@@ -781,7 +785,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 					const agent = item.agent;
 					if (typeof agent === "string" && agent.trim()) return agent.trim();
 				}
-				return defaultAgent;
+				return defaultAgent ?? "(missing agent)";
 			};
 			const agentCounts = new Map<string, number>();
 			for (const item of tasks) {
@@ -1006,8 +1010,9 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		return { effort: params.effort };
 	}
 
-	#defaultAgent(): string {
-		return resolveSpawnPolicy(this.session.getSessionSpawns()).defaultAgent;
+	#defaultAgent(): string | null {
+		return resolveSpawnPolicy(this.session.getSessionSpawns(), cfgTaskDisabledAgents.get(this.session.settings))
+			.defaultAgent;
 	}
 
 	/** Session-retained id allocator; async ids are claimed before job registration. */
@@ -1206,7 +1211,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 				);
 			}
 		}
-		const resolvedAgents = normalizedSpawnParams.map(spawn => spawn.agent ?? defaultAgent);
+		const resolvedAgents = normalizedSpawnParams.map(spawn => spawn.agent ?? "");
 		// Resolve every item before choosing an execution path. No executor or
 		// job manager may observe a batch unless every effective policy is valid.
 		const preflights = await Promise.all(
@@ -1839,7 +1844,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		toolCallId: string,
 		params: TaskParams,
 		spawns: SyncSpawnRef[],
-		defaultAgent: string,
+		defaultAgent: string | null,
 		signal?: AbortSignal,
 		onUpdate?: AgentToolUpdateCallback<TaskToolDetails>,
 	): Promise<AgentToolResult<TaskToolDetails>> {
@@ -1913,7 +1918,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 	async #runSyncSpawns(args: {
 		toolCallId: string;
 		params: TaskParams;
-		defaultAgent: string;
+		defaultAgent: string | null;
 		spawns: SyncSpawnRef[];
 		signal?: AbortSignal;
 		onItemProgress?: (index: number, progress: AgentProgress) => void;

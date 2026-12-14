@@ -10,8 +10,11 @@ export const DEFAULT_SPAWN_AGENT = "task";
 export interface ResolvedSpawnPolicy {
 	/** True when at least one subagent may be spawned. */
 	enabled: boolean;
-	/** Agent used when the caller omits the agent field. */
-	defaultAgent: string;
+	/**
+	 * Agent used when the caller omits the agent field; `null` when every candidate is in
+	 * `task.disabledAgents`, so callers MUST name an agent.
+	 */
+	defaultAgent: string | null;
 	/** Explicitly allowed agents, or `null` when the policy is unrestricted. */
 	allowedAgents: readonly string[] | null;
 	/** Text used in spawn rejection messages. */
@@ -20,8 +23,14 @@ export interface ResolvedSpawnPolicy {
 	allowedPromptText?: string;
 }
 
-/** Resolves spawn frontmatter into the default and prompt/error surfaces. */
-export function resolveSpawnPolicy(parentSpawns: string | boolean | null | undefined): ResolvedSpawnPolicy {
+/**
+ * Resolves spawn frontmatter into the default and prompt/error surfaces. The default never
+ * names an agent in `disabledAgents`: an implicit spawn would only fail preflight.
+ */
+export function resolveSpawnPolicy(
+	parentSpawns: string | boolean | null | undefined,
+	disabledAgents: readonly string[] = [],
+): ResolvedSpawnPolicy {
 	let normalized: string;
 	if (parentSpawns === false) {
 		normalized = "";
@@ -34,7 +43,7 @@ export function resolveSpawnPolicy(parentSpawns: string | boolean | null | undef
 	if (normalized === "*") {
 		return {
 			enabled: true,
-			defaultAgent: DEFAULT_SPAWN_AGENT,
+			defaultAgent: disabledAgents.includes(DEFAULT_SPAWN_AGENT) ? null : DEFAULT_SPAWN_AGENT,
 			allowedAgents: null,
 			allowedErrorText: "*",
 		};
@@ -55,7 +64,7 @@ export function resolveSpawnPolicy(parentSpawns: string | boolean | null | undef
 
 	return {
 		enabled: true,
-		defaultAgent: allowedAgents[0] ?? DEFAULT_SPAWN_AGENT,
+		defaultAgent: allowedAgents.find(agent => !disabledAgents.includes(agent)) ?? null,
 		allowedAgents,
 		allowedErrorText: allowedAgents.join(","),
 		allowedPromptText: allowedAgents.map(agent => `\`${agent}\``).join(", "),
