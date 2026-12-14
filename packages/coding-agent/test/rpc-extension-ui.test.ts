@@ -666,10 +666,12 @@ describe("RPC select, input, and dialog requests", () => {
 		expect(await result).toBe("Deploy");
 	});
 
-	it("select carries approval=true when set", async () => {
+	it("select carries approval=true and the gated call ids when set", async () => {
 		const dialog = dialogHarness();
 		const result = requestRpcSelect(dialog.pendingRequests, dialog.output, "Action", ["Approve", "Deny"], {
 			approval: true,
+			toolCallId: "inner-call",
+			parentToolCallId: "eval-call",
 		});
 		expect(dialog.wire()).toEqual({
 			type: "extension_ui_request",
@@ -678,6 +680,8 @@ describe("RPC select, input, and dialog requests", () => {
 			title: "Action",
 			options: ["Approve", "Deny"],
 			approval: true,
+			toolCallId: "inner-call",
+			parentToolCallId: "eval-call",
 		});
 		dialog.respond({ value: "Approve" });
 		expect(await result).toBe("Approve");
