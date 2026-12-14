@@ -372,18 +372,18 @@ function openAIEndpoint(provider: string, baseUrl: string): OpenAIEndpoint {
  * bake differently on its first and second run.
  */
 function kimiTakesToolTurnPlaceholders(baseUrl: string, endpoint: OpenAIEndpoint, axes: ResolvedAxes): boolean {
+	let url: URL | undefined;
+	try {
+		url = new URL(baseUrl);
+	} catch {}
+	// An Azure resource name can carry another host class's marker (`copilot-api.`), so the domain decides first.
+	if (url && (url.hostname === "azure.com" || url.hostname.endsWith(".azure.com"))) return false;
 	for (const host in endpoint.hosts.url) {
 		if (host !== "azureOpenAI" && endpoint.hosts.url[host as KnownHost]) return true;
 	}
 	// The rule compiler validates `endpoint-hosts` as an array of strings.
 	const declared = axes.catalog.endpointHosts as readonly string[] | undefined;
-	if (!declared) return false;
-	try {
-		const url = new URL(baseUrl);
-		return url.protocol === "https:" && declared.includes(url.hostname);
-	} catch {
-		return false;
-	}
+	return url?.protocol === "https:" && declared?.includes(url.hostname) === true;
 }
 
 interface OpenAIDetection {
@@ -618,7 +618,7 @@ function detectOpenAICompat(
 			d.isXiaomiMimo ||
 			(d.isOpenRouter && reasoningCapable),
 		requiresReasoningContentForAllAssistantTurns:
-			((isDeepseekFamily && reasoningCapable) || d.isXiaomiMimo) && !d.isOpenRouter,
+			!facts.is("kimi") && ((isDeepseekFamily && reasoningCapable) || d.isXiaomiMimo) && !d.isOpenRouter,
 		allowsSyntheticReasoningContentForToolCalls:
 			facts.is("kimi") || ((!isDeepseekFamily || !reasoningCapable) && !d.isXiaomiMimo),
 		// Keep the typed sparse override key present for DeepSeek proxy replay.
@@ -801,7 +801,6 @@ function resolveOpenAIResponsesPolicy(
 		endpoint.loopback;
 	const isAnthropicModel = facts.is("anthropic");
 	const isDeepseekFamily = facts.is("deepseek");
-	const isKimiPlaceholderHost = facts.is("kimi") && kimiTakesToolTurnPlaceholders(spec.baseUrl, endpoint, axes);
 
 	const compat: ResolvedOpenAIResponsesCompat = {
 		supportsDeveloperRole: isAzure || isOpenAIUrl || endpoint.hosts.url.githubCopilot,
@@ -866,7 +865,7 @@ function resolveOpenAIResponsesPolicy(
 		foldUserAfterToolResult: false,
 		wrapToolResultJson: false,
 		splitToolCalls: false,
-		requiresAssistantContentForToolCalls: isKimiPlaceholderHost,
+		requiresAssistantContentForToolCalls: facts.is("kimi"),
 		openRouterRouting: undefined,
 		vercelGatewayRouting: undefined,
 		isOpenRouterHost: isOpenRouter,

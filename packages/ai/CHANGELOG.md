@@ -5,6 +5,7 @@
 ### Fixed
 
 - A transient error carrying `x-should-retry: false` now goes straight to the fallback chain (or ends the turn) instead of being retried on the same model ([#22735](https://github.com/can1357/oh-my-pi/issues/22735))
+- A provider's `syntheticReasoningContentFallback` now also sets the filler of a tool-call turn on hosts that accept synthetic reasoning, so Kimi at a gateway gets an empty filler and, after a model switch, the earlier model's tool-turn thinking in `reasoning_content` instead of visible text ([#22834](https://github.com/can1357/oh-my-pi/pull/22834) by [@sjawhar](https://github.com/sjawhar))
 
 ## [19.6.0] - 2026-12-12
 
