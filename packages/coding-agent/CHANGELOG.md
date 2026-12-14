@@ -75,6 +75,7 @@
 - An active plan, goal (with its budget) or loop stays in Tern's composer bar when it narrows, as on a phone, instead of dropping before the git branch
 - Hovering a background job under the working row shows its whole command
 - omp no longer mistakes package names such as `nvidia-580xx-dkms-580.196.07-2` for secrets
+- OpenAI-compatible discovery now keeps an explicitly advertised `persistent` reasoning effort instead of dropping it, so `/effort persistent` is available on endpoints that list it ([#22846](https://github.com/can1357/oh-my-pi/issues/22846) by [@yuzu-octopus](https://github.com/yuzu-octopus)).
 
 ## [19.6.1] - 2026-12-14
 
