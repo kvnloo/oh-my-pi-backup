@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Soft compaction keeps background results with the request that started the turn and rejects blank history or turn summaries.
+
 ## [19.6.1] - 2026-12-14
 
 ### Fixed
