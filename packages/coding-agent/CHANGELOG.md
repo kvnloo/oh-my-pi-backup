@@ -6,6 +6,10 @@
 
 - Added `task.capEffortAtParent` (default on): turn it off to let subagents think at their own configured level, above the agent that spawned them, so a lead at `medium` can run a worker whose role is set to `:xhigh` ([#23614](https://github.com/can1357/oh-my-pi/pull/23614) by [@turgaybulut](https://github.com/turgaybulut)).
 
+### Fixed
+
+- Audio attachments now show their duration, codec and sample rate without FFmpeg installed, and recordings over 20 minutes or files without readable audio are refused there too ([#22881](https://github.com/can1357/oh-my-pi/pull/22881) by [@Borewit](https://github.com/Borewit)).
+
 ## [19.8.6] - 2026-12-20
 
 ### Fixed
