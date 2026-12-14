@@ -608,11 +608,13 @@ export interface SessionAdvisorsHost {
 /**
  * One advisor's status-line slice: runtime status, whether it has finished
  * reviewing the current yield, its queued or in-flight review backlog, and
- * whether the live runtime is parked at the pause boundary.
+ * whether the live runtime is parked at the pause boundary. `model` is the
+ * live runtime's model; absent while no runtime is attached.
  */
 export interface AdvisorStatusOverviewEntry {
 	name: string;
 	status: AdvisorRuntimeStatus;
+	model?: Model;
 	yielded: boolean;
 	backlog: number;
 	isPaused: boolean;
@@ -3249,10 +3251,18 @@ export class SessionAdvisors {
 		// clear on reset() but #advisorStatuses lags until the next build.
 		const liveStatusBySlug = new Map<
 			string,
-			{ status: AdvisorRuntimeStatus; yielded: boolean; canReview: boolean; backlog: number; isPaused: boolean }
+			{
+				status: AdvisorRuntimeStatus;
+				model: Model;
+				yielded: boolean;
+				canReview: boolean;
+				backlog: number;
+				isPaused: boolean;
+			}
 		>();
 		for (const a of this.#advisors) {
 			liveStatusBySlug.set(a.slug, {
+				model: a.model,
 				status: a.runtime.quotaExhausted ? "quota_exhausted" : a.runtime.failureNotified ? "error" : "running",
 				backlog: a.runtime.backlog,
 				yielded: a.runtime.yielded,
@@ -3265,6 +3275,7 @@ export class SessionAdvisors {
 			return {
 				name,
 				status: live?.status ?? status,
+				model: live?.model,
 				backlog: live?.backlog ?? 0,
 				isPaused: live?.isPaused ?? false,
 				// The eye only closes after the primary itself has yielded: while it

@@ -81,6 +81,8 @@ import { executeAcpBuiltinSlashCommand } from "../../slash-commands/acp-builtins
 import { buildAvailableSlashCommands } from "../../slash-commands/available-commands";
 import { listLogoutAccounts, logoutCredential } from "../../slash-commands/helpers/logout";
 import { cfgSttEnabled } from "../../stt/settings";
+import { COMPUTER_PRELUDE } from "../../eval/mentionable-preludes";
+import { cfgExtendedContext } from "../../session/context-settings";
 import { defaultLoadModeForToolName } from "../../tools/essential-tools";
 import type { EventBus } from "../../utils/event-bus";
 import { selectRpcEntries } from "./rpc-compat";
@@ -2700,6 +2702,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				// A goal exit triggered by the last turn restores tools asynchronously; report after it.
 				await goalController.settled();
 				const queuedMessages = session.getQueuedMessages();
+				const advisorOverview = session.getAdvisorStatusOverview();
 				const state: RpcSessionState = {
 					model: session.model,
 					thinkingLevel: session.thinkingLevel,
@@ -2729,10 +2732,16 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					fastModeEnabled: session.isFastModeEnabled(),
 					tokensPerSecond: calculateTokensPerSecond(session.messages, session.isStreaming),
 					fastModeActive: session.isFastModeActive(),
+					fastModeSupported: session.isFastModeSupported(),
+					extendedContextEnabled: cfgExtendedContext.get(session.settings),
+					computerActive: session.getEvalPreludes().some(prelude => prelude.name === COMPUTER_PRELUDE.name),
 					slowModeSupported: session.isSlowModeSupported(),
 					slowModeEnabled: session.isSlowModeEnabled(),
 					slowModeScope: session.getSlowModeScope(),
 					usageLimit: session.getUsageLimitState(),
+					advisorEnabled: advisorOverview.configured,
+					advisorActive: session.isAdvisorActive(),
+					advisors: advisorOverview.advisors.map(({ name, status, model }) => ({ name, status, model })),
 					messageCount: session.messages.length,
 					systemPrompt: session.systemPrompt,
 					dumpTools: session.agent.state.tools.map(tool => ({

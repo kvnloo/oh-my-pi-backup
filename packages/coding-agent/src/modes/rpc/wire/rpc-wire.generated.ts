@@ -507,6 +507,16 @@ export interface UsageLimitWrapUp {
 /** Provider-neutral state of an account past its usage limit, discriminated by `stage`. */
 export type UsageLimitState = UsageLimitLowPriority | UsageLimitWrapUp;
 
+export type AdvisorStatus = "running" | "paused" | "quota_exhausted" | "error" | "no_model";
+
+/** One configured advisor: its name, runtime status, and resolved model. */
+export interface AdvisorInfo {
+	name: string;
+	status: AdvisorStatus;
+	/** The model that reviews the turns; absent when none resolved. */
+	model?: ModelInfo;
+}
+
 export interface SessionState {
 	sessionId: string;
 	model?: ModelInfo;
@@ -527,6 +537,12 @@ export interface SessionState {
 	autoCompactionEnabled?: boolean;
 	fastModeEnabled?: boolean;
 	fastModeActive?: boolean;
+	/** Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. */
+	fastModeSupported?: boolean;
+	/** Larger context windows are on (`/extended-context`). */
+	extendedContextEnabled?: boolean;
+	/** Computer use is loaded in this session (`/computer`). */
+	computerActive?: boolean;
 	/** `/slow` applies to the active model. */
 	slowModeSupported?: boolean;
 	/** `/slow` is on for the active model; always `false` when `slowModeSupported` is `false`. */
@@ -535,6 +551,12 @@ export interface SessionState {
 	slowModeScope?: SlowModeScope;
 	/** Usage-limit stage of the active model's account; absent outside wrap-up and low priority. */
 	usageLimit?: UsageLimitState;
+	/** The advisor setting is on for this session, even when no advisor model resolved. */
+	advisorEnabled?: boolean;
+	/** A live advisor runtime is attached: the setting is on and a model resolved. Stays true while `advisors` reports `error` or `quota_exhausted`. */
+	advisorActive?: boolean;
+	/** Every configured advisor, including ones without a live runtime. */
+	advisors?: AdvisorInfo[];
 	tokensPerSecond?: number | null;
 	messageCount?: number;
 	queuedMessageCount?: number;

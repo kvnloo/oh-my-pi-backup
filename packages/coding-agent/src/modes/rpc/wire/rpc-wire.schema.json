@@ -2726,6 +2726,36 @@
 			],
 			"description": "Provider-neutral state of an account past its usage limit, discriminated by `stage`."
 		},
+		"AdvisorStatus": {
+			"enum": [
+				"running",
+				"paused",
+				"quota_exhausted",
+				"error",
+				"no_model"
+			],
+			"type": "string"
+		},
+		"AdvisorInfo": {
+			"type": "object",
+			"properties": {
+				"name": {
+					"type": "string"
+				},
+				"status": {
+					"$ref": "#/$defs/AdvisorStatus"
+				},
+				"model": {
+					"$ref": "#/$defs/ModelInfo",
+					"description": "The model that reviews the turns; absent when none resolved."
+				}
+			},
+			"required": [
+				"name",
+				"status"
+			],
+			"description": "One configured advisor: its name, runtime status, and resolved model."
+		},
 		"SessionState": {
 			"type": "object",
 			"properties": {
@@ -2794,6 +2824,21 @@
 					"type": "boolean",
 					"default": false
 				},
+				"fastModeSupported": {
+					"type": "boolean",
+					"description": "Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support.",
+					"default": false
+				},
+				"extendedContextEnabled": {
+					"type": "boolean",
+					"description": "Larger context windows are on (`/extended-context`).",
+					"default": false
+				},
+				"computerActive": {
+					"type": "boolean",
+					"description": "Computer use is loaded in this session (`/computer`).",
+					"default": false
+				},
 				"slowModeSupported": {
 					"type": "boolean",
 					"description": "`/slow` applies to the active model.",
@@ -2811,6 +2856,24 @@
 				"usageLimit": {
 					"$ref": "#/$defs/UsageLimitState",
 					"description": "Usage-limit stage of the active model's account; absent outside wrap-up and low priority."
+				},
+				"advisorEnabled": {
+					"type": "boolean",
+					"description": "The advisor setting is on for this session, even when no advisor model resolved.",
+					"default": false
+				},
+				"advisorActive": {
+					"type": "boolean",
+					"description": "A live advisor runtime is attached: the setting is on and a model resolved. Stays true while `advisors` reports `error` or `quota_exhausted`.",
+					"default": false
+				},
+				"advisors": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/AdvisorInfo"
+					},
+					"description": "Every configured advisor, including ones without a live runtime.",
+					"default": []
 				},
 				"tokensPerSecond": {
 					"anyOf": [

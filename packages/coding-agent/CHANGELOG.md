@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- RPC `get_state` reports whether the advisor is on (`advisorEnabled`, `advisorActive`) and lists each advisor with its status and model (`advisors`), so clients can show an advisor that settings turn on by default
+- RPC `get_state` reports whether Fast can be turned on for the model (`fastModeSupported`), whether extended context is on (`extendedContextEnabled`) and whether computer use is loaded (`computerActive`), so clients can show modes that settings turn on by default
+
 ### Fixed
 
 - ACP prompt responses wait for in-flight updates, with a bounded wait when cancelled ([#21525](https://github.com/can1357/oh-my-pi/pull/21525) by [@Phoenix-](https://github.com/Phoenix-))

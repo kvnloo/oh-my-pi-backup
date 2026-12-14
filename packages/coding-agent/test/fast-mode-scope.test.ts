@@ -202,6 +202,15 @@ describe("/fast targets the current model's service-tier family", () => {
 		expect(session.isFastModeActive()).toBe(false);
 	});
 
+	it("lets Fast chosen on another OpenAI model be turned off on a Codex model that cannot turn it on", () => {
+		const session = createSession(codexModel(["ultrafast"]), Settings.isolated(), { openai: "priority" });
+		expect(session.isFastModeSupported()).toBe(false);
+		expect(session.isFastModeEnabled()).toBe(true);
+		expect(session.setFastMode(false)).toBe(true);
+		expect(session.isFastModeEnabled()).toBe(false);
+		expect(session.setFastMode(true)).toBe(false);
+	});
+
 	it("keeps /fast on a Codex model whose discovered tier list is empty", async () => {
 		const session = createSession(codexModel([]));
 		expect(session.setFastMode(true)).toBe(true);

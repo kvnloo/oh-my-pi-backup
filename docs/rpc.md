@@ -507,6 +507,19 @@ remain `true` while `fastModeActive` is `false`. An explicit `set_fast_mode`
 enable expresses retry intent and clears that fallback so the provider attempt
 is re-armed.
 
+`fastModeSupported` reports whether `set_fast_mode` can turn Fast on for the
+active model. It does not gate turning Fast off: the Fast selection belongs to
+the model family, so `fastModeEnabled` can stay `true` after a switch to a model
+of the same family that cannot take `priority`, and `set_fast_mode` with
+`enabled: false` still succeeds there. Disable a Fast control only when both
+fields are `false`.
+
+`extendedContextEnabled` reports whether larger context windows are on, from
+settings or `/extended-context`. `computerActive` reports whether computer use
+is loaded in the session, from settings or `/computer`. Neither says whether the
+mode could be turned on; `/computer on` still reports when computer use is
+unavailable in the session.
+
 `slowModeSupported` reports whether `/slow` applies to the active model: the
 `flex` service tier on OpenAI- and Google-family models, or the low-priority
 lane on direct Anthropic models. `slowModeEnabled` reports whether it is on for
@@ -527,6 +540,18 @@ may also report `allowanceLeftPercent`, while wrap-up reports whether
 field is absent outside both stages. No event carries it, so re-read
 `get_state` while a run is active, after `agent_end`, and after slash commands.
 
+`advisorEnabled` reports whether the advisor setting is on for the session,
+including when it is on by default. `advisorActive` reports whether a live
+advisor runtime is attached, which also needs a model for the advisor. So
+`advisorEnabled` can be `true` while `advisorActive` is `false`. A runtime that
+failed or ran out of quota stays attached: `advisorActive` stays `true` while
+that advisor's `status` is `error` or `quota_exhausted`. `advisors`
+lists every configured advisor with its `name`, its `status` (`running`,
+`paused`, `quota_exhausted`, `error` or `no_model`) and the `model` that reviews
+the turns, absent when none resolved. Re-read them after slash commands and
+after the `advisor_*` events. A role or settings change made outside the session
+emits no event.
+
 ```json
 {
 	"model": { "provider": "...", "id": "..." },
@@ -544,6 +569,9 @@ field is absent outside both stages. No event carries it, so re-read
 	"fastModeEnabled": false,
 	"tokensPerSecond": null,
 	"fastModeActive": false,
+	"fastModeSupported": true,
+	"extendedContextEnabled": false,
+	"computerActive": false,
 	"slowModeSupported": true,
 	"slowModeEnabled": true,
 	"slowModeScope": "global",
@@ -552,6 +580,9 @@ field is absent outside both stages. No event carries it, so re-read
 		"resetsAtSec": 1770000000,
 		"allowanceLeftPercent": 62
 	},
+	"advisorEnabled": true,
+	"advisorActive": true,
+	"advisors": [{ "name": "advisor", "status": "running", "model": { "provider": "...", "id": "..." } }],
 	"autoCompactionEnabled": true,
 	"messageCount": 0,
 	"queuedMessageCount": 0,

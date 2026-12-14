@@ -3210,6 +3210,43 @@ impl<'de> Deserialize<'de> for UsageLimitState {
 	}
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AdvisorStatus {
+	#[serde(rename = "running")]
+	Running,
+	#[serde(rename = "paused")]
+	Paused,
+	#[serde(rename = "quota_exhausted")]
+	QuotaExhausted,
+	#[serde(rename = "error")]
+	Error,
+	#[serde(rename = "no_model")]
+	NoModel,
+}
+
+impl AdvisorStatus {
+	/// Wire value.
+	pub fn as_str(self) -> &'static str {
+		match self {
+			Self::Running => "running",
+			Self::Paused => "paused",
+			Self::QuotaExhausted => "quota_exhausted",
+			Self::Error => "error",
+			Self::NoModel => "no_model",
+		}
+	}
+}
+
+/// One configured advisor: its name, runtime status, and resolved model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AdvisorInfo {
+	pub name: String,
+	pub status: AdvisorStatus,
+	/// The model that reviews the turns; absent when none resolved.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub model: Option<ModelInfo>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionState {
 	#[serde(rename = "sessionId")]
@@ -3247,6 +3284,15 @@ pub struct SessionState {
 	pub fast_mode_enabled: bool,
 	#[serde(rename = "fastModeActive", default = "default_session_state_fast_mode_active")]
 	pub fast_mode_active: bool,
+	/// Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support.
+	#[serde(rename = "fastModeSupported", default = "default_session_state_fast_mode_supported")]
+	pub fast_mode_supported: bool,
+	/// Larger context windows are on (`/extended-context`).
+	#[serde(rename = "extendedContextEnabled", default = "default_session_state_extended_context_enabled")]
+	pub extended_context_enabled: bool,
+	/// Computer use is loaded in this session (`/computer`).
+	#[serde(rename = "computerActive", default = "default_session_state_computer_active")]
+	pub computer_active: bool,
 	/// `/slow` applies to the active model.
 	#[serde(rename = "slowModeSupported", default = "default_session_state_slow_mode_supported")]
 	pub slow_mode_supported: bool,
@@ -3259,6 +3305,15 @@ pub struct SessionState {
 	/// Usage-limit stage of the active model's account; absent outside wrap-up and low priority.
 	#[serde(rename = "usageLimit", default, skip_serializing_if = "Option::is_none")]
 	pub usage_limit: Option<UsageLimitState>,
+	/// The advisor setting is on for this session, even when no advisor model resolved.
+	#[serde(rename = "advisorEnabled", default = "default_session_state_advisor_enabled")]
+	pub advisor_enabled: bool,
+	/// A live advisor runtime is attached: the setting is on and a model resolved. Stays true while `advisors` reports `error` or `quota_exhausted`.
+	#[serde(rename = "advisorActive", default = "default_session_state_advisor_active")]
+	pub advisor_active: bool,
+	/// Every configured advisor, including ones without a live runtime.
+	#[serde(default = "default_session_state_advisors")]
+	pub advisors: Vec<AdvisorInfo>,
 	#[serde(rename = "tokensPerSecond", default = "default_session_state_tokens_per_second")]
 	pub tokens_per_second: Option<f64>,
 	#[serde(rename = "messageCount", default = "default_session_state_message_count")]
@@ -6515,12 +6570,36 @@ fn default_session_state_fast_mode_active() -> bool {
 	serde_json::from_str("false").expect("valid wire default")
 }
 
+fn default_session_state_fast_mode_supported() -> bool {
+	serde_json::from_str("false").expect("valid wire default")
+}
+
+fn default_session_state_extended_context_enabled() -> bool {
+	serde_json::from_str("false").expect("valid wire default")
+}
+
+fn default_session_state_computer_active() -> bool {
+	serde_json::from_str("false").expect("valid wire default")
+}
+
 fn default_session_state_slow_mode_supported() -> bool {
 	serde_json::from_str("false").expect("valid wire default")
 }
 
 fn default_session_state_slow_mode_enabled() -> bool {
 	serde_json::from_str("false").expect("valid wire default")
+}
+
+fn default_session_state_advisor_enabled() -> bool {
+	serde_json::from_str("false").expect("valid wire default")
+}
+
+fn default_session_state_advisor_active() -> bool {
+	serde_json::from_str("false").expect("valid wire default")
+}
+
+fn default_session_state_advisors() -> Vec<AdvisorInfo> {
+	serde_json::from_str("[]").expect("valid wire default")
 }
 
 fn default_session_state_tokens_per_second() -> Option<f64> {

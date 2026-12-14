@@ -2589,6 +2589,54 @@ func (v *UsageLimitState) decodeFrom(raw map[string]json.RawMessage) error {
 	return nil
 }
 
+type AdvisorStatus string
+
+const (
+	AdvisorStatusRunning        AdvisorStatus = "running"
+	AdvisorStatusPaused         AdvisorStatus = "paused"
+	AdvisorStatusQuotaExhausted AdvisorStatus = "quota_exhausted"
+	AdvisorStatusError          AdvisorStatus = "error"
+	AdvisorStatusNoModel        AdvisorStatus = "no_model"
+)
+
+func (v *AdvisorStatus) UnmarshalJSON(data []byte) error {
+	s, err := decodeString(data, "AdvisorStatus")
+	if err != nil {
+		return err
+	}
+	switch value := AdvisorStatus(s); value {
+	case AdvisorStatusRunning, AdvisorStatusPaused, AdvisorStatusQuotaExhausted, AdvisorStatusError, AdvisorStatusNoModel:
+		*v = value
+		return nil
+	}
+	return unknownValue("AdvisorStatus", s)
+}
+
+// One configured advisor: its name, runtime status, and resolved model.
+type AdvisorInfo struct {
+	Name   string        `json:"name"`
+	Status AdvisorStatus `json:"status"`
+	// The model that reviews the turns; absent when none resolved.
+	Model *ModelInfo `json:"model,omitempty"`
+}
+
+func (v *AdvisorInfo) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "AdvisorInfo", v.decodeFrom)
+}
+
+func (v *AdvisorInfo) decodeFrom(raw map[string]json.RawMessage) error {
+	var out AdvisorInfo
+	d := fieldDecoder{raw: raw, owner: "AdvisorInfo"}
+	d.required("name", &out.Name)
+	d.required("status", &out.Status)
+	d.optional("model", &out.Model)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
 type SessionState struct {
 	SessionID     string         `json:"sessionId"`
 	Model         *ModelInfo     `json:"model,omitempty"`
@@ -2609,6 +2657,12 @@ type SessionState struct {
 	AutoCompactionEnabled bool     `json:"autoCompactionEnabled"`
 	FastModeEnabled       bool     `json:"fastModeEnabled"`
 	FastModeActive        bool     `json:"fastModeActive"`
+	// Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support.
+	FastModeSupported bool `json:"fastModeSupported"`
+	// Larger context windows are on (`/extended-context`).
+	ExtendedContextEnabled bool `json:"extendedContextEnabled"`
+	// Computer use is loaded in this session (`/computer`).
+	ComputerActive bool `json:"computerActive"`
 	// `/slow` applies to the active model.
 	SlowModeSupported bool `json:"slowModeSupported"`
 	// `/slow` is on for the active model; always `false` when `slowModeSupported` is `false`.
@@ -2616,10 +2670,16 @@ type SessionState struct {
 	// Where the active model's `/slow` lives; absent when unsupported.
 	SlowModeScope *SlowModeScope `json:"slowModeScope,omitempty"`
 	// Usage-limit stage of the active model's account; absent outside wrap-up and low priority.
-	UsageLimit         *UsageLimitState `json:"usageLimit,omitempty"`
-	TokensPerSecond    *float64         `json:"tokensPerSecond"`
-	MessageCount       int64            `json:"messageCount"`
-	QueuedMessageCount int64            `json:"queuedMessageCount"`
+	UsageLimit *UsageLimitState `json:"usageLimit,omitempty"`
+	// The advisor setting is on for this session, even when no advisor model resolved.
+	AdvisorEnabled bool `json:"advisorEnabled"`
+	// A live advisor runtime is attached: the setting is on and a model resolved. Stays true while `advisors` reports `error` or `quota_exhausted`.
+	AdvisorActive bool `json:"advisorActive"`
+	// Every configured advisor, including ones without a live runtime.
+	Advisors           []AdvisorInfo `json:"advisors"`
+	TokensPerSecond    *float64      `json:"tokensPerSecond"`
+	MessageCount       int64         `json:"messageCount"`
+	QueuedMessageCount int64         `json:"queuedMessageCount"`
 	// Background jobs, their deliveries, child agents or queued peer messages can still wake the session.
 	HasPendingAsyncWork bool `json:"hasPendingAsyncWork"`
 	// Idle with nothing queued or pending; same predicate as `session_settled`.
@@ -2657,10 +2717,16 @@ func (v *SessionState) decodeFrom(raw map[string]json.RawMessage) error {
 	d.defaulted("autoCompactionEnabled", &out.AutoCompactionEnabled, `false`)
 	d.defaulted("fastModeEnabled", &out.FastModeEnabled, `false`)
 	d.defaulted("fastModeActive", &out.FastModeActive, `false`)
+	d.defaulted("fastModeSupported", &out.FastModeSupported, `false`)
+	d.defaulted("extendedContextEnabled", &out.ExtendedContextEnabled, `false`)
+	d.defaulted("computerActive", &out.ComputerActive, `false`)
 	d.defaulted("slowModeSupported", &out.SlowModeSupported, `false`)
 	d.defaulted("slowModeEnabled", &out.SlowModeEnabled, `false`)
 	d.optional("slowModeScope", &out.SlowModeScope)
 	d.optional("usageLimit", &out.UsageLimit)
+	d.defaulted("advisorEnabled", &out.AdvisorEnabled, `false`)
+	d.defaulted("advisorActive", &out.AdvisorActive, `false`)
+	d.defaulted("advisors", &out.Advisors, `[]`)
 	d.defaulted("tokensPerSecond", &out.TokensPerSecond, `null`)
 	d.defaulted("messageCount", &out.MessageCount, `0`)
 	d.defaulted("queuedMessageCount", &out.QueuedMessageCount, `0`)
