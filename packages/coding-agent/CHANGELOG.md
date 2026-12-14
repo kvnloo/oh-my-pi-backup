@@ -4,7 +4,7 @@
 
 ### Added
 
-- RPC tool-approval `select` requests now carry the gated call's `toolCallId` (plus `parentToolCallId` for calls made from eval), so hosts can show each prompt on the tool call it gates
+- RPC tool-approval `select` requests now carry the gated call's `toolCallId` (plus `parentToolCallId` for calls made from eval), so hosts can show each prompt on the tool call it gates ([#22870](https://github.com/can1357/oh-my-pi/pull/22870) by [@pasquale95](https://github.com/pasquale95))
 
 ### Fixed
 
