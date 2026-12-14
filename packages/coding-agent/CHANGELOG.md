@@ -30,6 +30,7 @@
 - Show, Retry, Stop and Open in agent receipts and threads, and agent mentions, keep working with Tern's Agents tray or Pinned Agents off ([#23627](https://github.com/can1357/oh-my-pi/pull/23627) by [@Xytronix](https://github.com/Xytronix)).
 - Pinned agents' live previews and model badges now follow changes to the session's settings ([#23627](https://github.com/can1357/oh-my-pi/pull/23627) by [@Xytronix](https://github.com/Xytronix)).
 - Running tangent notes now disappear when their jobs finish even with the Agents tray off ([#23627](https://github.com/can1357/oh-my-pi/pull/23627) by [@Xytronix](https://github.com/Xytronix)).
+- Audio attachments now show their duration, codec and sample rate without FFmpeg installed, and recordings over 20 minutes or files without readable audio are refused there too ([#22881](https://github.com/can1357/oh-my-pi/pull/22881) by [@Borewit](https://github.com/Borewit)).
 
 ## [19.8.6] - 2026-12-20
 
