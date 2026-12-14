@@ -608,7 +608,12 @@ export default function (pi) {
 			await rpc.close();
 		}
 		const selects = rpc.frames.filter(frame => frame.type === "extension_ui_request" && frame.method === "select");
-		expect(selects).toEqual([expect.objectContaining({ options: expect.arrayContaining(["Deny"]), approval: true })]);
+		// The prompt names the same call the host saw start, so it can show the prompt on that call.
+		const started = rpc.frames.filter(frame => frame.type === "tool_execution_start").map(frame => frame.toolCallId);
+		expect(started).toEqual([expect.stringMatching(/^bash-/)]);
+		expect(selects).toEqual([
+			expect.objectContaining({ options: expect.arrayContaining(["Deny"]), approval: true, toolCallId: started[0] }),
+		]);
 	}, 60_000);
 });
 

@@ -5647,6 +5647,14 @@
 					"type": "boolean",
 					"description": "The select asks for a permission (such as a tool approval), not an answer. Omitted otherwise."
 				},
+				"toolCallId": {
+					"type": "string",
+					"description": "On a tool approval: the id of the tool call it gates."
+				},
+				"parentToolCallId": {
+					"type": "string",
+					"description": "On a tool approval of a call made from an eval cell: the id of that eval call."
+				},
 				"timeout": {
 					"type": "integer"
 				}
