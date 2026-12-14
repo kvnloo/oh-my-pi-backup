@@ -5,6 +5,7 @@
 ### Fixed
 
 - A detached unit whose log file cannot be read no longer fails its own refresh, logs, describe, or stop operations: refresh and log reads degrade to a warning, keep the last known snapshot and output offset, and still serve any readable log files ([#19677](https://github.com/can1357/oh-my-pi/issues/19677), [#19772](https://github.com/can1357/oh-my-pi/pull/19772) by [@thekitaev](https://github.com/thekitaev))
+- Dialogs that give their keys to a list or field inside them no longer stop responding when that part is redrawn, e.g. `/mcp add <name>` after picking a transport, or the Agent Hub transcript viewer after its agent goes away ([#22844](https://github.com/can1357/oh-my-pi/pull/22844) by [@JustasMasiulis](https://github.com/JustasMasiulis))
 
 ## [19.6.1] - 2026-12-14
 
