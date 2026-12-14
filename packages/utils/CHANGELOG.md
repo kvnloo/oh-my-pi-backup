@@ -2,15 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- `ptree.exec` and `wait` take a `stdout` mode (`capture` or `ignore`) plus a `maxStdoutBytes` cap, so a child that writes continuously cannot grow the retained buffer while the pipe stays drained ([#15337](https://github.com/can1357/oh-my-pi/pull/15337) by [@yuzu-octopus](https://github.com/yuzu-octopus))
+
 ### Fixed
 
 - `patchInputPaths` now reads apply_patch payloads wrapped in `<<EOF` … `EOF` or with an indented first file header, and skips header-shaped context lines inside an update ([#22852](https://github.com/can1357/oh-my-pi/pull/22852) by [@pasquale95](https://github.com/pasquale95)).
 - esbuild can now bundle `@oh-my-pi/pi-utils/dirs` ([#22850](https://github.com/can1357/oh-my-pi/pull/22850) by [@pasquale95](https://github.com/pasquale95)).
 
 ## [19.6.0] - 2026-12-12
-### Added
-
-- `ptree.exec` and `wait` take a `stdout` mode (`capture` or `ignore`) plus a `maxStdoutBytes` cap, so a child that writes continuously cannot grow the retained buffer while the pipe stays drained ([#15337](https://github.com/can1357/oh-my-pi/pull/15337) by [@yuzu-octopus](https://github.com/yuzu-octopus))
 
 ### Fixed
 
