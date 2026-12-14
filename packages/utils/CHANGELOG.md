@@ -2,10 +2,6 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- Fixed `omp read` deleting or mutating a standalone SQLite database's `-wal` when `-shm` is missing: the read tool now opens a temporary preserved copy, leaving the originals byte-identical ([#22848](https://github.com/can1357/oh-my-pi/pull/22848) by [@yuzu-octopus](https://github.com/yuzu-octopus)).
-
 ## [19.6.0] - 2026-12-12
 
 ### Fixed
