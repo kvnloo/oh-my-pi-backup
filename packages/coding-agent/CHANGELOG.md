@@ -75,6 +75,7 @@
 - An active plan, goal (with its budget) or loop stays in Tern's composer bar when it narrows, as on a phone, instead of dropping before the git branch
 - Hovering a background job under the working row shows its whole command
 - omp no longer mistakes package names such as `nvidia-580xx-dkms-580.196.07-2` for secrets
+- Fixed `omp read` deleting or mutating a standalone SQLite database's `-wal` when `-shm` is missing: the read tool now opens a temporary preserved copy, leaving the originals byte-identical ([#22848](https://github.com/can1357/oh-my-pi/pull/22848) by [@yuzu-octopus](https://github.com/yuzu-octopus)).
 
 ## [19.6.1] - 2026-12-14
 
