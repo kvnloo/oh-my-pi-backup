@@ -75,6 +75,9 @@
 - An active plan, goal (with its budget) or loop stays in Tern's composer bar when it narrows, as on a phone, instead of dropping before the git branch
 - Hovering a background job under the working row shows its whole command
 - omp no longer mistakes package names such as `nvidia-580xx-dkms-580.196.07-2` for secrets
+### Changed
+
+- `omp` starts faster: the browser's accessibility audit now loads its `axe-core` engine on demand, so a launch no longer pays for it ([#16775](https://github.com/can1357/oh-my-pi/pull/16775) by [@yuzu-octopus](https://github.com/yuzu-octopus))
 
 ## [19.6.1] - 2026-12-14
 
@@ -98,8 +101,6 @@
 - Consecutive waits interrupted by background job output now appear in one card with all reported lines and the total wait time.
 - Long sessions fork faster through `/fork`, `--fork`, and Tern. Resuming long sessions in the terminal is also faster, especially on Windows.
 - The pull and merge request picker in `/review` and `/annotate code-review` now searches all open requests as you type, lets you load more results, and opens request numbers or pasted links directly ([#22760](https://github.com/can1357/oh-my-pi/issues/22760)).
-- Refined the `pragmatic` personality preset to lead with verdicts and recommendations, keep post-action reports compact, treat questions as requests for answers, and discourage emotional statements ([#21780](https://github.com/can1357/oh-my-pi/pull/21780) by [@asuffield](https://github.com/asuffield))
-- `omp` starts faster: the browser's accessibility audit now loads its `axe-core` engine on demand, so a launch no longer pays for it ([#16775](https://github.com/can1357/oh-my-pi/pull/16775) by [@yuzu-octopus](https://github.com/yuzu-octopus))
 
 ### Fixed
 
