@@ -4,8 +4,8 @@
 
 ### Added
 
-- RPC `get_state` reports whether the advisor is on (`advisorEnabled`, `advisorActive`) and lists each advisor with its status and model (`advisors`), so clients can show an advisor that settings turn on by default
-- RPC `get_state` reports whether Fast can be turned on for the model (`fastModeSupported`), whether extended context is on (`extendedContextEnabled`) and whether computer use is loaded (`computerActive`), so clients can show modes that settings turn on by default
+- RPC `get_state` reports whether the advisor is on (`advisorEnabled`, `advisorActive`) and lists each advisor with its status and model (`advisors`), so clients can show an advisor that settings turn on by default ([#22892](https://github.com/can1357/oh-my-pi/pull/22892) by [@pasquale95](https://github.com/pasquale95))
+- RPC `get_state` reports whether Fast can be turned on for the model (`fastModeSupported`), whether extended context is on (`extendedContextEnabled`) and whether computer use is loaded (`computerActive`), so clients can show modes that settings turn on by default ([#22892](https://github.com/can1357/oh-my-pi/pull/22892) by [@pasquale95](https://github.com/pasquale95))
 
 ### Fixed
 
