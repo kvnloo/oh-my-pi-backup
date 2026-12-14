@@ -5,6 +5,7 @@
 ### Fixed
 
 - Dialogs that give their keys to a list or field inside them no longer stop responding when that part is redrawn, e.g. `/mcp add <name>` after picking a transport, or the Agent Hub transcript viewer after its agent goes away ([#22844](https://github.com/can1357/oh-my-pi/pull/22844) by [@JustasMasiulis](https://github.com/JustasMasiulis))
+- OpenAI-compatible discovery now keeps an explicitly advertised `persistent` reasoning effort instead of dropping it, so `/effort persistent` is available on endpoints that list it ([#22846](https://github.com/can1357/oh-my-pi/issues/22846) by [@yuzu-octopus](https://github.com/yuzu-octopus)).
 
 ## [19.6.1] - 2026-12-14
 
