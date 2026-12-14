@@ -13,7 +13,7 @@ use super::{
 	clipboard::validate_clipboard_sequence,
 	input::{Parsed, Patch, PatchSection},
 	messages::{
-		HEADTAIL_DRIFT_WARNING, RevealedLine, UnseenLinesReveal, in_range_lines,
+		HEADTAIL_DRIFT_WARNING, anchored_context_lines, format_context_rows, in_range_lines,
 		path_recovered_from_tag_message, stale_unseen_lines_message, unseen_lines_message,
 		unverified_wide_lines_message, wide_unseen_lines_message,
 	},
@@ -35,6 +35,9 @@ use crate::{
 };
 
 const SEEN_LINE_REVEAL_CAP: usize = 40;
+/// Most rows an unseen-lines reply prints with their context; past it the reply
+/// shows the unseen lines alone.
+const SEEN_LINE_REVEAL_ROW_CAP: usize = 2 * SEEN_LINE_REVEAL_CAP;
 const SEEN_LINE_REVEAL_MAX_COLUMNS: usize = 512;
 
 #[allow(
@@ -685,6 +688,7 @@ fn assert_seen_lines(
 		.copied()
 		.filter(|line| !seen.contains(line))
 		.collect::<Vec<_>>();
+	drop(seen);
 	if unseen.is_empty() {
 		return Ok(());
 	}
@@ -701,16 +705,20 @@ fn assert_seen_lines(
 		}
 	}
 	let source = snapshot.text.split('\n').collect::<Vec<_>>();
-	let mut revealed = Vec::new();
-	// Some display cut a line the reply cannot reveal whole: a plain re-read
-	// cuts it again, so the reply asks for `:raw`.
-	let mut cut = false;
-	for &line in &unseen {
-		let Some(value) = usize::try_from(line)
+	let line_text = |line: u32| {
+		usize::try_from(line)
 			.ok()
 			.and_then(|n| n.checked_sub(1))
 			.and_then(|n| source.get(n))
-		else {
+			.copied()
+	};
+	// Some display cut a line the reply cannot reveal whole: a plain re-read
+	// cuts it again, so the reply asks for `:raw`.
+	let mut cut = false;
+	let mut truncated = unseen.len() > SEEN_LINE_REVEAL_CAP;
+	for &line in &unseen {
+		let Some(value) = line_text(line) else {
+			truncated = true;
 			continue;
 		};
 		cut |= max_columns != 0 && value.len() > max_columns;
@@ -729,28 +737,36 @@ fn assert_seen_lines(
 			);
 		}
 	}
-	for &line in unseen.iter().take(SEEN_LINE_REVEAL_CAP) {
-		let Some(value) = usize::try_from(line)
-			.ok()
-			.and_then(|n| n.checked_sub(1))
-			.and_then(|n| source.get(n))
-		else {
-			continue;
-		};
-		revealed.push(RevealedLine { line, text: (*value).to_owned() });
-	}
-	let truncated = unseen.len() > revealed.len();
 	if truncated && let Some(current) = current {
 		return Err(stale_unseen_rejection(
 			section, &unseen, &guarded, expected, canonical, store, text, current, cut,
 		));
 	}
+	let marked = &unseen[..unseen.len().min(SEEN_LINE_REVEAL_CAP)];
+	let displayed = if truncated {
+		marked
+			.iter()
+			.copied()
+			.filter(|&line| line_text(line).is_some())
+			.collect()
+	} else {
+		// Context only surrounds physical rows, but a valid range can end on
+		// the empty row after a trailing newline. Always keep its unseen anchors.
+		let line_count = source.len() - usize::from(snapshot.text.ends_with('\n'));
+		let mut displayed = anchored_context_lines(&unseen, line_count);
+		displayed.retain(|&line| {
+			line_text(line).is_some_and(|value| value.chars().count() <= SEEN_LINE_REVEAL_MAX_COLUMNS)
+		});
+		displayed.extend(&unseen);
+		if displayed.len() > SEEN_LINE_REVEAL_ROW_CAP {
+			displayed.retain(|line| unseen.binary_search(line).is_ok());
+		}
+		displayed
+	};
+	let rows = format_context_rows(&displayed, marked, &source);
+	let truncated_after = truncated.then_some(displayed.len());
 	if !truncated {
-		store.record_seen_lines(
-			canonical,
-			expected,
-			&revealed.iter().map(|item| item.line).collect::<Vec<_>>(),
-		);
+		store.record_seen_lines_for_content(canonical, &snapshot.text, displayed);
 	}
 	Err(
 		EditError::rejected(
@@ -759,7 +775,8 @@ fn assert_seen_lines(
 				section.path.as_str(),
 				&unseen,
 				expected,
-				&UnseenLinesReveal { lines: revealed, truncated },
+				&rows,
+				truncated_after,
 				cut,
 			),
 		)
@@ -1874,10 +1891,10 @@ mod lifecycle {
 			.unwrap_err();
 		assert!(err.contains("never displayed"), "unexpected error: {err}");
 		assert!(
-			!err.lines().any(|line| line.starts_with("  20:")),
+			!err.lines().any(|line| line.starts_with("*20:")),
 			"faithful line leaked into reveal: {err}"
 		);
-		assert!(err.contains("  18:let v0016 = 16;"), "stale line missing from reveal: {err}");
+		assert!(err.contains("*18:let v0016 = 16;"), "stale line missing from reveal: {err}");
 	}
 	/// A file whose old lines 16 and 18 carry identical content, for the
 	/// repeated-content ambiguity probes below.
@@ -2117,12 +2134,12 @@ mod lifecycle {
 			 = 250;\n"
 		);
 		let err = ctx.edit(&patch).await.unwrap_err();
-		assert!(err.contains("  20:let v0020 = 20;"), "one.ts not revealed: {err}");
-		assert!(err.contains("  25:var v0025 = 25;"), "two.ts not revealed: {err}");
+		assert!(err.contains("*20:let v0020 = 20;"), "one.ts not revealed: {err}");
+		assert!(err.contains("*25:var v0025 = 25;"), "two.ts not revealed: {err}");
 		assert_eq!((ctx.text("one.ts"), ctx.text("two.ts")), before);
 
 		let err = ctx
-			.edit(&format!("[two.ts#{two}]\nPUT 26.=26:\n+var v0026 = 260;\n"))
+			.edit(&format!("[two.ts#{two}]\nPUT 28.=28:\n+var v0028 = 280;\n"))
 			.await
 			.unwrap_err();
 		assert!(err.contains("never displayed"), "unexpected error: {err}");
@@ -2148,7 +2165,7 @@ mod lifecycle {
 			))
 			.await
 			.unwrap_err();
-		assert!(err.contains("  20:let v0020 = 20;"), "one.ts not revealed: {err}");
+		assert!(err.contains("*20:let v0020 = 20;"), "one.ts not revealed: {err}");
 		assert!(
 			err.contains("Edit rejected for two.ts: hash #BAD0 is not from this session."),
 			"two.ts rejection missing: {err}"
@@ -2169,7 +2186,7 @@ mod lifecycle {
 		let two = ctx.read("two.ts", &seen);
 		let patch = format!("[one.ts#{one}]\nCUT 20.=20\n[two.ts#{two}]\nPUT <1\n");
 		let err = ctx.edit(&patch).await.unwrap_err();
-		assert!(err.contains("  20:let v0020 = 20;"), "one.ts not revealed: {err}");
+		assert!(err.contains("*20:let v0020 = 20;"), "one.ts not revealed: {err}");
 		assert!(!err.contains(super::super::messages::EMPTY_PASTE), "bogus paste error: {err}");
 
 		ctx.edit(&patch).await.unwrap();
@@ -2767,7 +2784,7 @@ mod lifecycle {
 			"two.ts not answered: {reply}"
 		);
 		assert!(reply.contains(&format!("current file hashes to #{live}")), "two.ts tag: {reply}");
-		assert!(reply.contains("  20:const v0020 = 20;"), "three.ts not revealed: {reply}");
+		assert!(reply.contains("*20:const v0020 = 20;"), "three.ts not revealed: {reply}");
 		assert_eq!((ctx.text("one.ts"), ctx.text("two.ts"), ctx.text("three.ts")), before);
 	}
 
