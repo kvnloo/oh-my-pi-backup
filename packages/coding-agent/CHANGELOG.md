@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Sessions without a retry chain for their recorded role no longer borrow another role's chain just because it uses the same model. An explicit `default` chain still applies ([#21588](https://github.com/can1357/oh-my-pi/issues/21588), [#21616](https://github.com/can1357/oh-my-pi/pull/21616) by [@koeria](https://github.com/koeria))
 - `edit` now refuses an apply_patch `*** Add File:` of a remote URL (such as `ssh://`) when the header is indented, ends in stray whitespace such as `\r`, or the patch is wrapped in a `<<EOF` heredoc
 - Edit previews now list the files of an apply_patch payload wrapped in `<<EOF` … `EOF` or with an indented first file header, and no longer list a header-shaped context line inside an update as a file ([#22852](https://github.com/can1357/oh-my-pi/pull/22852) by [@pasquale95](https://github.com/pasquale95))
 - Dialogs that give their keys to a list or field inside them no longer stop responding when that part is redrawn, e.g. `/mcp add <name>` after picking a transport, or the Agent Hub transcript viewer after its agent goes away ([#22844](https://github.com/can1357/oh-my-pi/pull/22844) by [@JustasMasiulis](https://github.com/JustasMasiulis))
