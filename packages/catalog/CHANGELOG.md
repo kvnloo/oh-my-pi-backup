@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added the Hopscotch provider, an OpenAI-compatible gateway whose live roster lists `<serving-provider>/<model>` ids. Sign in with `/login hopscotch` or set `HOPSCOTCH_API_KEY`.
+
 ## [19.8.6] - 2026-12-20
 
 ### Fixed
