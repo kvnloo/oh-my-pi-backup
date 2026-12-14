@@ -137,6 +137,7 @@ import type {
 	UserPythonEvent,
 	UserPythonEventResult,
 } from "./types";
+import type { ExtensionUISearchSource } from "./search-select";
 
 import {
 	cfgExtensionAssistantTextRenderers,
@@ -276,6 +277,13 @@ function createHandlerUIContext(
 	const dialogMethods = {
 		select: (title, options, dialogOptions) =>
 			runDialog(() => ui.select(title, options, attachHandlerSignal(dialogOptions, handlerSignal))),
+		// A method call keeps `searchSelect` generic (`.call` would erase its type parameter).
+		searchSelect: ui.searchSelect
+			? <T>(title: string, source: ExtensionUISearchSource<T>, dialogOptions?: ExtensionUIDialogOptions) =>
+					runDialog(async () =>
+						ui.searchSelect?.(title, source, attachHandlerSignal(dialogOptions, handlerSignal)),
+					)
+			: undefined,
 		confirm: (title, message, dialogOptions) =>
 			runDialog(() => ui.confirm(title, message, attachHandlerSignal(dialogOptions, handlerSignal))),
 		input: (title, placeholder, dialogOptions) =>
@@ -324,6 +332,7 @@ function createHandlerUIContext(
 	} satisfies Pick<
 		ExtensionUIContext,
 		| "select"
+		| "searchSelect"
 		| "confirm"
 		| "input"
 		| "askDialog"
@@ -2218,8 +2227,9 @@ export class ExtensionRunner {
 			resolveToolApproval: (approvalId, answer) => this.approvalBroker.resolve(approvalId, answer),
 			getPendingToolApprovals: () => this.approvalBroker.list(),
 			// Live: a context saved before or across a host rebind sees the current controls.
+			// Main-session controls: an advisor's handlers share this runner but must not drive them.
 			get sessionModes() {
-				return getSessionModes();
+				return agent.kind === "sub" ? undefined : getSessionModes();
 			},
 			getSystemPrompt: () => this.#getSystemPromptFn(),
 			// Live: the session's list after a reload or re-point.
@@ -2973,7 +2983,14 @@ export class ExtensionRunner {
 		}
 		for (let index = 0; index < currentMessages.length; index++) {
 			const message = currentMessages[index];
-			if (message) setContextHistoryIndex(message, index);
+			if (!message) continue;
+			// `structuredClone` drops symbol-keyed provenance (per-call context, side-request
+			// boundaries); carry the message-level markers over. Block-level ones stay dropped.
+			const source = messages[index]!;
+			if (message !== source) {
+				for (const key of Object.getOwnPropertySymbols(source)) Reflect.set(message, key, Reflect.get(source, key));
+			}
+			setContextHistoryIndex(message, index);
 		}
 
 		for (const ext of this.extensions) {
@@ -3016,7 +3033,8 @@ export class ExtensionRunner {
 			}
 		}
 
-		for (const message of currentMessages) {
+		for (let index = 0; index < currentMessages.length; index++) {
+			const message = currentMessages[index]!;
 			const historyIndex = getContextHistoryIndex(message);
 			const historyMessage = historyIndex === undefined ? undefined : messages[historyIndex];
 			if (historyMessage && historyIndex !== undefined) setContextHistoryIndex(historyMessage, historyIndex);
@@ -3025,6 +3043,9 @@ export class ExtensionRunner {
 			if (historyMessage) clearContextHistoryIndex(historyMessage);
 			if (unchanged) {
 				this.#contextProjections.set(historyMessage, null);
+				// Hand back the original: `structuredClone` drops symbol-keyed provenance (per-call
+				// context, side-turn boundaries), and conversion caches key on message identity.
+				currentMessages[index] = historyMessage;
 				continue;
 			}
 			if (!historyMessage || !this.#isRepeatedProjection(historyMessage, message)) {

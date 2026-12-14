@@ -228,7 +228,7 @@ describe("ACP tool-command approval inside a bash run", () => {
 		const settings = { "tools.approvalMode": "write", "tools.approval": { [COMMENT_TOOL]: "prompt" } };
 		const bash = new BashTool(
 			toolSession(root.path(), {
-				settings: Settings.isolated({ "bash.autoBackground.enabled": false }),
+				settings: Settings.isolated(),
 				toolCommands: state,
 				isToolActive: name => name === "bash",
 			}),
@@ -260,7 +260,7 @@ describe("ACP tool-command approval inside a bash run", () => {
 		const settings = { "tools.approvalMode": "write", "tools.approval": { [COMMENT_TOOL]: "prompt" } };
 		const bash = new BashTool(
 			toolSession(root.path(), {
-				settings: Settings.isolated({ "bash.autoBackground.enabled": false }),
+				settings: Settings.isolated(),
 				toolCommands: state,
 				isToolActive: name => name === "bash",
 			}),
@@ -301,7 +301,7 @@ describe("tool-command approval inside a bash run", () => {
 		const settings = { "tools.approvalMode": "write", "tools.approval": { [COMMENT_TOOL]: "prompt" } };
 		const bash = new BashTool(
 			toolSession(root.path(), {
-				settings: Settings.isolated({ "bash.autoBackground.enabled": false }),
+				settings: Settings.isolated(),
 				toolCommands: state,
 				isToolActive: name => name === "bash",
 			}),

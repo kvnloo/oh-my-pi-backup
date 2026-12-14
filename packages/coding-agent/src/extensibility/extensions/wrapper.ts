@@ -8,7 +8,7 @@ import {
 	type AgentToolUpdateCallback,
 	type ToolLoadMode,
 } from "@oh-my-pi/pi-agent-core";
-import type { ComputerSafetyCheck, ImageContent, Static, TextContent, TSchema } from "@oh-my-pi/pi-ai";
+import type { ComputerSafetyCheck, Static, TSchema, UserContentBlock } from "@oh-my-pi/pi-ai";
 import { logger, prompt, sanitizeText, untilAborted, toError } from "@oh-my-pi/pi-utils";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { extensionTheme } from "../../ui/extensions/render-output";
@@ -114,7 +114,12 @@ export class RegisteredToolAdapter implements AgentTool<any, any, any> {
 			this.renderResult = (result: any, options: any, theme: Theme, args?: any) =>
 				registeredTool.definition.renderResult!(
 					result,
-					{ expanded: options.expanded, isPartial: options.isPartial, spinnerFrame: options.spinnerFrame },
+					{
+						expanded: options.expanded,
+						isPartial: options.isPartial,
+						spinnerFrame: options.spinnerFrame,
+						cancelled: options.cancelled,
+					},
 					extensionTheme(theme),
 					args,
 				);
@@ -264,47 +269,41 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 		context?: AgentToolContext,
 	): Promise<AgentToolResult<TDetails, TParameters>> {
 		const permissionOnly: { bridge?: ClientBridge; toolCallId?: string } = {};
+		const secrets = context?.toolSecrets;
 		let status: "completed" | "failed" = "failed";
 		try {
-			const secrets = context?.toolSecrets;
-			if (!secrets) {
-				const result = await withToolApprovalScope(() =>
-					this.#execute(toolCallId, params, signal, onUpdate, context, permissionOnly),
-				);
-				status = result.isError ? "failed" : "completed";
-				return result;
+			const result = await withToolApprovalScope(() =>
+				this.#execute(
+					toolCallId,
+					params,
+					signal,
+					secrets && onUpdate
+						? update => secrets.deliverUpdate(update, this.tool.name, safe => onUpdate(safe as typeof update))
+						: onUpdate,
+					context,
+					permissionOnly,
+				),
+			);
+			status = result.isError ? "failed" : "completed";
+			return secrets ? (secrets.transformResult(result, this.tool.name) as typeof result) : result;
+		} catch (error) {
+			if (!secrets) throw error;
+			const original = toError(error);
+			const message = secrets.sanitizeText(original.message);
+			const name = secrets.sanitizeText(original.name);
+			const stack = original.stack === undefined ? undefined : secrets.sanitizeText(original.stack);
+			if (
+				message === original.message &&
+				name === original.name &&
+				stack === original.stack &&
+				original.cause === undefined
+			) {
+				throw error;
 			}
-			try {
-				const result = await withToolApprovalScope(() =>
-					this.#execute(
-						toolCallId,
-						params,
-						signal,
-						onUpdate && (update => onUpdate(secrets.transformResult(update, this.tool.name) as typeof update)),
-						context,
-						permissionOnly,
-					),
-				);
-				status = result.isError ? "failed" : "completed";
-				return secrets.transformResult(result, this.tool.name) as typeof result;
-			} catch (error) {
-				const original = toError(error);
-				const message = secrets.sanitizeText(original.message);
-				const name = secrets.sanitizeText(original.name);
-				const stack = original.stack === undefined ? undefined : secrets.sanitizeText(original.stack);
-				if (
-					message === original.message &&
-					name === original.name &&
-					stack === original.stack &&
-					original.cause === undefined
-				) {
-					throw error;
-				}
-				const safe = new Error(message);
-				safe.name = name;
-				safe.stack = stack;
-				throw safe;
-			}
+			const safe = new Error(message);
+			safe.name = name;
+			safe.stack = stack;
+			throw safe;
 		} finally {
 			if (permissionOnly.bridge?.finishPermissionToolCall) {
 				try {
@@ -817,7 +816,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 
 			// `content` is present only when a handler modified the result.
 			if (resultResult?.content !== undefined) {
-				const modifiedContent: (TextContent | ImageContent)[] = resultResult.content;
+				const modifiedContent: UserContentBlock[] = resultResult.content;
 				const modifiedDetails = (resultResult.details ?? result.details) as TDetails;
 
 				// Effective error state: an explicit handler override wins; otherwise the

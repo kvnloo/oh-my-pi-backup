@@ -1224,6 +1224,7 @@ it("redacts ACP permission input and broker journal when the dialog fails", asyn
 		prepareArguments: args => deobfuscateToolArguments(obfuscator, args),
 		sanitizeArguments: args => obfuscateToolArguments(obfuscator, args),
 		transformResult: result => obfuscateToolResult(obfuscator, result),
+		deliverUpdate: (update, _toolName, deliver) => deliver(obfuscateToolResult(obfuscator, update)),
 		sanitizeText: text => obfuscator.obfuscate(text),
 	};
 	const requests: ClientBridgePermissionToolCall[] = [];
