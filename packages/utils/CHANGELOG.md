@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `ptree.exec` and `wait` take a `stdout` mode (`capture` or `ignore`) plus a `maxStdoutBytes` cap, so a child that writes continuously cannot grow the retained buffer while the pipe stays drained ([#15337](https://github.com/can1357/oh-my-pi/pull/15337) by [@yuzu-octopus](https://github.com/yuzu-octopus))
+
 ## [19.7.0] - 2026-12-15
 
 ### Fixed
@@ -10,9 +14,6 @@
 - Fixed an issue that prevented esbuild from bundling `@oh-my-pi/pi-utils/dirs` ([#22850](https://github.com/can1357/oh-my-pi/pull/22850) by [@pasquale95](https://github.com/pasquale95)).
 
 ## [19.6.0] - 2026-12-12
-### Added
-
-- `ptree.exec` and `wait` take a `stdout` mode (`capture` or `ignore`) plus a `maxStdoutBytes` cap, so a child that writes continuously cannot grow the retained buffer while the pipe stays drained ([#15337](https://github.com/can1357/oh-my-pi/pull/15337) by [@yuzu-octopus](https://github.com/yuzu-octopus))
 
 ### Fixed
 
