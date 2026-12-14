@@ -3237,14 +3237,21 @@ impl AdvisorStatus {
 	}
 }
 
+/// The model an advisor runs on, by provider and id only; transport fields such as headers are never sent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AdvisorModel {
+	pub provider: String,
+	pub id: String,
+}
+
 /// One configured advisor: its name, runtime status, and resolved model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AdvisorInfo {
 	pub name: String,
 	pub status: AdvisorStatus,
-	/// The model that reviews the turns; absent when none resolved.
+	/// The model that reviews the turns; absent while no runtime is attached.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub model: Option<ModelInfo>,
+	pub model: Option<AdvisorModel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3284,9 +3291,9 @@ pub struct SessionState {
 	pub fast_mode_enabled: bool,
 	#[serde(rename = "fastModeActive", default = "default_session_state_fast_mode_active")]
 	pub fast_mode_active: bool,
-	/// Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support.
-	#[serde(rename = "fastModeSupported", default = "default_session_state_fast_mode_supported")]
-	pub fast_mode_supported: bool,
+	/// Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. Absent from hosts that predate it, where support is unknown.
+	#[serde(rename = "fastModeSupported", default, skip_serializing_if = "Option::is_none")]
+	pub fast_mode_supported: Option<bool>,
 	/// Larger context windows are on (`/extended-context`).
 	#[serde(rename = "extendedContextEnabled", default = "default_session_state_extended_context_enabled")]
 	pub extended_context_enabled: bool,
@@ -3311,7 +3318,7 @@ pub struct SessionState {
 	/// A live advisor runtime is attached: the setting is on and a model resolved. Stays true while `advisors` reports `error` or `quota_exhausted`.
 	#[serde(rename = "advisorActive", default = "default_session_state_advisor_active")]
 	pub advisor_active: bool,
-	/// Every configured advisor, including ones without a live runtime.
+	/// Every configured advisor, including ones without a live runtime; empty while `advisorEnabled` is false.
 	#[serde(default = "default_session_state_advisors")]
 	pub advisors: Vec<AdvisorInfo>,
 	#[serde(rename = "tokensPerSecond", default = "default_session_state_tokens_per_second")]
@@ -6567,10 +6574,6 @@ fn default_session_state_fast_mode_enabled() -> bool {
 }
 
 fn default_session_state_fast_mode_active() -> bool {
-	serde_json::from_str("false").expect("valid wire default")
-}
-
-fn default_session_state_fast_mode_supported() -> bool {
 	serde_json::from_str("false").expect("valid wire default")
 }
 

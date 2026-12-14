@@ -670,12 +670,19 @@ class UsageLimitWrapUp:
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
+class AdvisorModel:
+    """The model an advisor runs on, by provider and id only; transport fields such as headers are never sent."""
+    provider: str
+    id: str
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
 class AdvisorInfo:
     """One configured advisor: its name, runtime status, and resolved model."""
     name: str
     status: AdvisorStatus
-    model: ModelInfo | None = None
-    """The model that reviews the turns; absent when none resolved."""
+    model: AdvisorModel | None = None
+    """The model that reviews the turns; absent while no runtime is attached."""
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
@@ -699,8 +706,8 @@ class SessionState:
     auto_compaction_enabled: bool = False
     fast_mode_enabled: bool = False
     fast_mode_active: bool = False
-    fast_mode_supported: bool = False
-    """Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support."""
+    fast_mode_supported: bool | None = None
+    """Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. Absent from hosts that predate it, where support is unknown."""
     extended_context_enabled: bool = False
     """Larger context windows are on (`/extended-context`)."""
     computer_active: bool = False
@@ -718,7 +725,7 @@ class SessionState:
     advisor_active: bool = False
     """A live advisor runtime is attached: the setting is on and a model resolved. Stays true while `advisors` reports `error` or `quota_exhausted`."""
     advisors: tuple[AdvisorInfo, ...] = ()
-    """Every configured advisor, including ones without a live runtime."""
+    """Every configured advisor, including ones without a live runtime; empty while `advisorEnabled` is false."""
     tokens_per_second: float | None = None
     message_count: int = 0
     queued_message_count: int = 0
@@ -2246,12 +2253,20 @@ def parse_usage_limit_wrap_up(value: object, path: str = "UsageLimitWrapUp") -> 
     )
 
 
+def parse_advisor_model(value: object, path: str = "AdvisorModel") -> AdvisorModel:
+    payload = expect_object(value, path)
+    return AdvisorModel(
+        provider=required(payload, "provider", decode_str, path),
+        id=required(payload, "id", decode_str, path),
+    )
+
+
 def parse_advisor_info(value: object, path: str = "AdvisorInfo") -> AdvisorInfo:
     payload = expect_object(value, path)
     return AdvisorInfo(
         name=required(payload, "name", decode_str, path),
         status=required(payload, "status", _decode_advisor_status, path),
-        model=optional(payload, "model", parse_model_info, path),
+        model=optional(payload, "model", parse_advisor_model, path),
     )
 
 
@@ -2274,7 +2289,7 @@ def parse_session_state(value: object, path: str = "SessionState") -> SessionSta
         auto_compaction_enabled=defaulted(payload, "autoCompactionEnabled", decode_bool, path, False),
         fast_mode_enabled=defaulted(payload, "fastModeEnabled", decode_bool, path, False),
         fast_mode_active=defaulted(payload, "fastModeActive", decode_bool, path, False),
-        fast_mode_supported=defaulted(payload, "fastModeSupported", decode_bool, path, False),
+        fast_mode_supported=optional(payload, "fastModeSupported", decode_bool, path),
         extended_context_enabled=defaulted(payload, "extendedContextEnabled", decode_bool, path, False),
         computer_active=defaulted(payload, "computerActive", decode_bool, path, False),
         slow_mode_supported=defaulted(payload, "slowModeSupported", decode_bool, path, False),
@@ -4435,6 +4450,7 @@ __all__ = [
     "AdvisorCatchupStartEvent",
     "AdvisorCostChangedEvent",
     "AdvisorInfo",
+    "AdvisorModel",
     "AdvisorStatus",
     "AdvisorYieldedEvent",
     "AgentEndEvent",
@@ -4654,6 +4670,7 @@ __all__ = [
     "parse_advisor_catchup_start_event",
     "parse_advisor_cost_changed_event",
     "parse_advisor_info",
+    "parse_advisor_model",
     "parse_advisor_yielded_event",
     "parse_agent_end_event",
     "parse_agent_message",

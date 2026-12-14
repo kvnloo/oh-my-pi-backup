@@ -2736,6 +2736,22 @@
 			],
 			"type": "string"
 		},
+		"AdvisorModel": {
+			"type": "object",
+			"properties": {
+				"provider": {
+					"type": "string"
+				},
+				"id": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"provider",
+				"id"
+			],
+			"description": "The model an advisor runs on, by provider and id only; transport fields such as headers are never sent."
+		},
 		"AdvisorInfo": {
 			"type": "object",
 			"properties": {
@@ -2746,8 +2762,8 @@
 					"$ref": "#/$defs/AdvisorStatus"
 				},
 				"model": {
-					"$ref": "#/$defs/ModelInfo",
-					"description": "The model that reviews the turns; absent when none resolved."
+					"$ref": "#/$defs/AdvisorModel",
+					"description": "The model that reviews the turns; absent while no runtime is attached."
 				}
 			},
 			"required": [
@@ -2826,8 +2842,7 @@
 				},
 				"fastModeSupported": {
 					"type": "boolean",
-					"description": "Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support.",
-					"default": false
+					"description": "Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. Absent from hosts that predate it, where support is unknown."
 				},
 				"extendedContextEnabled": {
 					"type": "boolean",
@@ -2872,7 +2887,7 @@
 					"items": {
 						"$ref": "#/$defs/AdvisorInfo"
 					},
-					"description": "Every configured advisor, including ones without a live runtime.",
+					"description": "Every configured advisor, including ones without a live runtime; empty while `advisorEnabled` is false.",
 					"default": []
 				},
 				"tokensPerSecond": {

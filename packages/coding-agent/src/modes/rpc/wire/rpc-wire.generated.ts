@@ -509,12 +509,18 @@ export type UsageLimitState = UsageLimitLowPriority | UsageLimitWrapUp;
 
 export type AdvisorStatus = "running" | "paused" | "quota_exhausted" | "error" | "no_model";
 
+/** The model an advisor runs on, by provider and id only; transport fields such as headers are never sent. */
+export interface AdvisorModel {
+	provider: string;
+	id: string;
+}
+
 /** One configured advisor: its name, runtime status, and resolved model. */
 export interface AdvisorInfo {
 	name: string;
 	status: AdvisorStatus;
-	/** The model that reviews the turns; absent when none resolved. */
-	model?: ModelInfo;
+	/** The model that reviews the turns; absent while no runtime is attached. */
+	model?: AdvisorModel;
 }
 
 export interface SessionState {
@@ -537,7 +543,7 @@ export interface SessionState {
 	autoCompactionEnabled?: boolean;
 	fastModeEnabled?: boolean;
 	fastModeActive?: boolean;
-	/** Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. */
+	/** Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. Absent from hosts that predate it, where support is unknown. */
 	fastModeSupported?: boolean;
 	/** Larger context windows are on (`/extended-context`). */
 	extendedContextEnabled?: boolean;
@@ -555,7 +561,7 @@ export interface SessionState {
 	advisorEnabled?: boolean;
 	/** A live advisor runtime is attached: the setting is on and a model resolved. Stays true while `advisors` reports `error` or `quota_exhausted`. */
 	advisorActive?: boolean;
-	/** Every configured advisor, including ones without a live runtime. */
+	/** Every configured advisor, including ones without a live runtime; empty while `advisorEnabled` is false. */
 	advisors?: AdvisorInfo[];
 	tokensPerSecond?: number | null;
 	messageCount?: number;

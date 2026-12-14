@@ -608,13 +608,15 @@ export interface SessionAdvisorsHost {
 /**
  * One advisor's status-line slice: runtime status, whether it has finished
  * reviewing the current yield, its queued or in-flight review backlog, and
- * whether the live runtime is parked at the pause boundary. `model` is the
- * live runtime's model; absent while no runtime is attached.
+ * whether the live runtime is parked at the pause boundary. `model` names the
+ * live runtime's model by provider and id only, so transport fields such as
+ * credential headers never reach RPC clients or mirrored peers; absent while
+ * no runtime is attached.
  */
 export interface AdvisorStatusOverviewEntry {
 	name: string;
 	status: AdvisorRuntimeStatus;
-	model?: Model;
+	model?: Pick<Model, "provider" | "id">;
 	yielded: boolean;
 	backlog: number;
 	isPaused: boolean;
@@ -3253,7 +3255,7 @@ export class SessionAdvisors {
 			string,
 			{
 				status: AdvisorRuntimeStatus;
-				model: Model;
+				model: Pick<Model, "provider" | "id">;
 				yielded: boolean;
 				canReview: boolean;
 				backlog: number;
@@ -3262,7 +3264,7 @@ export class SessionAdvisors {
 		>();
 		for (const a of this.#advisors) {
 			liveStatusBySlug.set(a.slug, {
-				model: a.model,
+				model: { provider: a.model.provider, id: a.model.id },
 				status: a.runtime.quotaExhausted ? "quota_exhausted" : a.runtime.failureNotified ? "error" : "running",
 				backlog: a.runtime.backlog,
 				yielded: a.runtime.yielded,

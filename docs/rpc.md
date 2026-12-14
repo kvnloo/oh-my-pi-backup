@@ -512,7 +512,8 @@ active model. It does not gate turning Fast off: the Fast selection belongs to
 the model family, so `fastModeEnabled` can stay `true` after a switch to a model
 of the same family that cannot take `priority`, and `set_fast_mode` with
 `enabled: false` still succeeds there. Disable a Fast control only when both
-fields are `false`.
+fields are `false`. Hosts that predate the field omit it: treat an absent
+`fastModeSupported` as unknown and keep the control available.
 
 `extendedContextEnabled` reports whether larger context windows are on, from
 settings or `/extended-context`. `computerActive` reports whether computer use
@@ -548,7 +549,8 @@ failed or ran out of quota stays attached: `advisorActive` stays `true` while
 that advisor's `status` is `error` or `quota_exhausted`. `advisors`
 lists every configured advisor with its `name`, its `status` (`running`,
 `paused`, `quota_exhausted`, `error` or `no_model`) and the `model` that reviews
-the turns, absent when none resolved. Re-read them after slash commands and
+the turns as `{ provider, id }`, absent while no runtime is attached. It is
+empty while `advisorEnabled` is `false`. Re-read them after slash commands and
 after the `advisor_*` events. A role or settings change made outside the session
 emits no event.
 

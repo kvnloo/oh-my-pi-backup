@@ -25,9 +25,9 @@ it("get_state reports modes that settings turn on by default, and follows the sl
 			computerActive: true,
 			fastModeSupported: true,
 		});
-		expect(on.advisors).toMatchObject([
-			{ status: "running", model: { provider: "anthropic", id: "claude-sonnet-4-5" } },
-		]);
+		expect(on.advisors).toMatchObject([{ status: "running" }]);
+		// Only provider and id: transport fields such as credential headers stay off the wire.
+		expect(on.advisors[0]?.model).toEqual({ provider: "anthropic", id: "claude-sonnet-4-5" });
 
 		for (const command of ["/advisor off", "/extended-context off", "/computer off"]) {
 			await client.promptAndWait(command);
@@ -35,6 +35,7 @@ it("get_state reports modes that settings turn on by default, and follows the sl
 		expect(await client.getState()).toMatchObject({
 			advisorEnabled: false,
 			advisorActive: false,
+			advisors: [],
 			extendedContextEnabled: false,
 			computerActive: false,
 		});

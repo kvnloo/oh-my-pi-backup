@@ -2612,12 +2612,34 @@ func (v *AdvisorStatus) UnmarshalJSON(data []byte) error {
 	return unknownValue("AdvisorStatus", s)
 }
 
+// The model an advisor runs on, by provider and id only; transport fields such as headers are never sent.
+type AdvisorModel struct {
+	Provider string `json:"provider"`
+	ID       string `json:"id"`
+}
+
+func (v *AdvisorModel) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "AdvisorModel", v.decodeFrom)
+}
+
+func (v *AdvisorModel) decodeFrom(raw map[string]json.RawMessage) error {
+	var out AdvisorModel
+	d := fieldDecoder{raw: raw, owner: "AdvisorModel"}
+	d.required("provider", &out.Provider)
+	d.required("id", &out.ID)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
 // One configured advisor: its name, runtime status, and resolved model.
 type AdvisorInfo struct {
 	Name   string        `json:"name"`
 	Status AdvisorStatus `json:"status"`
-	// The model that reviews the turns; absent when none resolved.
-	Model *ModelInfo `json:"model,omitempty"`
+	// The model that reviews the turns; absent while no runtime is attached.
+	Model *AdvisorModel `json:"model,omitempty"`
 }
 
 func (v *AdvisorInfo) UnmarshalJSON(data []byte) error {
@@ -2657,8 +2679,8 @@ type SessionState struct {
 	AutoCompactionEnabled bool     `json:"autoCompactionEnabled"`
 	FastModeEnabled       bool     `json:"fastModeEnabled"`
 	FastModeActive        bool     `json:"fastModeActive"`
-	// Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support.
-	FastModeSupported bool `json:"fastModeSupported"`
+	// Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. Absent from hosts that predate it, where support is unknown.
+	FastModeSupported *bool `json:"fastModeSupported,omitempty"`
 	// Larger context windows are on (`/extended-context`).
 	ExtendedContextEnabled bool `json:"extendedContextEnabled"`
 	// Computer use is loaded in this session (`/computer`).
@@ -2675,7 +2697,7 @@ type SessionState struct {
 	AdvisorEnabled bool `json:"advisorEnabled"`
 	// A live advisor runtime is attached: the setting is on and a model resolved. Stays true while `advisors` reports `error` or `quota_exhausted`.
 	AdvisorActive bool `json:"advisorActive"`
-	// Every configured advisor, including ones without a live runtime.
+	// Every configured advisor, including ones without a live runtime; empty while `advisorEnabled` is false.
 	Advisors           []AdvisorInfo `json:"advisors"`
 	TokensPerSecond    *float64      `json:"tokensPerSecond"`
 	MessageCount       int64         `json:"messageCount"`
@@ -2717,7 +2739,7 @@ func (v *SessionState) decodeFrom(raw map[string]json.RawMessage) error {
 	d.defaulted("autoCompactionEnabled", &out.AutoCompactionEnabled, `false`)
 	d.defaulted("fastModeEnabled", &out.FastModeEnabled, `false`)
 	d.defaulted("fastModeActive", &out.FastModeActive, `false`)
-	d.defaulted("fastModeSupported", &out.FastModeSupported, `false`)
+	d.optional("fastModeSupported", &out.FastModeSupported)
 	d.defaulted("extendedContextEnabled", &out.ExtendedContextEnabled, `false`)
 	d.defaulted("computerActive", &out.ComputerActive, `false`)
 	d.defaulted("slowModeSupported", &out.SlowModeSupported, `false`)

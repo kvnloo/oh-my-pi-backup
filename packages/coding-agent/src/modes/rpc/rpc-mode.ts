@@ -2741,7 +2741,10 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					usageLimit: session.getUsageLimitState(),
 					advisorEnabled: advisorOverview.configured,
 					advisorActive: session.isAdvisorActive(),
-					advisors: advisorOverview.advisors.map(({ name, status, model }) => ({ name, status, model })),
+					// Stopping the runtime keeps the last statuses for the status line; a disabled advisor reports no roster.
+					advisors: advisorOverview.configured
+						? advisorOverview.advisors.map(({ name, status, model }) => ({ name, status, model }))
+						: [],
 					messageCount: session.messages.length,
 					systemPrompt: session.systemPrompt,
 					dumpTools: session.agent.state.tools.map(tool => ({

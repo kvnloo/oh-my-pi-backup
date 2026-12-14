@@ -219,7 +219,7 @@ export interface RpcSessionState {
 	fastModeEnabled: boolean;
 	fastModeActive: boolean;
 	/** Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. */
-	fastModeSupported: boolean;
+	fastModeSupported?: boolean;
 	/** Larger context windows are on (`/extended-context`). */
 	extendedContextEnabled: boolean;
 	/** Computer use is loaded in this session (`/computer`). */
@@ -239,7 +239,7 @@ export interface RpcSessionState {
 	advisorEnabled: boolean;
 	/** A live advisor runtime is attached: the setting is on and a model resolved. Stays true while `advisors` reports `error` or `quota_exhausted`. */
 	advisorActive: boolean;
-	/** Every configured advisor, including ones without a live runtime. */
+	/** Every configured advisor, including ones without a live runtime; empty while `advisorEnabled` is false. */
 	advisors: Array<Pick<AdvisorStatusOverviewEntry, "name" | "status" | "model">>;
 	tokensPerSecond: number | null;
 	messageCount: number;
