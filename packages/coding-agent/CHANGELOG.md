@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The daemon client waits up to 2 seconds for one dial attempt instead of 250 ms. A loaded host no longer makes a probe or an attach report the daemon as lost. The budget also applies to the startup spawn loop and daemon handoffs, while immediate connection errors are unchanged.
+
 ## [19.7.0] - 2026-12-15
 
 ### Breaking Changes
