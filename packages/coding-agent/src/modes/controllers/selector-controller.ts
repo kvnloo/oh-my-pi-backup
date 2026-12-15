@@ -2511,6 +2511,8 @@ export class SelectorController {
 		const confirmed = await this.ctx.showHookConfirm(
 			"Delete Session",
 			"This will permanently delete the current session.\nYou will be returned to the session selector.",
+			undefined,
+			{ kind: "user" },
 		);
 
 		if (!confirmed) return;
@@ -2904,7 +2906,7 @@ export class SelectorController {
 		const { DebugSelector } = await import("../../debug");
 		this.#showInEditorArea(
 			done => DebugSelector({ host: this.ctx, onDone: done }),
-			// A card's `list` in Tern, the sheet's `picker` on terminal rows.
+			// The hook card's `list` in Tern, the sheet's `picker` on terminal rows.
 			root => firstOfKind(root, "list", "picker"),
 		);
 	}
