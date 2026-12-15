@@ -117,7 +117,7 @@
 - `edit` hunks written with diff-style `-`/`+` row prefixes apply as intended instead of writing the prefixes into the file
 - A later overlapping `edit` hunk no longer matches text an earlier hunk of the same call wrote (doubled prefixes such as `x.x.foo`)
 - `edit` matches ellipses that are part of the file's text (`……`, a trailing `…`) literally instead of rejecting or misreading them
-- The browser relay tells its extension which mouse buttons each pointer move holds, so the cursor it draws follows a drag and glides again after omp cancels one
+- The browser relay tells its extension which mouse buttons each pointer move holds, so the cursor it draws follows a drag and glides again after omp cancels one ([#22967](https://github.com/can1357/oh-my-pi/pull/22967) by [@will-bogusz](https://github.com/will-bogusz))
 
 ## [19.6.1] - 2026-12-14
 
