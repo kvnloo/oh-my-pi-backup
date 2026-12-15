@@ -4,7 +4,7 @@
 
 ### Changed
 
-- The agent cursor on macOS, Windows and X11 is now a white arrow with a dark outline and a cyan heel that fills up on press.
+- The agent cursor on macOS, Windows and X11 is now a white arrow with a dark outline and a cyan heel that fills up on press ([#23064](https://github.com/can1357/oh-my-pi/pull/23064) by [@will-bogusz](https://github.com/will-bogusz))
 
 ## [19.7.0] - 2026-12-15
 
