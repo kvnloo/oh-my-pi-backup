@@ -578,13 +578,17 @@ describe("collab host registry lifecycle (#6099)", () => {
 		expect((await listed())[0]!.busy).toBe(false);
 	});
 
-	it("lists the background jobs a session waits on after its turn ended, counting a background subagent once", async () => {
+	it("lists the background jobs a session waits on, counting a background subagent once, whether or not a turn runs", async () => {
 		const { ctx, state } = makeHostContext();
 		await start(ctx);
 		expect((await listed())[0]!.backgroundJobs).toBe(0);
 		// The turn is over: a shell job and a background subagent, which runs as a job and is also listed as an agent.
 		state.wakeSources = { jobs: ["sleep-2", "Scout"], agents: ["Scout"], queued: false };
 		expect((await listed())[0]).toMatchObject({ busy: false, backgroundJobs: 2 });
+		// A turn streams while they run: `busy` flips, the count stays.
+		state.isStreaming = true;
+		expect((await listed())[0]).toMatchObject({ busy: true, backgroundJobs: 2 });
+		state.isStreaming = false;
 		state.wakeSources = undefined;
 		expect((await listed())[0]!.backgroundJobs).toBe(0);
 	});

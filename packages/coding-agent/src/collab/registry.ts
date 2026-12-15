@@ -97,9 +97,11 @@ export interface CollabHostSnapshot {
 	busy: boolean | null;
 	/**
 	 * How many background jobs the session waits on, the count behind the TUI's
-	 * "Waiting for N background jobs" line. `busy` reads false once the turn
-	 * ends even though a job's result will resume the session. `0` when it waits
-	 * on none, absent if unknown (an omp older than this field).
+	 * "Waiting for N background jobs" line, whether or not a turn is running (the
+	 * TUI shows its line between turns only, and list rows follow it). `busy`
+	 * reads false once the turn ends even though a job's result will resume the
+	 * session. `0` when it waits on none, absent if unknown (an omp older than
+	 * this field).
 	 */
 	backgroundJobs?: number;
 	/** Highest access the registry will hand out for this host. */
