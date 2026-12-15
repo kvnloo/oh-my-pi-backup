@@ -5,6 +5,8 @@
 ### Added
 
 - The Fireworks Tier setting now also applies to Fireworks Nexus models that have a Priority lane ([#23851](https://github.com/can1357/oh-my-pi/pull/23851) by [@eggpeat](https://github.com/eggpeat)).
+- The collab `state` frame, which the welcome carries too, lists the host's queued steering and follow-up messages as `queuedMessages` (each text clipped to 4096 UTF-16 code units, 32768 in all), so a client can show the queue the host's terminal shows instead of only `queuedMessageCount` (view-only guests included) ([#22993](https://github.com/can1357/oh-my-pi/pull/22993) by [@mttzzz](https://github.com/mttzzz))
+
 ### Fixed
 
 - `/usage` now shows how far a window past its limit is used (for example, `107% used` in red) instead of `0% free` or `100%`.
