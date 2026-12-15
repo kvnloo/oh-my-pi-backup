@@ -183,6 +183,9 @@ function enrollOffline(client: LeaseBridge): void {
 			if (!granted) throw new Error(`Another writer holds ${lease.key}; cannot enroll an offline session`);
 			lease.client = client;
 		} catch (error) {
+			// A lost connection refused nothing, and the daemon dropped any claim it made. The
+			// retry timer enrolls the lease through a new connection.
+			if (client.lost) return;
 			failEnrollment(lease, error);
 		}
 		offline.delete(lease);
