@@ -12,7 +12,7 @@
 - Added `spotlight.experiment.find`: set it to `false` to keep the judge ranking files in `find` while Spotlight shapes tool output ([#24102](https://github.com/can1357/oh-my-pi/pull/24102) by [@alphastorm](https://github.com/alphastorm)).
 - When an update changes the default of a setting you set yourself, omp now asks once whether to keep your value or try the new default, and says why you might want it. The first is `steeringTarget` (`steer` → `aside`).
 - Added `task.agentSpotlightOverrides` to turn the Spotlight experiment on or off for a subagent by exact name, so a reviewer can read complete tool output ([#23691](https://github.com/can1357/oh-my-pi/issues/23691), [#24103](https://github.com/can1357/oh-my-pi/pull/24103) by [@alphastorm](https://github.com/alphastorm)).
-- `before_agent_start` events carry `origin: "direct" | "queued"`, so extensions can tell a prompt submitted while idle from a steering or follow-up batch dequeued mid-run ([#23056](https://github.com/can1357/oh-my-pi/pull/23056) by [@freeformz](https://github.com/freeformz)).
+- `before_agent_start` events with `reason: "prompt"` carry `origin: "direct" | "queued"`, so extensions can tell an explicit prompt or user-authored wake from a steering or follow-up batch ([#23056](https://github.com/can1357/oh-my-pi/pull/23056) by [@freeformz](https://github.com/freeformz)).
 
 ### Changed
 

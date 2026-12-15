@@ -12265,8 +12265,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				prompt,
 				images,
 				basePreparation.systemPrompt,
-				"prompt",
-				origin,
+				{ reason: "prompt", origin },
 			);
 			laps.lap("hooksMs");
 			if (!isCurrent()) return cancelled;
