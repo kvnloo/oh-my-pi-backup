@@ -2,8 +2,6 @@ import type { ImageContent } from "@oh-my-pi/pi-ai";
 import { sanitizeDisplayText } from "../extensibility/inventory/display-text";
 import { splitBtwInject } from "./btw-inject";
 
-export * from "./btw-inject";
-
 export interface BtwHistoryTurn {
 	question: string;
 	/** Images attached to the question, sent again with it on later follow-ups. */
