@@ -16,6 +16,7 @@
 - `/reload tree` also reloads every live subagent below the current session, and `/reload` works in a subagent's view.
 - The `/reload` completion shows whether context changes are held for the warm prompt cache.
 - `providers.antigravity-cli.conversationSweep: false` (config file only) keeps Antigravity CLI conversations that omp otherwise deletes after 14 idle days.
+- RPC `get_available_commands` and `available_commands_update` name each slash command's `icon`, the one the terminal's slash menu draws next to it, so a GUI client can draw the same palette ([#22969](https://github.com/can1357/oh-my-pi/pull/22969) by [@mttzzz](https://github.com/mttzzz))
 
 ### Fixed
 

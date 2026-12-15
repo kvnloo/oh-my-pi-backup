@@ -5,10 +5,20 @@ import type { LoadedCustomCommand } from "../extensibility/custom-commands";
 import type { ExtensionRunner } from "../extensibility/extensions";
 import { getSkillSlashCommandName, type Skill } from "../extensibility/skills";
 import { type FileSlashCommand, loadSlashCommands } from "../extensibility/slash-commands";
+import type { SlashCommandIconName } from "../modes/view-model/theme/symbols";
 import { ACP_BUILTIN_RESERVED_NAMES, isAcpBuiltinShadowedName } from "./acp-builtins";
-import { BUILTIN_SLASH_COMMANDS_INTERNAL } from "./builtin-registry";
+import { BUILTIN_SLASH_COMMANDS_INTERNAL, builtinSlashCommandIcon } from "./builtin-registry";
 
 export type AvailableSlashCommandSource = "builtin" | "skill" | "extension" | "custom" | "mcp_prompt" | "file";
+
+/** The icon the terminal's slash menu draws next to each kind of command other than a builtin. */
+export const SLASH_COMMAND_KIND_ICONS = {
+	skill: "skill",
+	extension: "extension",
+	custom: "prompt",
+	mcp_prompt: "mcp",
+	file: "prompt",
+} as const satisfies Record<Exclude<AvailableSlashCommandSource, "builtin">, SlashCommandIconName>;
 
 export interface InternalAvailableSlashCommand {
 	name: string;
@@ -17,6 +27,8 @@ export interface InternalAvailableSlashCommand {
 	input?: { hint: string };
 	subcommands?: Array<{ name: string; description?: string; usage?: string }>;
 	source: AvailableSlashCommandSource;
+	/** The icon the terminal's slash menu draws next to the command. */
+	icon: SlashCommandIconName;
 }
 
 export interface AvailableCommandsSession {
@@ -53,6 +65,7 @@ export async function buildAvailableSlashCommands(
 			input: hint ? { hint } : undefined,
 			subcommands: command.subcommands?.map(({ name, description, usage }) => ({ name, description, usage })),
 			source: "builtin",
+			icon: builtinSlashCommandIcon(command),
 		});
 		// ACP dispatch resolves builtin aliases before `session.prompt()` sees the
 		// input, so a custom/file command sharing an alias would be advertised but
@@ -68,6 +81,7 @@ export async function buildAvailableSlashCommands(
 				description: skill.description || `Run ${skill.name} skill`,
 				input: { hint: "arguments" },
 				source: "skill",
+				icon: SLASH_COMMAND_KIND_ICONS.skill,
 			});
 		}
 	}
@@ -81,17 +95,19 @@ export async function buildAvailableSlashCommands(
 				description: command.description ?? "(extension command)",
 				input: { hint: "arguments" },
 				source: "extension",
+				icon: SLASH_COMMAND_KIND_ICONS.extension,
 			});
 		}
 	}
 
 	for (const command of session.customCommands) {
-		const source: AvailableSlashCommandSource = command.path?.startsWith("mcp:") ? "mcp_prompt" : "custom";
+		const source = command.path?.startsWith("mcp:") ? "mcp_prompt" : "custom";
 		appendCommand({
 			name: command.command.name,
 			description: command.command.description,
 			input: { hint: "arguments" },
 			source,
+			icon: SLASH_COMMAND_KIND_ICONS[source],
 		});
 	}
 
@@ -103,6 +119,7 @@ export async function buildAvailableSlashCommands(
 			description: command.description,
 			input: command.argumentHint ? { hint: command.argumentHint } : undefined,
 			source: "file",
+			icon: SLASH_COMMAND_KIND_ICONS.file,
 		});
 	}
 
