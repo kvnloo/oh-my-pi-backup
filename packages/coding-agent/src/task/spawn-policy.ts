@@ -6,6 +6,10 @@ import { canSpawnAtDepth } from "./types";
 /** Default agent used when a session has unrestricted spawning. */
 export const DEFAULT_SPAWN_AGENT = "task";
 
+/** Rejection for a spawn that names no agent when the policy has no default (`defaultAgent: null`). */
+export const MISSING_AGENT_ERROR =
+	"Missing `agent`: no default agent is enabled (`task.disabledAgents`). Name one of the listed agents.";
+
 /** Spawn policy derived from a parent agent's `spawns` frontmatter. */
 export interface ResolvedSpawnPolicy {
 	/** True when at least one subagent may be spawned. */

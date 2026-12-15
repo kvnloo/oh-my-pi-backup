@@ -17,6 +17,13 @@ it("uses the first allowed spawn as the schema default", () => {
 	});
 });
 
+it("keeps a required `agent` apart from a default agent named `null`", () => {
+	const named = getTaskSchema({ isolationEnabled: false, batchEnabled: false, defaultAgent: "null" });
+	const required = getTaskSchema({ isolationEnabled: false, batchEnabled: false, defaultAgent: null });
+	expect(named({ task: "check", solutionSpace: "c" })).toMatchObject({ agent: "null" });
+	expect(String(required({ task: "check", solutionSpace: "c" }))).toContain("agent");
+});
+
 it.each([
 	{ spawns: "*", disabled: [], expected: "task" },
 	{ spawns: "*", disabled: ["task"], expected: null },

@@ -41,7 +41,7 @@ import { IrcBus } from "../irc/bus";
 import { isSessionIrcEnabled } from "../irc/messaging";
 import { isReadOnlyAgent } from "./read-only-policy";
 import { formatTaskResultSummary } from "./result-summary";
-import { isScoutSpawnable, resolveSpawnPolicy } from "./spawn-policy";
+import { isScoutSpawnable, MISSING_AGENT_ERROR, resolveSpawnPolicy } from "./spawn-policy";
 import { type AgentDefinition, canSpawnAtDepth, getTaskSchema, type TaskToolSchemaInstance } from "./types";
 import type { AgentProgress, SingleResult, TaskItem, TaskParams, TaskToolDetails } from "./task-details";
 import { AsyncJobError, type AsyncJobManagerApi } from "../async";
@@ -428,15 +428,16 @@ function resolveSpawnItems(params: TaskParams): TaskItem[] {
 /**
  * Per-spawn params handed to the executor path: top-level call fields with the
  * item's identity substituted in. Each spawn's `agent` resolves here —
- * the item's own value, else `defaultAgent` from the session spawn policy
- * (`planSpawns` already rejected items that have neither).
+ * the item's own value, else `defaultAgent` from the session spawn policy;
+ * with neither, `agent` stays absent and preflight reports {@link MISSING_AGENT_ERROR}.
  * `tasks` never leaks into a spawn; the shared `context` rides along
  * unchanged. Keys are only materialized when present — `#runSpawn`
  * distinguishes an absent `isolated` from an explicit one. The item's
  * `isolated` (batch form) wins over the top-level flag (flat form).
  */
 function spawnParamsFor(params: TaskParams, item: TaskItem, defaultAgent: string | null): TaskParams {
-	const spawn: TaskParams = { agent: item.agent?.trim() || defaultAgent || "" };
+	const agent = item.agent?.trim() || defaultAgent;
+	const spawn: TaskParams = agent ? { agent } : {};
 	if (item.name !== undefined) spawn.name = item.name;
 	if (item.task !== undefined) spawn.task = item.task;
 	if (item.steps !== undefined) spawn.steps = item.steps;
@@ -510,9 +511,7 @@ function planSpawns(
 		validateShapeParams(batchEnabled, params) ?? validateSpawnParams(params, batchEnabled, stepsEnabled, settings);
 	if (error) return error;
 	const items = resolveSpawnItems(params);
-	if (defaultAgent === null && items.some(item => !item.agent?.trim())) {
-		return "Missing `agent`: no default agent is enabled (`task.disabledAgents`). Name one of the listed agents.";
-	}
+	if (defaultAgent === null && items.some(item => !item.agent?.trim())) return MISSING_AGENT_ERROR;
 	return { params, items, spawns: items.map(item => spawnParamsFor(params, item, defaultAgent)) };
 }
 
@@ -1183,7 +1182,13 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		// Schema defaults fill `agent` for model calls, but internal callers
 		// and stale transcripts can bypass arktype. `spawnParamsFor` resolves each
 		// item's agent type against the session's actual default agent.
-		const defaultAgent = this.#defaultAgent();
+		let defaultAgent = this.#defaultAgent();
+		if (defaultAgent === null) {
+			// `planSpawns` rejects agent-less items before preflight reloads settings;
+			// reload first so an agent re-enabled on disk becomes the default again.
+			await this.session.settings.reloadFromDisk();
+			defaultAgent = this.#defaultAgent();
+		}
 		const batchEnabled = this.#isBatchEnabled();
 		const plan = planSpawns(
 			rawParams,
@@ -1211,7 +1216,6 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 				);
 			}
 		}
-		const resolvedAgents = normalizedSpawnParams.map(spawn => spawn.agent ?? "");
 		// Resolve every item before choosing an execution path. No executor or
 		// job manager may observe a batch unless every effective policy is valid.
 		const preflights = await Promise.all(
@@ -1240,6 +1244,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			);
 		}
 		const policies = preflights.map(preflight => preflight.policy!);
+		const resolvedAgents = policies.map(policy => policy.agentName);
 		const itemBlocking = policies.map(policy => policy.effectiveAgent.blocking === true);
 
 		// Execution mode is per item: an item whose agent type declares
