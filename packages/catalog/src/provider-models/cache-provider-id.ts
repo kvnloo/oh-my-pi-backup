@@ -212,6 +212,14 @@ export function resolveModelCacheProviderId(providerId: string, options: ModelCa
 			// `/v1`-suffixed one; both must land on one namespace.
 			return `charm-hyper:models-v1:${Bun.hash(normalizeCharmHyperBaseUrl(options.baseUrl)).toString(36)}`;
 		}
+		case "sarvam": {
+			// Authoritative discovery against a public `/v2/models`: the roster does
+			// not vary by key (and `sarvam` is not credential-scoped, so the registry
+			// resolves this namespace without one), but a configured proxy publishes
+			// its own, so the namespace follows the endpoint alone.
+			const baseUrl = (options.baseUrl ?? getDefaultModelDiscoveryBaseUrl(providerId)!).trim().replace(/\/+$/, "");
+			return `sarvam:models-v1:${Bun.hash(baseUrl).toString(36)}`;
+		}
 		case "kimi-code":
 		case "kimi-code-global": {
 			// The `/coding/v1/models` roster depends on the subscription plan behind

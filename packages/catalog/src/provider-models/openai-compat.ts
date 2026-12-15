@@ -6010,3 +6010,45 @@ export function arkaneCloudModelManagerOptions(config?: ModelManagerConfig): Mod
 		mapModel: mapArkaneCloudModel,
 	});
 }
+
+// ---------------------------------------------------------------------------
+// Sarvam
+// ---------------------------------------------------------------------------
+
+/**
+ * Sarvam model manager: OpenAI-compatible chat completions at
+ * `api.sarvam.ai/v2` (Sarvam Token Factory). `/v2/models` is public and also
+ * lists Provisioned Throughput rows, which need a dedicated deployment, and
+ * non-chat rows (decision, embedding); only serverless (`access: "standard"`)
+ * chat rows are kept. The kept roster is the whole callable catalog, so a
+ * successful fetch is authoritative and prunes retired rows. Each row's
+ * `modalities.input` is authoritative for image input; the authored seed in
+ * `providers/sarvam.kdl` supplies names, prices, limits and reasoning for the
+ * rows it covers. The roster does not vary by key, so its cache is scoped by
+ * endpoint only.
+ */
+export function sarvamModelManagerOptions(config?: SimpleProviderConfig): ModelManagerOptions<"openai-completions"> {
+	const defaultBaseUrl = getDefaultModelDiscoveryBaseUrl("sarvam")!;
+	return createOpenAICompatibleModelManagerOptions({
+		api: "openai-completions",
+		providerId: "sarvam",
+		defaultBaseUrl,
+		config,
+		cacheProviderId: resolveModelCacheProviderId("sarvam", { baseUrl: config?.baseUrl ?? defaultBaseUrl }),
+		dynamicModelsAuthoritative: true,
+		dynamicInputAuthoritative: true,
+		requireApiKey: true,
+		filterModel: (entry, model) =>
+			entry.type === "chat" && entry.access === "standard" && !isExcludedModel("sarvam", model.id),
+		mapModel: (entry, defaults, reference) => {
+			const model = mapWithBundledReference(entry, defaults, reference);
+			const modalities = isRecord(entry.modalities) ? entry.modalities : undefined;
+			return {
+				...model,
+				name: reference ? model.name : toModelName(entry.display_name, model.name),
+				input: modalities ? toInputCapabilities(modalities.input) : model.input,
+				reasoning: reference ? model.reasoning : isRecord(entry.reasoning),
+			};
+		},
+	});
+}

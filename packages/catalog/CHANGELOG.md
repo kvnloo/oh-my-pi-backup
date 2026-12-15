@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added Sarvam Token Factory as a built-in provider with Sarvam 105B and six serverless open-weight chat models. Sign in with `/login sarvam` or set `SARVAM_API_KEY`
+
 ### Fixed
 
 - Model ids that drop the dot in their version (Venice's `openai-gpt-55`, `claude-opus-45`) now read as GPT-5.5 and Claude 4.5 instead of version 55 and 45, so they get their real lines' reasoning efforts, image sizing, tokenizer and delegation behavior
