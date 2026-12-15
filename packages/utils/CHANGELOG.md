@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `readSseEvents` no longer delivers buffered SSE frames or invokes the `[DONE]` callback after the abort signal fires ([#23000](https://github.com/can1357/oh-my-pi/pull/23000) by [@Yahiro025](https://github.com/Yahiro025)).
 - `patchInputPaths` now reads apply_patch payloads wrapped in `<<EOF` … `EOF` or with an indented first file header, and skips header-shaped context lines inside an update ([#22852](https://github.com/can1357/oh-my-pi/pull/22852) by [@pasquale95](https://github.com/pasquale95)).
 - esbuild can now bundle `@oh-my-pi/pi-utils/dirs` ([#22850](https://github.com/can1357/oh-my-pi/pull/22850) by [@pasquale95](https://github.com/pasquale95)).
 
