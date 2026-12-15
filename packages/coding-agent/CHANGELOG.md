@@ -80,7 +80,7 @@
 ### Fixed
 
 - Switching to a subagent and back no longer repeats the Google AI Ultra plan notice in the main chat
-- Rewinding or forking a conversation in place no longer keeps discarded transcript rows in memory through the old branch
+- Rewinding or forking a conversation in place no longer keeps discarded transcript rows in memory through the old branch ([#23033](https://github.com/can1357/oh-my-pi/pull/23033) by [@wolfiesch](https://github.com/wolfiesch))
 - In Tern, reading an SVG shows the drawing in the gallery and on hover instead of a file chip, even when the agent read the source as text
 - Fewer prompt-cache breaks when a tool result arrives after a request already went out without it: the result now follows the conversation instead of rewriting the earlier placeholder
 - Turning Hide Secrets on or off mid-session now updates the model's instructions on the next request, as `security.enabled` does, instead of waiting for the prompt cache to go cold
