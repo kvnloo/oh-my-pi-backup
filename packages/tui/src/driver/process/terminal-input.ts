@@ -271,6 +271,7 @@ export class ProcessTerminalInput implements TerminalInput {
 
 	// Keyboard negotiation.
 	#kittyFlags: number | null = null;
+	#kittyPendingMainPush = false;
 	#modifyOtherKeys = false;
 	#win32Input = false;
 	// Modes enabled after DECRQM confirmed them, restored on stop.
@@ -610,6 +611,7 @@ export class ProcessTerminalInput implements TerminalInput {
 		}
 
 		this.#kittyFlags = null;
+		this.#kittyPendingMainPush = false;
 		this.#modifyOtherKeys = false;
 		this.#win32Input = false;
 		this.#decoder.kitty = false;
@@ -758,7 +760,6 @@ export class ProcessTerminalInput implements TerminalInput {
 
 	#idempotentRestoreSequence(): string {
 		let out = this.#progress ? PROGRESS_CLEAR : "";
-		if (this.#reportFocus) out += "\x1b[?1004l";
 		if (this.#mouse !== "off") out += `\x1b[?${MOUSE_MODES[this.#mouse]}l\x1b[?1006l`;
 		if (this.#modifyOtherKeys) out += "\x1b[>4;0m";
 		if (this.#win32Input) out += "\x1b[?9001l";
@@ -769,8 +770,8 @@ export class ProcessTerminalInput implements TerminalInput {
 		out += "\x1b[?2004l\x1b[?5522l";
 		// The user's own cursor shape: a Vim Normal-mode block must not outlive the session in their shell.
 		if (this.#cursorShape !== undefined && this.#cursorShape !== "default") out += "\x1b[0 q";
-		// Mouse reporting off whoever turned it on: a program that shared the terminal may have left it set.
-		out += `\x1b[?1006l\x1b[?1003l\x1b[?1000l${NORMAL_KEYS}`;
+		// Mouse reporting and focus tracking off whoever turned them on: a program that shared the terminal may have left them set.
+		out += `\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l${NORMAL_KEYS}`;
 		if (this.#alternateScroll) out += ALTERNATE_SCROLL_OFF;
 		if (this.#graphemeClustering) out += "\x1b[?2027l";
 		return out;
@@ -1147,6 +1148,9 @@ export class ProcessTerminalInput implements TerminalInput {
 		const flags = (this.#conpty ? 1 : 5) | (reported & 2);
 		out += `\x1b[>${flags}u`;
 		this.#kittyFlags = flags;
+		// If we are already on the alternate screen, this push landed on the alternate stack;
+		// main's stack still needs its own push when we return to it.
+		this.#kittyPendingMainPush = this.#alternate;
 		this.#decoder.kitty = true;
 		this.#port.write(out);
 		this.#update({ kittyKeyboard: true });
