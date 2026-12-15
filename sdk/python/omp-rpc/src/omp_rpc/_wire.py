@@ -136,6 +136,7 @@ _decode_slow_mode_scope = cast("Decoder[SlowModeScope]", literal(_SLOW_MODE_SCOP
 
 
 AdvisorStatus: TypeAlias = Literal["running", "paused", "quota_exhausted", "error", "no_model"]
+"""`paused`: turned off in the advisor roster (`enabled: false`). The process-wide `/pause` gate is not an advisor status."""
 _ADVISOR_STATUS_VALUES: Final[frozenset[str]] = frozenset({"running", "paused", "quota_exhausted", "error", "no_model"})
 _decode_advisor_status = cast("Decoder[AdvisorStatus]", literal(_ADVISOR_STATUS_VALUES))
 
@@ -707,7 +708,7 @@ class SessionState:
     fast_mode_enabled: bool = False
     fast_mode_active: bool = False
     fast_mode_supported: bool | None = None
-    """Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. Absent from hosts that predate it, where support is unknown."""
+    """Fast can be turned on for the active model and reaches its requests. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. Absent from hosts that predate it, where support is unknown."""
     extended_context_enabled: bool = False
     """Larger context windows are on (`/extended-context`)."""
     computer_active: bool = False

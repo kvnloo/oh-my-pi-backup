@@ -3210,6 +3210,7 @@ impl<'de> Deserialize<'de> for UsageLimitState {
 	}
 }
 
+/// `paused`: turned off in the advisor roster (`enabled: false`). The process-wide `/pause` gate is not an advisor status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AdvisorStatus {
 	#[serde(rename = "running")]
@@ -3291,7 +3292,7 @@ pub struct SessionState {
 	pub fast_mode_enabled: bool,
 	#[serde(rename = "fastModeActive", default = "default_session_state_fast_mode_active")]
 	pub fast_mode_active: bool,
-	/// Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. Absent from hosts that predate it, where support is unknown.
+	/// Fast can be turned on for the active model and reaches its requests. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. Absent from hosts that predate it, where support is unknown.
 	#[serde(rename = "fastModeSupported", default, skip_serializing_if = "Option::is_none")]
 	pub fast_mode_supported: Option<bool>,
 	/// Larger context windows are on (`/extended-context`).

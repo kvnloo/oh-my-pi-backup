@@ -2589,6 +2589,7 @@ func (v *UsageLimitState) decodeFrom(raw map[string]json.RawMessage) error {
 	return nil
 }
 
+// `paused`: turned off in the advisor roster (`enabled: false`). The process-wide `/pause` gate is not an advisor status.
 type AdvisorStatus string
 
 const (
@@ -2679,7 +2680,7 @@ type SessionState struct {
 	AutoCompactionEnabled bool     `json:"autoCompactionEnabled"`
 	FastModeEnabled       bool     `json:"fastModeEnabled"`
 	FastModeActive        bool     `json:"fastModeActive"`
-	// Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. Absent from hosts that predate it, where support is unknown.
+	// Fast can be turned on for the active model and reaches its requests. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. Absent from hosts that predate it, where support is unknown.
 	FastModeSupported *bool `json:"fastModeSupported,omitempty"`
 	// Larger context windows are on (`/extended-context`).
 	ExtendedContextEnabled bool `json:"extendedContextEnabled"`

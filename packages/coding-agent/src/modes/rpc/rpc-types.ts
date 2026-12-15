@@ -218,7 +218,7 @@ export interface RpcSessionState {
 	autoCompactionEnabled: boolean;
 	fastModeEnabled: boolean;
 	fastModeActive: boolean;
-	/** Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. */
+	/** Fast can be turned on for the active model and reaches its requests. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. */
 	fastModeSupported?: boolean;
 	/** Larger context windows are on (`/extended-context`). */
 	extendedContextEnabled: boolean;

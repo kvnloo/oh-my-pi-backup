@@ -508,8 +508,11 @@ enable expresses retry intent and clears that fallback so the provider attempt
 is re-armed.
 
 `fastModeSupported` reports whether `set_fast_mode` can turn Fast on for the
-active model. It does not gate turning Fast off: the Fast selection belongs to
-the model family, so `fastModeEnabled` can stay `true` after a switch to a model
+active model and the priority tier reaches its requests. Claude through
+OpenRouter or another Anthropic-compatible host does not receive it, so
+`set_fast_mode` refuses to enable Fast there. It does not gate turning Fast
+off: the Fast selection belongs to the model family, so `fastModeEnabled` can
+stay `true` after a switch to a model
 of the same family that cannot take `priority`, and `set_fast_mode` with
 `enabled: false` still succeeds there. Disable a Fast control only when both
 fields are `false`. Hosts that predate the field omit it: treat an absent
@@ -549,8 +552,10 @@ failed or ran out of quota stays attached: `advisorActive` stays `true` while
 that advisor's `status` is `error` or `quota_exhausted`. `advisors`
 lists every configured advisor with its `name`, its `status` (`running`,
 `paused`, `quota_exhausted`, `error` or `no_model`) and the `model` that reviews
-the turns as `{ provider, id }`, absent while no runtime is attached. It is
-empty while `advisorEnabled` is `false`. Re-read them after slash commands and
+the turns as `{ provider, id }`, absent while no runtime is attached. `paused`
+means the advisor is turned off in the roster (`enabled: false`); the
+process-wide `/pause` gate is not an advisor status. The list is empty while
+`advisorEnabled` is `false`. Re-read them after slash commands and
 after the `advisor_*` events. A role or settings change made outside the session
 emits no event.
 

@@ -101,7 +101,10 @@ export const stateDefs = {
 		"UsageLimitLowPriority | UsageLimitWrapUp",
 		"Provider-neutral state of an account past its usage limit, discriminated by `stage`.",
 	),
-	AdvisorStatus: "'running' | 'paused' | 'quota_exhausted' | 'error' | 'no_model'",
+	AdvisorStatus: doc(
+		"'running' | 'paused' | 'quota_exhausted' | 'error' | 'no_model'",
+		"`paused`: turned off in the advisor roster (`enabled: false`). The process-wide `/pause` gate is not an advisor status.",
+	),
 	AdvisorModel: doc(
 		{ provider: "string", id: "string" },
 		"The model an advisor runs on, by provider and id only; transport fields such as headers are never sent.",
@@ -142,7 +145,7 @@ export const stateDefs = {
 		fastModeActive: absentAs("boolean", false),
 		"fastModeSupported?": doc(
 			"boolean",
-			"Fast can be turned on for the active model. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. Absent from hosts that predate it, where support is unknown.",
+			"Fast can be turned on for the active model and reaches its requests. Turning it off does not depend on it: `fastModeEnabled` can stay true on a model without support. Absent from hosts that predate it, where support is unknown.",
 		),
 		extendedContextEnabled: absentAs(doc("boolean", "Larger context windows are on (`/extended-context`)."), false),
 		computerActive: absentAs(doc("boolean", "Computer use is loaded in this session (`/computer`)."), false),

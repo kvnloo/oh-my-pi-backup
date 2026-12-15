@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `/fast` and RPC `set_fast_mode` now refuse to turn Fast on for models that never receive it, such as Claude through OpenRouter or another Anthropic-compatible host ([#22892](https://github.com/can1357/oh-my-pi/pull/22892) by [@pasquale95](https://github.com/pasquale95))
+
 ### Added
 
 - RPC `get_state` reports whether the advisor is on (`advisorEnabled`, `advisorActive`) and lists each advisor with its status and model (`advisors`), so clients can show an advisor that settings turn on by default ([#22892](https://github.com/can1357/oh-my-pi/pull/22892) by [@pasquale95](https://github.com/pasquale95))

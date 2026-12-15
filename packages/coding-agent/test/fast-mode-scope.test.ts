@@ -211,6 +211,19 @@ describe("/fast targets the current model's service-tier family", () => {
 		expect(session.setFastMode(true)).toBe(false);
 	});
 
+	it("refuses Fast on an Anthropic-compatible host that does not realize priority", () => {
+		const proxied = tierModel({
+			id: "claude-sonnet-4-5",
+			api: "anthropic-messages",
+			provider: "claude-proxy",
+			baseUrl: "https://claude-proxy.example/v1",
+		});
+		const session = createSession(proxied);
+		expect(session.isFastModeSupported()).toBe(false);
+		expect(session.setFastMode(true)).toBe(false);
+		expect(session.serviceTierByFamily).toEqual({});
+	});
+
 	it("keeps /fast on a Codex model whose discovered tier list is empty", async () => {
 		const session = createSession(codexModel([]));
 		expect(session.setFastMode(true)).toBe(true);
