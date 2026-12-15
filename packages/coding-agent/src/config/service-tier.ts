@@ -261,7 +261,14 @@ export function realizesServiceTierSetting(setting: ServiceTierInheritSettingVal
 	const tier = serviceTierSettingToTier(setting);
 	if (!tier) return true;
 	if (!isServiceTierForFamily(family, tier)) return false;
-	if (tier === "priority") return realizesPriorityServiceTier(tier, model);
+	if (tier === "priority") {
+		// The Anthropic encoder also sends Fast to any endpoint whose compat marks it first-party.
+		// Slim models (stats rebuilds, bare test fixtures) carry no resolved compat.
+		const firstParty =
+			model.api === "anthropic-messages" &&
+			(model as Model<"anthropic-messages">).compat?.firstPartyProvider === true;
+		return firstParty || realizesPriorityServiceTier(tier, model);
+	}
 	if (tier === "ultrafast")
 		return shouldSendServiceTier(tier, model) || realizesPriorityServiceTier("priority", model);
 	return shouldSendServiceTier(tier, model);

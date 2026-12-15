@@ -35,6 +35,7 @@ import {
 	type FastServiceTier,
 	MODEL_SPEED_TIERS,
 	type ModelSpeed,
+	realizesServiceTierSetting,
 	serviceTierSettingToTier,
 	supportedModelSpeeds,
 } from "../config/service-tier";
@@ -847,17 +848,12 @@ export class ModelControls {
 
 	/**
 	 * True when `setFastMode(true)` can select `priority` for the active model and
-	 * that tier reaches its requests: it has a service-tier family and realizes
-	 * `priority` (not, e.g., an Anthropic-compatible third-party host or an OpenAI
-	 * model whose discovered tiers omit it). Turning Fast off does not depend on
-	 * it: a family selection made on another model can stay enabled here.
+	 * that tier reaches its requests, by the same rule as the `:fast` speed suffix
+	 * (`realizesServiceTierSetting`). Turning Fast off does not depend on it: a
+	 * family selection made on another model can stay enabled here.
 	 */
 	isFastModeSupported(): boolean {
-		const model = this.#model;
-		if (!model || serviceTierFamily(model) === undefined) return false;
-		if (realizesPriorityServiceTier("priority", model)) return true;
-		// The Anthropic encoder sends Fast to any endpoint whose compat marks it first-party, not only provider `anthropic`.
-		return model.api === "anthropic-messages" && (model as Model<"anthropic-messages">).compat.firstPartyProvider;
+		return this.#model !== undefined && realizesServiceTierSetting("priority", this.#model);
 	}
 
 	/** True when the active model's OpenAI family is set to `ultrafast`. */

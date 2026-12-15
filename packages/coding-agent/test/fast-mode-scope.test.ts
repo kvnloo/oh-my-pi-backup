@@ -5,6 +5,7 @@ import type { Api, Model, ModelSpec, ProviderSessionState, ServiceTierByFamily }
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import { supportedModelSpeeds } from "@oh-my-pi/pi-coding-agent/config/service-tier";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
@@ -232,9 +233,10 @@ describe("/fast targets the current model's service-tier family", () => {
 			baseUrl: "https://api.anthropic.com",
 			compat: { firstPartyProvider: true },
 		});
+		expect(supportedModelSpeeds(aliased)).toContain("fast");
 		const session = createSession(aliased);
 		expect(session.isFastModeSupported()).toBe(true);
-		expect(session.setFastMode(true)).toBe(true);
+		expect(session.setModelSpeed("fast")).toBe(true);
 		expect(session.serviceTierByFamily).toEqual({ anthropic: "priority" });
 	});
 
