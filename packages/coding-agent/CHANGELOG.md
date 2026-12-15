@@ -27,6 +27,7 @@
 - `composer.bar` (Settings › Appearance › Composer › Composer Bar) chooses and orders what Tern's composer bar shows
 - `glob` accepts `!glob` exclusion entries (`src/**/*.ts;!**/*.test.ts`) like `grep`; excluded folders are not walked
 - Extension select options take an `icon` (`file`, `lock`, `eye`, …) drawn before the label in the terminal and in Tern; the large-paste menu shows one per choice
+- Loaded shared skills, rules, prompts, commands, AGENTS.md and SYSTEM.md from `$XDG_CONFIG_HOME/agents` (default `~/.config/agents`) in addition to `~/.agent` & `~/.agents` (#22930 by @Jorenar)
 
 ### Changed
 
