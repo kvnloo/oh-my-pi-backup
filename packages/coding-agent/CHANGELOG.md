@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `omp collab list` and `/collab list` show how many background jobs a host session still waits on (`backgroundJobs` in `--json`) ([#22956](https://github.com/can1357/oh-my-pi/pull/22956) by [@mttzzz](https://github.com/mttzzz))
+
 ## [19.7.1] - 2026-12-17
 
 ### Breaking Changes
