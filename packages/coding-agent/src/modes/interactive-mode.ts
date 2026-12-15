@@ -331,6 +331,7 @@ import {
 	cfgDisplayAdvisorCollapsedLines,
 	cfgDisplayCacheMissMarker,
 	cfgDisplayCollapseCompacted,
+	cfgDisplayGroupSteps,
 	cfgDisplayPinnedAgents,
 	cfgDisplayShellVisualization,
 	cfgDisplayStepSummaries,
@@ -575,6 +576,7 @@ const cfgLiveUiSettings = combine({
 	"display.advisorCollapsedLines": cfgDisplayAdvisorCollapsedLines,
 	"display.cacheMissMarker": cfgDisplayCacheMissMarker,
 	"display.collapseCompacted": cfgDisplayCollapseCompacted,
+	"display.groupSteps": cfgDisplayGroupSteps,
 	"display.stepSummaries": cfgDisplayStepSummaries,
 	"display.usage.enabled": cfgDisplayUsageEnabled,
 	"display.usage.items": cfgDisplayUsageItems,
@@ -1972,6 +1974,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#display.toolActivity.set(cfgDisplayToolActivity.get(settings));
 		this.#display.proseOnlyThinking.set(cfgProseOnlyThinking.get(settings));
 		this.#display.expandThinkingBlocks.set(cfgExpandThinkingBlocks.get(settings));
+		this.shell.transcript.groupSteps.set(cfgDisplayGroupSteps.get(settings));
 		this.#syncTranscriptDisplaySettings();
 		this.#applyAutoGraphSetting();
 
@@ -3879,6 +3882,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.toolOutputExpanded = false;
 			resetDisplay = true;
 		}
+		if (any("display.groupSteps")) this.shell.transcript.groupSteps.set(next["display.groupSteps"]);
 		if (any("terminal.showImages", "display.shellVisualization", "display.usage.enabled", "display.usage.items")) {
 			this.#syncTranscriptDisplaySettings();
 		}
