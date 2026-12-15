@@ -5,6 +5,7 @@
 ### Added
 
 - `TspMarkdownProps.links`: link schemes the program handles itself, for Tern's `links` feature ([#23683](https://github.com/can1357/oh-my-pi/pull/23683) by [@materemias](https://github.com/materemias))
+- `SessionState` includes `queuedMessages` (`steering`, `followUp`, `liveSteered`): the host's queued steering and follow-up messages, absent from hosts that predate it ([#22993](https://github.com/can1357/oh-my-pi/pull/22993) by [@mttzzz](https://github.com/mttzzz))
 
 ## [19.8.0] - 2026-12-17
 
