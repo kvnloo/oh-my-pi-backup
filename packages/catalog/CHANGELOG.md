@@ -4,7 +4,7 @@
 
 ### Added
 
-- Added Sarvam Token Factory as a built-in provider with Sarvam 105B and six serverless open-weight chat models. Sign in with `/login sarvam` or set `SARVAM_API_KEY`
+- Added Sarvam Token Factory as a built-in provider with Sarvam 105B and six serverless open-weight chat models. Sign in with `/login sarvam` or set `SARVAM_API_KEY` ([#22986](https://github.com/can1357/oh-my-pi/pull/22986) by [@vikashmaddi-sarvam](https://github.com/vikashmaddi-sarvam))
 
 ### Fixed
 

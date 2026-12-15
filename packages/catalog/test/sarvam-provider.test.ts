@@ -163,6 +163,39 @@ describe("Sarvam discovery", () => {
 
 		const unseeded = models.find(model => model.id === "sarvam-next");
 		expect(unseeded).toMatchObject({ name: "Sarvam Next", reasoning: true, input: ["text", "image"] });
+		// The row's own none/low/high ladder and off switch survive discovery.
+		expect(unseeded?.thinking?.efforts).toEqual([Effort.Low, Effort.High]);
+		expect(unseeded?.thinking?.requiresEffort).toBe(false);
+		expect(reasoningFields(unseeded!, "off")).toEqual({ reasoning_effort: "none" });
+	});
+
+	test("keeps plain OpenAI rows from a proxy that omits type and access", async () => {
+		const { models } = await discover([{ id: "sarvam-next", object: "model", owned_by: "proxy" }]);
+		expect(models.map(model => model.id)).toEqual(["sarvam-next"]);
+	});
+
+	test("a seeded id keeps its reviewed KDL ladder over the row's", async () => {
+		// The row advertises none/low/high; the reviewed GLM 5.3 rule says low/high/max and cannot turn off.
+		const { models } = await discover([row("glm5.3", { reasoning: true })]);
+		const glm = models.find(model => model.id === "glm5.3");
+		expect(glm?.thinking?.efforts).toEqual([Effort.Low, Effort.High, Effort.Max]);
+		expect(glm?.thinking?.requiresEffort).toBe(true);
+	});
+
+	test("a row that cannot disable reasoning keeps its ladder, default and lock", async () => {
+		const { models } = await discover([
+			{
+				id: "sarvam-locked",
+				type: "chat",
+				access: "standard",
+				reasoning: { can_disable: false, efforts: ["low", "medium", "high"], default_effort: "medium" },
+			},
+		]);
+		const locked = models.find(model => model.id === "sarvam-locked");
+		expect(locked?.thinking?.efforts).toEqual([Effort.Low, Effort.Medium, Effort.High]);
+		// Sarvam's published default_effort, not the ladder's lowest tier.
+		expect(locked?.thinking?.defaultLevel).toBe(Effort.Medium);
+		expect(locked?.thinking?.requiresEffort).toBe(true);
 	});
 
 	test("a row's live input modalities win over the seed's", async () => {
