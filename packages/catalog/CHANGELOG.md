@@ -5,6 +5,7 @@
 ### Fixed
 
 - Model ids that drop the dot in their version (Venice's `openai-gpt-55`, `claude-opus-45`) now read as GPT-5.5 and Claude 4.5 instead of version 55 and 45, so they get their real lines' reasoning efforts, image sizing, tokenizer and delegation behavior
+- Fixed an explicitly advertised `persistent` reasoning effort being dropped during model resolution and thinking-probe narrowing, so endpoints that list it keep `/effort persistent` ([#22849](https://github.com/can1357/oh-my-pi/pull/22849) by [@yuzu-octopus](https://github.com/yuzu-octopus)).
 
 ### Added
 

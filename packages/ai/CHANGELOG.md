@@ -13,6 +13,7 @@
 
 - A slow or unreachable quota endpoint no longer delays model requests. Credential selection uses known quota while updated reports arrive in the background.
 - Gemini turns through Google AI Ultra that fail with a malformed tool call are now retried with a corrective reminder instead of stopping on "Gemini interaction ended with status failed", and the error shows the provider's reason.
+- Fixed OpenAI-compatible endpoints that explicitly advertise a `persistent` reasoning effort having it dropped in discovery, so `/effort persistent` is available where the endpoint lists it ([#22849](https://github.com/can1357/oh-my-pi/pull/22849) by [@yuzu-octopus](https://github.com/yuzu-octopus)).
 
 ## [19.6.1] - 2026-12-14
 
