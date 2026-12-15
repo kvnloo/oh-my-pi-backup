@@ -75,7 +75,8 @@ function formatCollabHosts(hosts: CollabHostSnapshot[]): string {
 		const sessionId = sanitizeDisplayLine(host.sessionId);
 		const session = truncateToWidth(name ? `${name} (${sessionId})` : sessionId, TRUNCATE_LENGTHS.LONG);
 		const guests = host.participants - 1;
-		const jobs = host.backgroundJobs ?? 0;
+		// Like the TUI's "Waiting for N background jobs" line, the wait shows between turns only.
+		const waiting = host.busy === false ? host.backgroundJobs : undefined;
 		const room = [
 			`gen ${host.generation}`,
 			host.model ? sanitizeDisplayLine(`${host.model.provider}/${host.model.id}`) : "no model",
@@ -88,7 +89,7 @@ function formatCollabHosts(hosts: CollabHostSnapshot[]): string {
 			host.relayConnected ? "relay connected" : "relay reconnecting",
 			...(host.inputRequired ? ["input required"] : []),
 			...(host.busy === null ? [] : [host.busy ? "working" : "idle"]),
-			...(jobs > 0 ? [`waiting on ${jobs} background ${pluralize("job", jobs)}`] : []),
+			...(waiting ? [`waiting on ${waiting} background ${pluralize("job", waiting)}`] : []),
 			truncateToWidth(sanitizeDisplayLine(shortenPath(host.cwd)), TRUNCATE_LENGTHS.TITLE),
 		].join(", ");
 		lines.push(
