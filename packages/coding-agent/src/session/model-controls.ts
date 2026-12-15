@@ -854,9 +854,10 @@ export class ModelControls {
 	 */
 	isFastModeSupported(): boolean {
 		const model = this.#model;
-		return (
-			model !== undefined && serviceTierFamily(model) !== undefined && realizesPriorityServiceTier("priority", model)
-		);
+		if (!model || serviceTierFamily(model) === undefined) return false;
+		if (realizesPriorityServiceTier("priority", model)) return true;
+		// The Anthropic encoder sends Fast to any endpoint whose compat marks it first-party, not only provider `anthropic`.
+		return model.api === "anthropic-messages" && (model as Model<"anthropic-messages">).compat.firstPartyProvider;
 	}
 
 	/** True when the active model's OpenAI family is set to `ultrafast`. */

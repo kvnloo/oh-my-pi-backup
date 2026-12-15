@@ -2,10 +2,6 @@
 
 ## [Unreleased]
 
-### Changed
-
-- `/fast` and RPC `set_fast_mode` now refuse to turn Fast on for models that never receive it, such as Claude through OpenRouter or another Anthropic-compatible host ([#22892](https://github.com/can1357/oh-my-pi/pull/22892) by [@pasquale95](https://github.com/pasquale95))
-
 ### Added
 
 - RPC `get_state` reports whether the advisor is on (`advisorEnabled`, `advisorActive`) and lists each advisor with its status and model (`advisors`), so clients can show an advisor that settings turn on by default ([#22892](https://github.com/can1357/oh-my-pi/pull/22892) by [@pasquale95](https://github.com/pasquale95))
@@ -33,6 +29,7 @@
 
 ### Changed
 
+- `/fast` and RPC `set_fast_mode` now refuse to turn Fast on for models that never receive it, such as Claude through OpenRouter or another Anthropic-compatible host not marked first-party ([#22892](https://github.com/can1357/oh-my-pi/pull/22892) by [@pasquale95](https://github.com/pasquale95))
 - Checking reset credits for OpenAI Codex accounts reused the cached usage snapshot instead of polling usage again
 - MCP resource mentions and the Integrations scope of the `@` palette show a link icon instead of a plug
 - Computer use and Browser use mention chips read "Computer use" and "Browser use" with their palette icons, instead of `computer` and `browser` with a plug

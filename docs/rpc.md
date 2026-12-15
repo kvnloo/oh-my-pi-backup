@@ -509,8 +509,9 @@ is re-armed.
 
 `fastModeSupported` reports whether `set_fast_mode` can turn Fast on for the
 active model and the priority tier reaches its requests. Claude through
-OpenRouter or another Anthropic-compatible host does not receive it, so
-`set_fast_mode` refuses to enable Fast there. It does not gate turning Fast
+OpenRouter or another Anthropic-compatible host does not receive it unless the
+host's compat marks it first-party (`firstPartyProvider`), so `set_fast_mode`
+refuses to enable Fast there. It does not gate turning Fast
 off: the Fast selection belongs to the model family, so `fastModeEnabled` can
 stay `true` after a switch to a model
 of the same family that cannot take `priority`, and `set_fast_mode` with

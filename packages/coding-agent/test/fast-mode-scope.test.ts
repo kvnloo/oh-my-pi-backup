@@ -70,7 +70,7 @@ describe("/fast targets the current model's service-tier family", () => {
 	const free = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 	function tierModel(
 		spec: Pick<ModelSpec<Api>, "id" | "api" | "provider" | "baseUrl"> &
-			Pick<ModelSpec<Api>, "requestModelId" | "priorityLane" | "serviceTiers">,
+			Pick<ModelSpec<Api>, "requestModelId" | "priorityLane" | "serviceTiers" | "compat">,
 	) {
 		return buildModel({
 			name: spec.id,
@@ -222,6 +222,20 @@ describe("/fast targets the current model's service-tier family", () => {
 		expect(session.isFastModeSupported()).toBe(false);
 		expect(session.setFastMode(true)).toBe(false);
 		expect(session.serviceTierByFamily).toEqual({});
+	});
+
+	it("keeps Fast on an Anthropic-compatible host whose compat marks it first-party", () => {
+		const aliased = tierModel({
+			id: "claude-sonnet-4-5",
+			api: "anthropic-messages",
+			provider: "anthropic-alias",
+			baseUrl: "https://api.anthropic.com",
+			compat: { firstPartyProvider: true },
+		});
+		const session = createSession(aliased);
+		expect(session.isFastModeSupported()).toBe(true);
+		expect(session.setFastMode(true)).toBe(true);
+		expect(session.serviceTierByFamily).toEqual({ anthropic: "priority" });
 	});
 
 	it("keeps /fast on a Codex model whose discovered tier list is empty", async () => {
