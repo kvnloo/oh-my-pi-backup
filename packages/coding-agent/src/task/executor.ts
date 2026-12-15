@@ -59,6 +59,7 @@ import {
 } from "../config/service-tier";
 import type { CompactionThresholdPair } from "../config/compaction-threshold";
 import type { CacheRetentionSettingValue } from "../config/cache-retention";
+import { type ShakeToolPolicy, shakeToolSettings } from "../config/shake-tool";
 import { type OAuthAccountPools, validateAgentAccountPools } from "../config/account-pools";
 import { type OverlayLayers, Settings } from "../config/settings";
 
@@ -214,6 +215,9 @@ import { cfgOffline } from "../config/auxiliary-model-policy";
 import { getRetryFallbackRole, installRetryFallbackRole } from "../session/retry-fallback-chains";
 import {
 	cfgCompactionModelThresholdsEnabled,
+	cfgCompactionShakeToolCooldownTurns,
+	cfgCompactionShakeToolEnabled,
+	cfgCompactionShakeToolMinContextPercent,
 	cfgCompactionThresholdPercent,
 	cfgCompactionThresholdTokens,
 } from "../session/context-settings";
@@ -697,6 +701,8 @@ export interface ExecutorOptions {
 	compactionThresholdOverride?: CompactionThresholdPair;
 	/** Exact-name `task.agentCacheRetentionOverrides` entry selected by dispatch. */
 	cacheRetentionOverride?: CacheRetentionSettingValue;
+	/** Exact-name `task.agentShakeToolOverrides` entry selected by dispatch; applied over the chain root's policy. */
+	shakeToolOverride?: Partial<ShakeToolPolicy>;
 	/** Exact-name `task.agentAccountPools` entry selected by dispatch; see `CreateAgentSessionOptions.oauthAccountPools`. */
 	oauthAccountPools?: OAuthAccountPools;
 	/** Override local:// protocol options so subagent shares parent's local:// root */
@@ -1434,6 +1440,31 @@ export interface RootCompactionThresholds extends CompactionThresholdPair {
 interface SubagentChainRoot {
 	compactionThresholds: RootCompactionThresholds;
 	cacheRetention: CacheRetentionSettingValue;
+	shakeTool: ShakeToolPolicy;
+}
+
+function readShakeToolPolicy(settings: Settings): ShakeToolPolicy {
+	return {
+		enabled: cfgCompactionShakeToolEnabled.get(settings),
+		minContextPercent: cfgCompactionShakeToolMinContextPercent.get(settings),
+		cooldownTurns: cfgCompactionShakeToolCooldownTurns.get(settings),
+	};
+}
+
+/**
+ * The `shake` tool policy a `task.agentShakeToolOverrides` entry applies over: the root settings of the
+ * chain `settings` belongs to, so a parent subagent's own entry never reaches its children.
+ */
+function rootShakeToolPolicy(settings: SubagentChainSettings): ShakeToolPolicy {
+	return settings[kChainRoot]?.shakeTool ?? readShakeToolPolicy(settings);
+}
+
+/** One agent's effective `shake` tool policy: its override fields over the chain root's policy. */
+export function resolveAgentShakeToolPolicy(
+	settings: Settings,
+	override: Partial<ShakeToolPolicy> | undefined,
+): ShakeToolPolicy | undefined {
+	return override === undefined ? undefined : { ...rootShakeToolPolicy(settings), ...override };
 }
 
 /** Settings from {@link createSubagentSettings}, tagged with its chain's root values. */
@@ -1505,6 +1536,7 @@ export function createSubagentSettings(
 			modelThresholdsEnabled: cfgCompactionModelThresholdsEnabled.get(baseSettings),
 		},
 		cacheRetention: cfgProvidersCacheRetention.get(baseSettings),
+		shakeTool: readShakeToolPolicy(baseSettings),
 	};
 	// Every other setting reads through to the parent live; writes on the overlay stay local.
 	const subagentSettings: SubagentChainSettings = baseSettings.overlay(
@@ -1515,6 +1547,7 @@ export function createSubagentSettings(
 				"compaction.modelThresholdsEnabled": inheritedRootThresholds.modelThresholdsEnabled,
 			}),
 			...cacheRetentionSettings(inheritedRoot?.cacheRetention),
+			...shakeToolSettings(inheritedRoot?.shakeTool),
 			// A subagent's thinking level is chosen at spawn (agent definition, `effort`, or this
 			// snapshot of the parent default); a later parent default edit must not re-steer it.
 			defaultThinkingLevel: cfgDefaultThinkingLevel.get(baseSettings),
@@ -5528,11 +5561,13 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 	const advisorRolePattern = advisorSelection?.model
 		? resolveAgentAdvisorRolePattern(advisorSelection.model, settings)
 		: undefined;
+	const shakeToolPolicy = resolveAgentShakeToolPolicy(settings, options.shakeToolOverride);
 	const subagentSettings = createSubagentSettings(
 		settings,
 		{
 			...compactionThresholdSettings(options.compactionThresholdOverride),
 			...cacheRetentionSettings(options.cacheRetentionOverride),
+			...shakeToolSettings(shakeToolPolicy),
 			...subagentLspWritethroughSettings(settings),
 			...(agent.readSummarize === false ? { "read.summarize.enabled": false } : undefined),
 			...(agent.memory === false ? MEMORY_OFF_SETTINGS : undefined),
@@ -6333,6 +6368,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 				advisor: advisorSelection ? (advisorRolePattern ?? "on") : undefined,
 				compactionThreshold: options.compactionThresholdOverride,
 				cacheRetention: options.cacheRetentionOverride,
+				shakeTool: shakeToolPolicy,
 				outputSchema,
 				outputSchemaMode: options.outputSchemaMode,
 				// Marks a workpool worker for its whole life, so a revival keeps its `yield` shape.

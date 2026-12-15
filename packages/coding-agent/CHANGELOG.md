@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `compaction.shakeTool.enabled` gives the agent a `shake` tool to drop old tool output, thinking or images from its own context; `compaction.shakeTool.minContextPercent` and `compaction.shakeTool.cooldownTurns` limit when it is accepted, and `task.agentShakeToolOverrides` sets all three per agent.
+
 ## [19.7.0] - 2026-12-15
 
 ### Breaking Changes
