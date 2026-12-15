@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The agent cursor on macOS, Windows and X11 is now a white arrow with a dark outline and a cyan heel that fills up on press.
+
 ## [19.7.0] - 2026-12-15
 
 ### Breaking Changes
