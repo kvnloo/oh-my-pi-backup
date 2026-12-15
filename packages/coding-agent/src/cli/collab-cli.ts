@@ -79,8 +79,9 @@ export async function runCollabListCommand(
 		];
 		if (host.inputRequired) details.push("input required");
 		if (host.busy !== null) details.push(host.busy ? "working" : "idle");
-		const jobs = host.backgroundJobs ?? 0;
-		if (jobs > 0) details.push(`waiting on ${jobs} background ${pluralize("job", jobs)}`);
+		// Like the TUI's "Waiting for N background jobs" line, the wait shows between turns only.
+		const waiting = host.busy === false ? host.backgroundJobs : undefined;
+		if (waiting) details.push(`waiting on ${waiting} background ${pluralize("job", waiting)}`);
 		print("");
 		print(`${host.instanceId}  ${session}  ${chalk.dim(cwd)}`);
 		print(`  ${chalk.dim(details.join(" · "))}`);

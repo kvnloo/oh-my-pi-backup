@@ -80,17 +80,20 @@ describe("/collab list slash command", () => {
 		expect(details[2]).not.toMatch(/working|idle/);
 	});
 
-	it("renders how many background jobs a host waits on only while it waits on some", async () => {
+	it("renders how many background jobs an idle host waits on, and none for a working host", async () => {
 		const { status } = await collab([
 			snapshot({ instanceId: "aaaaaaaaaaaaaaaa", busy: false, backgroundJobs: 3 }),
 			snapshot({ instanceId: "bbbbbbbbbbbbbbbb", backgroundJobs: 0 }),
 			snapshot({ instanceId: "cccccccccccccccc" }),
+			snapshot({ instanceId: "dddddddddddddddd", busy: true, backgroundJobs: 2 }),
 		]);
 		const details = status.split("\n").filter(line => line.includes("pid 42"));
-		expect(details).toHaveLength(3);
+		expect(details).toHaveLength(4);
 		expect(details[0]).toContain("relay connected, idle, waiting on 3 background jobs,");
 		expect(details[1]).not.toContain("background job");
 		expect(details[2]).not.toContain("background job");
+		expect(details[3]).toContain("relay connected, working,");
+		expect(details[3]).not.toContain("background job");
 	});
 
 	it("points view-only hosts at the --view link command", async () => {

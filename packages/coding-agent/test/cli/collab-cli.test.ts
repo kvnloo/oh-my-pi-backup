@@ -149,18 +149,21 @@ describe("Collab CLI", () => {
 		expectNoUrls(text);
 	});
 
-	it("shows how many background jobs a host waits on only while it waits on some", async () => {
+	it("shows how many background jobs an idle host waits on, and none for a working host", async () => {
 		const hosts = [
 			host("one", { backgroundJobs: 1 }),
 			host("none", { backgroundJobs: 0 }),
 			host("older", {}),
 			host("two", { backgroundJobs: 2 }),
+			host("busy", { busy: true, backgroundJobs: 3 }),
 		];
 		const text = plain(await runCommand(["list"], await registryWith(...hosts)));
 		expect(text.match(/waiting on \d+ background jobs?/g)?.sort()).toEqual([
 			"waiting on 1 background job",
 			"waiting on 2 background jobs",
 		]);
+		// The working host's row ends at `working`: its three jobs are not announced.
+		expect(text).toMatch(/relay reconnecting · working$/m);
 	});
 
 	it("renders no activity token for a host that does not report busy", async () => {
