@@ -5,6 +5,7 @@
 ### Added
 
 - Added Xiaomi MiMo TTS (`mimo-v2.5-tts`) on the `xiaomi-tts` speech API ([#22940](https://github.com/can1357/oh-my-pi/pull/22940) by [@Golden0Voyager](https://github.com/Golden0Voyager))
+- Added GigaAM v4 (`local/gigaam-v4-ru-en`), a local dictation model for Russian and English ([#22958](https://github.com/can1357/oh-my-pi/pull/22958) by [@mttzzz](https://github.com/mttzzz)).
 
 ## [19.7.0] - 2026-12-15
 
