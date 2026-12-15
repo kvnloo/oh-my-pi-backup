@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Collab guests see the same `Fallback: <from> -> <to>` warning as the host when a retry fallback switches its model ([#22984](https://github.com/can1357/oh-my-pi/pull/22984) by [@mttzzz](https://github.com/mttzzz))
+
 ## [19.7.0] - 2026-12-15
 
 ### Breaking Changes
