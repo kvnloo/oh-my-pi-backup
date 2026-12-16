@@ -19,6 +19,7 @@
 
 - `/reload` applies edits to `SYSTEM.md`, `SYSTEM_TEMPLATE.md`, `APPEND_SYSTEM.md`, the files passed to `--system-prompt`, `--system-prompt-template` and `--append-system-prompt`, skills, task agents, custom commands, plugins, and (in the TUI) MCP servers; previously it kept the prompt files read at launch and left the rest to `/reload-plugins`. A malformed discovered `SYSTEM_TEMPLATE.md` now warns and uses the bundled prompt instead of failing startup. A `--system-prompt` or `--append-system-prompt` path omp cannot inspect (for example, permission denied) now fails startup instead of being sent as literal prompt text.
 - `/reload` reloads skills and custom commands in print mode; previously it did nothing there.
+- MCP servers that answer `initialize` with HTTP 429 and `Retry-After` now get one reconnect attempt, with the stated delay parsed and capped at 5 minutes, instead of staying failed until `/mcp reconnect` ([#19266](https://github.com/can1357/oh-my-pi/pull/19266) by [@yuzu-octopus](https://github.com/yuzu-octopus))
 
 ## [19.7.0] - 2026-12-15
 
@@ -155,9 +156,6 @@
 - An active plan, goal (with its budget) or loop stays in Tern's composer bar when it narrows, as on a phone, instead of dropping before the git branch
 - Hovering a background job under the working row shows its whole command
 - omp no longer mistakes package names such as `nvidia-580xx-dkms-580.196.07-2` for secrets
-### Fixed
-
-- MCP servers that answer `initialize` with HTTP 429 and `Retry-After` now get one reconnect attempt, with the stated delay parsed and capped at 5 minutes, instead of staying failed until `/mcp reconnect` ([#19266](https://github.com/can1357/oh-my-pi/pull/19266) by [@yuzu-octopus](https://github.com/yuzu-octopus))
 
 ## [19.6.1] - 2026-12-14
 
