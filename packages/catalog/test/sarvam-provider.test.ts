@@ -123,8 +123,8 @@ describe("Sarvam reasoning request bodies", () => {
 		expect(reasoningFields(model, "off")).toEqual({ reasoning_effort: "none" });
 	});
 
-	test("both DeepSeek V4.1 Flash 1017 lanes take the Flash ladder and turn off with `none`", () => {
-		for (const id of ["deepseekv4.1-flash-1017", "deepseekv4.1-flash-1017-interactive"]) {
+	test("the DeepSeek V4.1 Flash 1017 and 1214 lanes take the Flash ladder and turn off with `none`", () => {
+		for (const id of ["deepseekv4.1-flash-1017", "deepseekv4.1-flash-1017-interactive", "deepseekv4.1-flash-1214"]) {
 			const model = buildModel(spec(id, { input: ["text", "image"] }));
 			expect(model.identity).toMatchObject({ class: "deepseek", family: "flash", revision: "4.1.0" });
 			expect(model.thinking?.efforts).toEqual([Effort.Low, Effort.High, Effort.Max]);

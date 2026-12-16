@@ -53,6 +53,12 @@ provider "sarvam" {
 			cost input=0.26595745 output=1.11702128 cache-read=0.00531915 cache-write=0
 			limits context=1048576 max-tokens=32768
 		}
+		model "deepseekv4.1-flash-1214" name="DeepSeek V4.1 Flash 1214" {
+			reasoning #true
+			input "text" "image"
+			cost input=0.14893617 output=0.58510638 cache-read=0.00265957 cache-write=0
+			limits context=1048576 max-tokens=32768
+		}
 		model "qwen38-27b" name="Qwen 3.8 27B" {
 			reasoning #true
 			input "text" "image"
@@ -87,9 +93,11 @@ provider "sarvam" {
 		thinking-efforts "low" "high" "max"
 		thinking-requires-effort #true
 	}
-	// The taxonomy override gives the DeepSeek V4.1 Flash 1017 ids the Flash
-	// lineage's low/high/max ladder; Sarvam adds the `none` off switch.
-	models "deepseekv4.1-flash-1017" "deepseekv4.1-flash-1017-interactive" {
+	// The taxonomy overrides give the DeepSeek V4.1 Flash 1017 and 1214 ids the
+	// Flash lineage's low/high/max ladder; Sarvam adds the `none` off switch.
+	// 1214 verified live 2026-12-17 (`/v2/models` access standard, efforts
+	// none/low/high/max, default high).
+	models "deepseekv4.1-flash-1017" "deepseekv4.1-flash-1017-interactive" "deepseekv4.1-flash-1214" {
 		thinking-upgrade-neutral #true
 		reasoning-disable-mode "none-effort"
 	}
