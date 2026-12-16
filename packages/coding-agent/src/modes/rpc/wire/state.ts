@@ -101,6 +101,10 @@ export const stateDefs = {
 		"UsageLimitLowPriority | UsageLimitWrapUp",
 		"Provider-neutral state of an account past its usage limit, discriminated by `stage`.",
 	),
+	ModelPresetsState: doc(
+		{ names: "string[]", active: "string | null" },
+		"Saved model presets (sorted, project-layer presets included) and the active one; `active` is `null` when the session is on none or holds edits of its own.",
+	),
 	SessionState: {
 		"model?": "ModelInfo",
 		"thinkingLevel?": "ThinkingLevel",
@@ -156,6 +160,10 @@ export const stateDefs = {
 		systemPrompt: absentAs(doc("string[]", "System prompt sections, for session dumps."), []),
 		dumpTools: absentAs("ToolDescriptor[]", []),
 		"contextUsage?": "ContextUsage",
+		modelPresets: absentAs(
+			doc("ModelPresetsState", "Saved model presets and the active one; `active` is `null` when none."),
+			{ names: [], active: null },
+		),
 		goal: absentAs(doc("GoalModeState | null", "Current goal mode; null when the session has no goal."), null),
 	},
 

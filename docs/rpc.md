@@ -527,6 +527,13 @@ may also report `allowanceLeftPercent`, while wrap-up reports whether
 field is absent outside both stages. No event carries it, so re-read
 `get_state` while a run is active, after `agent_end`, and after slash commands.
 
+`modelPresets` reports the session's saved model presets: `names` is the sorted
+list of preset names (presets defined by a project config included), and
+`active` is the saved preset the session is on without session-only role or
+thinking-level edits, or `null` when the session is on none, holds edits of its
+own, or its preset no longer exists. No event carries it, so re-read `get_state`
+after `/modelpreset` commands or config edits.
+
 ```json
 {
 	"model": { "provider": "...", "id": "..." },
@@ -581,6 +588,10 @@ field is absent outside both stages. No event carries it, so re-read
 		"tokens": 1100,
 		"contextWindow": 200000,
 		"percent": 0.55
+	},
+	"modelPresets": {
+		"names": ["alpha", "team"],
+		"active": "team"
 	},
 	"goal": null
 }
