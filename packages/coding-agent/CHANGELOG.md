@@ -5,6 +5,8 @@
 ### Added
 
 - The Fireworks Tier setting now also applies to Fireworks Nexus models that have a Priority lane ([#23851](https://github.com/can1357/oh-my-pi/pull/23851) by [@eggpeat](https://github.com/eggpeat)).
+- Added the collab `control` guest capability: a full-link guest that asks for it in `hello.capabilities` and is granted it in `welcome.capabilities` sends `control` requests answered by a targeted `control-reply`, to list the models, thinking levels and commands through the same session methods RPC mode's commands call ([#23178](https://github.com/can1357/oh-my-pi/pull/23178) by [@mttzzz](https://github.com/mttzzz))
+
 ### Fixed
 
 - `/usage` now shows how far a window past its limit is used (for example, `107% used` in red) instead of `0% free` or `100%`.
