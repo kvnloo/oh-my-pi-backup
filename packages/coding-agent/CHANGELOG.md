@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added RPC `dictation_cancel` (`RpcClient.dictationCancel()`): ends the active dictation capture without transcribing it, so no text is returned and the `dictation_end` frame is empty; it cancels a pending `dictation_start` too, and succeeds as a no-op when no capture is active ([#23163](https://github.com/can1357/oh-my-pi/pull/23163) by [@mttzzz](https://github.com/mttzzz))
+
 ## [19.7.1] - 2026-12-17
 
 ### Breaking Changes
