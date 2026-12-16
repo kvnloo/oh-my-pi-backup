@@ -7,6 +7,8 @@ import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { tokens } from "./ansi";
 import { replaceTabs } from "./width";
 
+export { flattenLine } from "@oh-my-pi/pi-utils/text";
+
 /** C0/C1 controls and DEL, except tab and line feed. */
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 
@@ -43,11 +45,6 @@ export function normalizeLineEndings(text: string): string {
 /** Tabs expanded and line breaks collapsed to spaces, for text confined to one row. */
 export function singleLine(text: string): string {
 	return replaceTabs(text).replace(/[\r\n]+/g, " ");
-}
-
-/** Every whitespace run (line breaks and tabs included) collapsed to one space, trimmed. */
-export function flattenLine(text: string): string {
-	return text.replace(/\s+/g, " ").trim();
 }
 
 // ─── Home-directory paths ───────────────────────────────────────────────────
