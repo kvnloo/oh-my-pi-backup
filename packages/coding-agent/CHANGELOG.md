@@ -26,7 +26,7 @@
 - `/reload tree` also reloads every live subagent below the current session, and `/reload` works in a subagent's view.
 - The `/reload` completion shows whether context changes are held for the warm prompt cache.
 - `providers.antigravity-cli.conversationSweep: false` (config file only) keeps Antigravity CLI conversations that omp otherwise deletes after 14 idle days.
-- Added `renderChartSvg(spec, { width })`: draws the chart for a viewport of `width` user units (720 by default), with the label column, the figure columns and the plot sized to it; a width that is not a finite number above zero throws a `RangeError` ([#23169](https://github.com/can1357/oh-my-pi/pull/23169) by [@mttzzz](https://github.com/mttzzz))
+- Added `renderChartSvg(spec, { width })`: draws the chart for a viewport of `width` user units (720 by default, at least 320), with the label column, the figure columns and the plot sized to it; a width that is not finite, below the minimum, or too narrow for the chart's fixed parts throws a `RangeError` ([#23169](https://github.com/can1357/oh-my-pi/pull/23169) by [@mttzzz](https://github.com/mttzzz))
 
 ### Fixed
 
