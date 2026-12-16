@@ -28,6 +28,7 @@ import {
 } from "../../tools/approval";
 import { getApprovalGrants } from "../../tools/approval-cache";
 import { withToolApprovalScope } from "../../tools/approval-scope";
+import { withoutStartupSnapshots } from "../../session/startup-snapshots";
 import { defaultLoadModeForToolName } from "../../tools/essential-tools";
 import { withFileMutationSession } from "../../tools/file-write-fallback";
 import { cfgJudgmentAttemptTimeoutMs } from "../../config/model-settings";
@@ -149,18 +150,21 @@ export class RegisteredToolAdapter implements AgentTool<any, any, any> {
 		// call, so a bare `ctx.invokeTool(params)` keeps the caller's `toolCall`/provider metadata
 		// (write/edit LSP batching, computer safety acknowledgement), stops when the outer call is
 		// aborted, and still streams native progress.
-		return this.registeredTool.definition.execute(
-			toolCallId,
-			params,
-			signal,
-			onUpdate,
-			this.runner.createContext(undefined, {
-				toolName: this.registeredTool.definition.name,
-				extensionPath: this.registeredTool.extensionPath,
-				context,
+		// A registered tool never reads a startup scope, whoever calls it (a factory driving another session, for one).
+		return withoutStartupSnapshots(() =>
+			this.registeredTool.definition.execute(
+				toolCallId,
+				params,
 				signal,
 				onUpdate,
-			}),
+				this.runner.createContext(undefined, {
+					toolName: this.registeredTool.definition.name,
+					extensionPath: this.registeredTool.extensionPath,
+					context,
+					signal,
+					onUpdate,
+				}),
+			),
 		);
 	}
 }

@@ -19,6 +19,7 @@ import { execCommand } from "../../exec/exec";
 import type { HookUIContext } from "../../extensibility/hooks/types";
 import { getAllPluginToolPaths } from "../../extensibility/plugins/loader";
 import { loadLegacyPiModule } from "../plugins/legacy-pi-compat";
+import { openStartupFactory } from "../../session/startup-snapshots";
 import { getCodingAgentApi } from "../host-api";
 import * as typebox from "../legacy-typebox";
 import { createNoOpUIContext, resolvePath, withHostGuard } from "../utils";
@@ -107,7 +108,15 @@ async function loadTool(
 			return { tools: [], errors: [{ path: toolPath, error: "Tool must export a default function", source }] };
 		}
 
-		const toolResult: unknown = await logger.time("factory", () => withHostGuard(async () => factory(sharedApi)));
+		const startup = openStartupFactory();
+		let toolResult: unknown;
+		try {
+			toolResult = await logger.time("factory", () =>
+				withHostGuard(async () => startup.run(() => factory(sharedApi))),
+			);
+		} finally {
+			startup.end();
+		}
 		const toolsArray = Array.isArray(toolResult) ? toolResult : [toolResult];
 
 		const loadedTools: LoadedCustomTool[] = [];

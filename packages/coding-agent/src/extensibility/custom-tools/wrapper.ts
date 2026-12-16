@@ -3,6 +3,7 @@
  */
 import type { AgentTool, AgentToolUpdateCallback, ToolLoadMode } from "@oh-my-pi/pi-agent-core";
 import type { Static, TSchema } from "@oh-my-pi/pi-ai";
+import { withoutStartupSnapshots } from "../../session/startup-snapshots";
 import { defaultLoadModeForToolName } from "../../tools/essential-tools";
 import { applyToolProxy } from "../tool-proxy";
 import type { CustomTool, CustomToolContext } from "./types";
@@ -36,7 +37,10 @@ export class CustomToolAdapter<
 		onUpdate?: AgentToolUpdateCallback<TDetails, TParams>,
 		context?: CustomToolContext,
 	) {
-		return this.tool.execute(toolCallId, params, onUpdate, context ?? this.getContext(), signal);
+		// A custom tool never reads a startup scope, whoever calls it (a factory driving another session, for one).
+		return withoutStartupSnapshots(() =>
+			this.tool.execute(toolCallId, params, onUpdate, context ?? this.getContext(), signal),
+		);
 	}
 
 	/**

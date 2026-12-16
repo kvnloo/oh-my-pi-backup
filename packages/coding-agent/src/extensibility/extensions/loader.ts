@@ -27,6 +27,7 @@ import type { ExecOptions } from "../../exec/exec";
 import { execCommand } from "../../exec/exec";
 import { getCodingAgentApi } from "../host-api";
 import type { SendUserMessageOptions } from "../../session/agent-session";
+import { openStartupFactory, withoutStartupSnapshots } from "../../session/startup-snapshots";
 import type { CustomMessagePayload } from "../../session/messages";
 import type { FileDeleteFallbackHandler, FileWriteFallbackHandler } from "../../tools/file-write-fallback";
 import { isFilesystemSourcePath } from "../../tools/path-utils";
@@ -244,7 +245,8 @@ class ConcreteExtensionAPI implements ExtensionAPI, IExtensionRuntime {
 
 	on<F extends HandlerFn>(event: string, handler: F): void {
 		const list = this.extension.handlers.get(event) ?? [];
-		list.push(handler);
+		// A handler never reads a startup scope, whoever fires it (a factory driving another session, for one).
+		list.push(((...args: Parameters<F>) => withoutStartupSnapshots(() => handler(...args))) as F);
 		this.extension.handlers.set(event, list);
 	}
 
@@ -274,7 +276,13 @@ class ConcreteExtensionAPI implements ExtensionAPI, IExtensionRuntime {
 			handler: RegisteredCommand["handler"];
 		},
 	): void {
-		this.extension.commands.set(name, { name, ...options, extensionPath: this.extension.path });
+		const { handler } = options;
+		this.extension.commands.set(name, {
+			name,
+			...options,
+			handler: (...args) => withoutStartupSnapshots(() => handler(...args)),
+			extensionPath: this.extension.path,
+		});
 	}
 
 	setLabel(label: string): void {
@@ -519,8 +527,9 @@ async function runExtensionFactory(
 ): Promise<void> {
 	const providerRegistrationCheckpoint = [...runtime.pendingProviderRegistrations];
 
+	const startup = openStartupFactory();
 	try {
-		await factory(api);
+		await startup.run(() => factory(api));
 	} catch (error) {
 		runtime.pendingProviderRegistrations.splice(
 			0,
@@ -528,6 +537,8 @@ async function runExtensionFactory(
 			...providerRegistrationCheckpoint,
 		);
 		throw error;
+	} finally {
+		startup.end();
 	}
 }
 
