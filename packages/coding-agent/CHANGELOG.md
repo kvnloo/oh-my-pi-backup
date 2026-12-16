@@ -5,6 +5,8 @@
 ### Added
 
 - Added `task.capEffortAtParent` (default on): turn it off to let subagents think at their own configured level, above the agent that spawned them, so a lead at `medium` can run a worker whose role is set to `:xhigh` ([#23614](https://github.com/can1357/oh-my-pi/pull/23614) by [@turgaybulut](https://github.com/turgaybulut)).
+- Added `/login aesoteric` and `AESOTERIC_API_KEY` for Aesoteric's OpenAI-compatible API ([#22762](https://github.com/can1357/oh-my-pi/pull/22762) by [@vvsotnikov](https://github.com/vvsotnikov)).
+
 ### Changed
 
 - Stdio MCP servers are now shared across concurrent omp sessions by default, including handshake-era servers, so sessions reuse one process instead of starting one per session.
