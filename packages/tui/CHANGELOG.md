@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Bordered image thumbnails can now share rows with text on iTerm2 and SIXEL terminals, including under overlays.
+
 ## [19.7.0] - 2026-12-15
 
 ### Added
