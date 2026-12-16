@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -59,6 +59,16 @@ CREATE INDEX IF NOT EXISTS events_state_received
 
 CREATE INDEX IF NOT EXISTS events_issue_state
   ON events(issue_key, state);
+
+-- Dashboard /api/status polls ORDER BY received_at DESC every few seconds;
+-- without this the query scans the whole events table and sorts it.
+CREATE INDEX IF NOT EXISTS events_received
+  ON events(received_at);
+
+-- Per-issue latest-event lookups (latest_events_for_issues,
+-- latest_issue_event_state_counts) order by issue_key + received_at.
+CREATE INDEX IF NOT EXISTS events_issue_received
+  ON events(issue_key, received_at);
 
 CREATE TABLE IF NOT EXISTS issues (
   key            TEXT PRIMARY KEY,
@@ -206,11 +216,14 @@ class EventRow:
     event_type: str
     repo: str | None
     issue_key: str | None
-    payload: dict[str, Any]
     received_at: str
     state: EventState
     attempts: int
     last_error: str | None
+    # Not every query loads the payload; list_events() and
+    # latest_events_for_issues() skip it so status polling never parses
+    # multi-megabyte payloads it does not return.
+    payload: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True, frozen=True)
@@ -258,12 +271,16 @@ class StagedReviewComment:
 
 
 def _event_row_from_db_row(row: sqlite3.Row) -> EventRow:
+    # Queries that don't need the payload omit payload_json from the SELECT;
+    # parsing 2+ GB of accumulated skipped payloads for a dashboard poll is
+    # exactly the starvation this module must avoid.
+    keys = row.keys()
     return EventRow(
         delivery_id=row["delivery_id"],
         event_type=row["event_type"],
         repo=row["repo"],
         issue_key=row["issue_key"],
-        payload=json.loads(row["payload_json"]),
+        payload=json.loads(row["payload_json"]) if "payload_json" in keys else {},
         received_at=row["received_at"],
         state=row["state"],
         attempts=int(row["attempts"]),
@@ -344,6 +361,11 @@ class Database:
             self._conn.executescript(SCHEMA)
         with self._txn():
             self._migrate()
+        # Bounded retention for skipped webhook payloads (see
+        # compact_skipped_payloads): run at startup so long-lived deployments
+        # reclaim the space without operator intervention.
+        with self._txn():
+            self.compact_skipped_payloads()
 
     def _migrate(self) -> None:
         # SQLite-friendly forward migrations. Each is idempotent.
@@ -516,7 +538,7 @@ class Database:
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT delivery_id, event_type, repo, issue_key, payload_json, received_at,
+                SELECT delivery_id, event_type, repo, issue_key, received_at,
                        state, attempts, last_error
                 FROM events
                 ORDER BY received_at DESC
@@ -524,13 +546,15 @@ class Database:
                 """,
                 (limit,),
             ).fetchall()
+        # payload_json is deliberately not selected: /api/status and /events
+        # never return it, and payload rows can be multi-megabyte (skipped
+        # webhook deliveries keep their full payload until compaction).
         return [
             EventRow(
                 delivery_id=row["delivery_id"],
                 event_type=row["event_type"],
                 repo=row["repo"],
                 issue_key=row["issue_key"],
-                payload=json.loads(row["payload_json"]),
                 received_at=row["received_at"],
                 state=row["state"],
                 attempts=int(row["attempts"]),
@@ -627,7 +651,7 @@ class Database:
                 placeholders = ",".join("?" * len(batch))
                 rows = self._conn.execute(
                     f"""
-                    SELECT delivery_id, event_type, repo, issue_key, payload_json, received_at,
+                    SELECT delivery_id, event_type, repo, issue_key, received_at,
                            state, attempts, last_error
                     FROM events
                     WHERE issue_key IN ({placeholders})
@@ -650,6 +674,30 @@ class Database:
         for row in rows:
             counts[row["state"]] = int(row["n"])
         return counts
+
+    def compact_skipped_payloads(self, *, older_than_days: int = 7) -> int:
+        """Blank the stored payloads of skipped webhook rows older than the cutoff.
+
+        Skipped deliveries keep nothing the pipeline needs: dedupe is by
+        delivery_id and the dashboard only surfaces event_type/state/error.
+        Without compaction the events table accumulates multi-megabyte payload
+        blobs forever (2.9 GB of skipped payloads observed in production),
+        which is what makes every full-table scan starve the event queue.
+        Returns the number of rows compacted.
+        """
+        cutoff = iso_seconds_ago(older_than_days * 86400)
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                UPDATE events
+                SET payload_json = '{}'
+                WHERE state = 'skipped'
+                  AND payload_json <> '{}'
+                  AND received_at < ?
+                """,
+                (cutoff,),
+            )
+            return int(cur.rowcount)
 
     def latest_issue_event_state_counts(self) -> dict[str, int]:
         """Count each issue by its newest non-skipped event state.
