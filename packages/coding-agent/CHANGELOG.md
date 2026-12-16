@@ -9,6 +9,7 @@
 ### Changed
 
 - `/refresh` is now `/reload`; `/refresh` still works as an alias.
+- `omp` starts faster: the browser's accessibility audit now loads its `axe-core` engine on demand, so a launch no longer pays for it ([#16775](https://github.com/can1357/oh-my-pi/pull/16775) by [@yuzu-octopus](https://github.com/yuzu-octopus))
 
 ### Added
 
@@ -155,9 +156,6 @@
 - An active plan, goal (with its budget) or loop stays in Tern's composer bar when it narrows, as on a phone, instead of dropping before the git branch
 - Hovering a background job under the working row shows its whole command
 - omp no longer mistakes package names such as `nvidia-580xx-dkms-580.196.07-2` for secrets
-### Changed
-
-- `omp` starts faster: the browser's accessibility audit now loads its `axe-core` engine on demand, so a launch no longer pays for it ([#16775](https://github.com/can1357/oh-my-pi/pull/16775) by [@yuzu-octopus](https://github.com/yuzu-octopus))
 
 ## [19.6.1] - 2026-12-14
 
