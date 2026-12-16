@@ -9,6 +9,7 @@
 ### Fixed
 
 - An edit payload the model only quotes from a file, web page, or message is no longer applied as an edit. Inline edit recovery (`edit.recoverInlineEdits`) now runs only for models that write tool calls as text, and follows `tools.textToolCalls` (reported by [@radkawar](https://github.com/radkawar)).
+- Added the collab `control` guest capability: a full-link guest that asks for it in `hello.capabilities` and is granted it in `welcome.capabilities` sends `control` requests answered by a targeted `control-reply`, to list the models, thinking levels and commands through the same session methods RPC mode's commands call ([#23178](https://github.com/can1357/oh-my-pi/pull/23178) by [@mttzzz](https://github.com/mttzzz))
 
 ## [19.8.1] - 2026-12-18
 
