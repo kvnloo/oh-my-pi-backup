@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Codex consumers can distinguish a missing cache-read count from a cache miss with `Usage.cacheReadMissing` ([#23211](https://github.com/can1357/oh-my-pi/pull/23211) by [@will-bogusz](https://github.com/will-bogusz))
+
 ## [19.8.6] - 2026-12-20
 
 ### Fixed
@@ -82,10 +86,6 @@
 ### Added
 
 - Added support for Xiaomi MiMo text-to-speech (`mimo-v2.5-tts`) through the `xiaomi-tts` speech API ([#22940](https://github.com/can1357/oh-my-pi/pull/22940) by [@Golden0Voyager](https://github.com/Golden0Voyager)).
-
-### Fixed
-
-- Codex consumers can distinguish a missing cache-read count from a cache miss with `Usage.cacheReadMissing`.
 
 ## [19.7.0] - 2026-12-15
 
