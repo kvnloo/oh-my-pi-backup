@@ -5,6 +5,8 @@
 ### Added
 
 - The Fireworks Tier setting now also applies to Fireworks Nexus models that have a Priority lane ([#23851](https://github.com/can1357/oh-my-pi/pull/23851) by [@eggpeat](https://github.com/eggpeat)).
+- RPC dictation can transcribe audio the client sends: `dictation_start` takes `source: "client"`, and `dictation_audio` feeds the capture base64 16-bit little-endian PCM at 16 kHz mono, so a remote client (a browser on a phone) dictates through omp's own speech engine, `modelRoles.dictation` and `stt.language` ([#23165](https://github.com/can1357/oh-my-pi/pull/23165) by [@mttzzz](https://github.com/mttzzz))
+
 ### Fixed
 
 - `/usage` now shows how far a window past its limit is used (for example, `107% used` in red) instead of `0% free` or `100%`.
