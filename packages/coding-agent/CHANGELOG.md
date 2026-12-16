@@ -5,7 +5,7 @@
 ### Added
 
 - The Fireworks Tier setting now also applies to Fireworks Nexus models that have a Priority lane ([#23851](https://github.com/can1357/oh-my-pi/pull/23851) by [@eggpeat](https://github.com/eggpeat)).
-- Added RPC `dictation_cancel` (`RpcClient.dictationCancel()`): ends the active dictation capture without transcribing it, so no text is returned and the `dictation_end` frame is empty; it cancels a pending `dictation_start` too, and succeeds as a no-op when no capture is active ([#23163](https://github.com/can1357/oh-my-pi/pull/23163) by [@mttzzz](https://github.com/mttzzz))
+- Added RPC `dictation_cancel` (`RpcClient.dictationCancel()`): ends the active dictation capture without transcribing it, so no text is returned and the `dictation_end` frame is empty; it cancels a pending `dictation_start` too, succeeds as a no-op when no capture is active, and fails with an error response once a stop has already started on the capture ([#23163](https://github.com/can1357/oh-my-pi/pull/23163) by [@mttzzz](https://github.com/mttzzz))
 
 ### Fixed
 
