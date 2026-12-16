@@ -10,6 +10,10 @@
 
 - Stopping the text prediction unit (`omp ps stop`, or its 15-minute idle stop) now frees its completion engines; previously each restart loaded another engine (about 500 MB for SmolLM) into the background process without releasing the old one.
 
+### Added
+
+- A collab `ui-request` that is one step of an `ask` form (`select`, `editor`) carries `formHtml`, the whole form as the agent wrote it (up to 64 KiB), so a guest can show the question with its context ([#23174](https://github.com/can1357/oh-my-pi/pull/23174) by [@mttzzz](https://github.com/mttzzz))
+
 ## [19.8.0] - 2026-12-17
 
 ### Added
