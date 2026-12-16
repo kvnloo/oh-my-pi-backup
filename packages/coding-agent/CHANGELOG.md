@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `pi.sendUserMessage` and `AgentSession.sendUserMessage` return a promise with an `admitted` property that settles as soon as the session admitted the message (the turn it starts began its setup, or it landed on a steer, follow-up or aside queue) and rejects with the refusal when the session refused it before admission, so an extension can acknowledge a relayed message without waiting for its turn; the promise itself keeps its meaning ([#23170](https://github.com/can1357/oh-my-pi/pull/23170) by [@mttzzz](https://github.com/mttzzz))
+
 ## [19.7.1] - 2026-12-17
 
 ### Breaking Changes
