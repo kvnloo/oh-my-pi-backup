@@ -5,7 +5,7 @@
 ### Added
 
 - Added Xiaomi MiMo TTS (`mimo-v2.5-tts`) on the `xiaomi-tts` speech API ([#22940](https://github.com/can1357/oh-my-pi/pull/22940) by [@Golden0Voyager](https://github.com/Golden0Voyager))
-- Added the Hopscotch provider, an OpenAI-compatible gateway whose live roster lists `<serving-provider>/<model>` ids. Sign in with `/login hopscotch` or set `HOPSCOTCH_API_KEY`.
+- Added the Hopscotch provider, an OpenAI-compatible gateway whose live roster lists `<serving-provider>/<model>` ids. Sign in with `/login hopscotch` or set `HOPSCOTCH_API_KEY`. ([#23168](https://github.com/can1357/oh-my-pi/pull/23168) by [@robpalumbowow](https://github.com/robpalumbowow))
 
 ## [19.7.0] - 2026-12-15
 
