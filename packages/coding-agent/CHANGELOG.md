@@ -19,6 +19,7 @@
 
 - `/reload` applies edits to `SYSTEM.md`, `SYSTEM_TEMPLATE.md`, `APPEND_SYSTEM.md`, the files passed to `--system-prompt`, `--system-prompt-template` and `--append-system-prompt`, skills, task agents, custom commands, plugins, and (in the TUI) MCP servers; previously it kept the prompt files read at launch and left the rest to `/reload-plugins`. A malformed discovered `SYSTEM_TEMPLATE.md` now warns and uses the bundled prompt instead of failing startup. A `--system-prompt` or `--append-system-prompt` path omp cannot inspect (for example, permission denied) now fails startup instead of being sent as literal prompt text.
 - `/reload` reloads skills and custom commands in print mode; previously it did nothing there.
+- Background job completion and cancellation notices no longer include redirected file contents; read them explicitly via their stream URI ([#22911](https://github.com/can1357/oh-my-pi/issues/22911) by [@yuzu-octopus](https://github.com/yuzu-octopus)).
 
 ## [19.7.0] - 2026-12-15
 
