@@ -8,11 +8,12 @@
 import { describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { TempDir } from "@oh-my-pi/pi-utils";
+import { __resetDirsFromEnvForTests, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
 import { daemonEndpoint } from "../../src/daemon/paths";
 import { DAEMON_DIR_ENV } from "../../src/daemon/protocol";
 import { claimLease, type LeaseHandle } from "../../src/session/lease-client";
 import * as transport from "../../src/session/lease-transport";
+import { SessionManager } from "../../src/session/session-manager";
 import { FileSessionStorage } from "../../src/session/session-storage";
 import { IsolatedDaemon } from "../fixtures/daemon-harness";
 
@@ -420,6 +421,55 @@ describe("offline session lease enrollment outcomes", () => {
 			});
 		});
 	}
+
+	it("publishes the entries a fenced session kept once the broker grants its claims", async () => {
+		await scenario(async s => {
+			const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+			setAgentDir(s.dir.join("agent"));
+			const manager = SessionManager.create(s.dir.path(), s.dir.join("sessions"), s.storage);
+			const user = (content: string) => ({ role: "user" as const, content, timestamp: Date.now() });
+			try {
+				await manager.ensureOnDisk();
+				const file = manager.getSessionFile()!;
+				const entries = () =>
+					fs
+						.readFileSync(file, "utf-8")
+						.split("\n")
+						.filter(Boolean)
+						.slice(2)
+						.map(text => JSON.parse(text))
+						.map(entry => [entry.id, entry.parentId, entry.message?.content]);
+				const before = manager.appendMessage(user("before"));
+				let replies = 0;
+				s.broker.rule = () =>
+					replies++ === 0
+						? {
+								reply: { kind: "lost", error: "Session lease claim timed out", claimSubmitted: true },
+								recorded: true,
+								drop: true,
+							}
+						: "own";
+				s.broker.online = true;
+				s.tick();
+				// The fence keeps this entry in memory and the journal at its last legal state.
+				const during = manager.appendMessage(user("during"));
+				expect(entries()).toEqual([[before, null, "before"]]);
+				s.tick(2_000);
+				const after = manager.appendMessage(user("after"));
+				await manager.close();
+				expect(entries()).toEqual([
+					[before, null, "before"],
+					[during, before, "during"],
+					[after, during, "after"],
+				]);
+			} finally {
+				await manager.close().catch(() => undefined);
+				if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+				else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+				__resetDirsFromEnvForTests();
+			}
+		});
+	});
 
 	it("backs off each unavailable endpoint on its own bounded schedule", async () => {
 		await scenario(async s => {
