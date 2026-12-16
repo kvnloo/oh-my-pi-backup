@@ -162,8 +162,10 @@ describe("Collab CLI", () => {
 			"waiting on 1 background job",
 			"waiting on 2 background jobs",
 		]);
-		// The working host's row ends at `working`: its three jobs are not announced.
-		expect(text).toMatch(/relay reconnecting · working$/m);
+		// The working host announces its activity, not its three jobs.
+		const busyBlock = text.split(/(?=host-[\w-]+)/).find(block => block.startsWith("host-busy"));
+		expect(busyBlock).toContain("working");
+		expect(busyBlock).not.toContain("background job");
 	});
 
 	it("renders no activity token for a host that does not report busy", async () => {

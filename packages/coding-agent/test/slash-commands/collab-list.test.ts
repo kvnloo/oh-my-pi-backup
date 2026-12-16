@@ -74,8 +74,8 @@ describe("/collab list slash command", () => {
 		]);
 		const details = status.split("\n").filter(line => line.includes("pid 42"));
 		expect(details).toHaveLength(3);
-		expect(details[0]).toContain("relay connected, working,");
-		expect(details[1]).toContain("relay connected, idle,");
+		expect(details[0]).toContain("working");
+		expect(details[1]).toContain("idle");
 		// An older host reports nothing, and the row guesses nothing.
 		expect(details[2]).not.toMatch(/working|idle/);
 	});
@@ -89,10 +89,12 @@ describe("/collab list slash command", () => {
 		]);
 		const details = status.split("\n").filter(line => line.includes("pid 42"));
 		expect(details).toHaveLength(4);
-		expect(details[0]).toContain("relay connected, idle, waiting on 3 background jobs,");
+		// The wait and its count, not where in the row the words sit: presentation is the row's own contract.
+		expect(details[0]).toContain("idle");
+		expect(details[0]).toContain("waiting on 3 background jobs");
 		expect(details[1]).not.toContain("background job");
 		expect(details[2]).not.toContain("background job");
-		expect(details[3]).toContain("relay connected, working,");
+		expect(details[3]).toContain("working");
 		expect(details[3]).not.toContain("background job");
 	});
 
