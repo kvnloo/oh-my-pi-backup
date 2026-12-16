@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `memories.stage1Input`: `dialogue` makes per-session extraction read only what the user and the assistant said (no tool calls, tool output, reasoning or system messages), so the conversation of a long session fits `memories.phase1InputTokenLimit` instead of its command output; `full`, the default, keeps the previous input ([#23162](https://github.com/can1357/oh-my-pi/pull/23162) by [@mttzzz](https://github.com/mttzzz))
+
 ## [19.7.1] - 2026-12-17
 
 ### Breaking Changes
