@@ -257,6 +257,7 @@ export type State = Assert<
 		queuedMessages: Outbound<RpcSessionState["queuedMessages"], Wire.QueuedMessagesState>;
 		dumpTool: Outbound<NonNullable<RpcSessionState["dumpTools"]>[number], Wire.ToolDescriptor>;
 		contextUsage: Outbound<ContextUsage, Wire.ContextUsage>;
+		modelPresets: Outbound<RpcSessionState["modelPresets"], Wire.ModelPresetsState>;
 		todoPhase: Outbound<TodoPhase, Wire.TodoPhase>;
 		todoItem: Outbound<TodoItem, Wire.TodoItem>;
 		todoPhaseInbound: Inbound<Wire.TodoPhase, TodoPhase>;

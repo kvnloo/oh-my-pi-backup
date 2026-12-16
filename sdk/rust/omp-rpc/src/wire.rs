@@ -3210,6 +3210,14 @@ impl<'de> Deserialize<'de> for UsageLimitState {
 	}
 }
 
+/// Saved model presets (sorted, project-layer presets included) and the active one; `active` is `null` when the session is on none or holds edits of its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelPresetsState {
+	pub names: Vec<String>,
+	#[serde(deserialize_with = "Deserialize::deserialize")]
+	pub active: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionState {
 	#[serde(rename = "sessionId")]
@@ -3282,6 +3290,9 @@ pub struct SessionState {
 	pub dump_tools: Vec<ToolDescriptor>,
 	#[serde(rename = "contextUsage", default, skip_serializing_if = "Option::is_none")]
 	pub context_usage: Option<ContextUsage>,
+	/// Saved model presets and the active one; `active` is `null` when none.
+	#[serde(rename = "modelPresets", default = "default_session_state_model_presets")]
+	pub model_presets: ModelPresetsState,
 	/// Current goal mode; null when the session has no goal.
 	#[serde(default = "default_session_state_goal")]
 	pub goal: Option<GoalModeState>,
@@ -6565,6 +6576,10 @@ fn default_session_state_system_prompt() -> Vec<String> {
 
 fn default_session_state_dump_tools() -> Vec<ToolDescriptor> {
 	serde_json::from_str("[]").expect("valid wire default")
+}
+
+fn default_session_state_model_presets() -> ModelPresetsState {
+	serde_json::from_str("{\"names\":[],\"active\":null}").expect("valid wire default")
 }
 
 fn default_session_state_goal() -> Option<GoalModeState> {
