@@ -1313,9 +1313,14 @@ function maskIdentity(redaction: Map<string, string>, value: string | undefined)
 	return value === undefined ? undefined : (redaction.get(value) ?? value);
 }
 
-function redactUsageAccountForJson<T extends UsageAccountIdentity>(account: T, redaction: Map<string, string>): T {
+function usageAccountForJson<T extends UsageAccountIdentity>(
+	account: T,
+	redaction?: Map<string, string>,
+): Omit<T, "identityKey"> {
+	const { identityKey: _identityKey, ...rest } = account;
+	if (!redaction) return rest;
 	return {
-		...account,
+		...rest,
 		email: maskIdentity(redaction, account.email),
 		accountId: maskIdentity(redaction, account.accountId),
 		projectId: maskIdentity(redaction, account.projectId),
@@ -1954,10 +1959,11 @@ export async function runUsageCommand(cmd: UsageCommandArgs): Promise<void> {
 				policyOptions,
 			);
 			let trimmed = annotated.reports.map(({ raw: _raw, ...rest }) => rest);
-			let unreportedAccounts = annotated.accountsWithoutUsage;
+			const unreportedAccounts = annotated.accountsWithoutUsage.map(account =>
+				usageAccountForJson(account, redaction),
+			);
 			if (redaction) {
 				trimmed = trimmed.map(report => redactReportForJson(report, redaction));
-				unreportedAccounts = unreportedAccounts.map(account => redactUsageAccountForJson(account, redaction));
 			}
 			const capacity: Record<string, ProviderWindowStat[]> = {};
 			for (const report of filteredReports) {
@@ -1988,9 +1994,7 @@ export async function runUsageCommand(cmd: UsageCommandArgs): Promise<void> {
 				orgPolicyRejectedAccounts:
 					orgPolicyRejectedAccounts.length === 0
 						? undefined
-						: redaction
-							? orgPolicyRejectedAccounts.map(account => redactUsageAccountForJson(account, redaction))
-							: orgPolicyRejectedAccounts,
+						: orgPolicyRejectedAccounts.map(account => usageAccountForJson(account, redaction)),
 			};
 			process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
 			return;
