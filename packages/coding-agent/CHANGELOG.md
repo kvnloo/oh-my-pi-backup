@@ -5,6 +5,8 @@
 ### Added
 
 - The Fireworks Tier setting now also applies to Fireworks Nexus models that have a Priority lane ([#23851](https://github.com/can1357/oh-my-pi/pull/23851) by [@eggpeat](https://github.com/eggpeat)).
+- Collab state frames and RPC `get_state` report the session's saved model presets (`modelPresets.names`, sorted, project-layer presets included) and the active preset (`modelPresets.active`, `null` when none), and collab guests receive a fresh state frame when a preset switch, clear, save, delete, role edit or config change alters them ([#23161](https://github.com/can1357/oh-my-pi/pull/23161) by [@mttzzz](https://github.com/mttzzz))
+
 ### Fixed
 
 - `/usage` now shows how far a window past its limit is used (for example, `107% used` in red) instead of `0% free` or `100%`.
