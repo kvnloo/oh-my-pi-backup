@@ -97,9 +97,42 @@ describe("MCP tool arguments", () => {
 		);
 	});
 
-	it("omits optional empty placeholders without dropping required or falsy values", async () => {
-		const kept = { symbol: "Foo", language: "", line: 0, exact: false };
-		await expectForwarded(searchSchema, { ...kept, file: "", filters: {} }, kept);
+	it("omits optional object placeholders without dropping required, falsy, or empty-string values", async () => {
+		const kept = { symbol: "Foo", language: "", line: 0, exact: false, file: "" };
+		await expectForwarded(searchSchema, { ...kept, filters: {} }, kept);
+	});
+
+	it("strips optional empty strings only when the schema disallows them", async () => {
+		// minLength > 0: "" is not a valid value, so it is treated as a placeholder.
+		await expectForwarded(
+			{ type: "object", properties: { file: { type: "string", minLength: 1 } }, required: ["symbol"] },
+			{ symbol: "Foo", file: "" },
+			{ symbol: "Foo" },
+		);
+		// pattern rejecting "": "" is not a valid value, so it is stripped.
+		await expectForwarded(
+			{ type: "object", properties: { file: { type: "string", pattern: "^[a-z]+$" } }, required: ["symbol"] },
+			{ symbol: "Foo", file: "" },
+			{ symbol: "Foo" },
+		);
+		// enum without "": "" is not a valid value, so it is stripped.
+		await expectForwarded(
+			{ type: "object", properties: { file: { type: "string", enum: ["a", "b"] } }, required: ["symbol"] },
+			{ symbol: "Foo", file: "" },
+			{ symbol: "Foo" },
+		);
+		// enum including "": "" is a valid, meaningful value, so it is forwarded.
+		await expectForwarded(
+			{ type: "object", properties: { file: { type: "string", enum: ["", "a", "b"] } }, required: ["symbol"] },
+			{ symbol: "Foo", file: "" },
+			{ symbol: "Foo", file: "" },
+		);
+		// pattern matching "" does not reject empty strings.
+		await expectForwarded(
+			{ type: "object", properties: { file: { type: "string", pattern: "^[a-z]+$|$" } }, required: ["symbol"] },
+			{ symbol: "Foo", file: "" },
+			{ symbol: "Foo", file: "" },
+		);
 	});
 
 	const intent = { [INTENT_FIELD]: "token" };

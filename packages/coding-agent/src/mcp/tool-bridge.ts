@@ -117,12 +117,26 @@ function normalizeToolArgs(value: unknown): MCPToolArgs {
 	return value as MCPToolArgs;
 }
 
-function isUnusedOptionalPlaceholder(value: unknown): boolean {
-	return (
-		value === undefined ||
-		value === "" ||
-		(typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 0)
-	);
+/**
+ * Whether the property's schema explicitly disallows an empty string:
+ * `minLength > 0`, a `pattern` that rejects `""`, or an `enum` without `""`.
+ * Unconstrained schemas do not reject `""`, so explicitly passed empty
+ * strings are meaningful values and must be forwarded.
+ */
+function schemaRejectsEmptyString(propertySchema: unknown): boolean {
+	if (!isRecord(propertySchema)) return false;
+	if (typeof propertySchema.minLength === "number" && propertySchema.minLength > 0) return true;
+	if (typeof propertySchema.pattern === "string" && propertySchema.pattern !== "" && !new RegExp(propertySchema.pattern).test("")) {
+		return true;
+	}
+	if (Array.isArray(propertySchema.enum)) return !propertySchema.enum.includes("");
+	return false;
+}
+
+function isUnusedOptionalPlaceholder(value: unknown, propertySchema: unknown): boolean {
+	if (value === undefined) return true;
+	if (value === "") return schemaRejectsEmptyString(propertySchema);
+	return (typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 0);
 }
 
 function omitUnusedOptionalArgs(args: MCPToolArgs, inputSchema: MCPToolDefinition["inputSchema"]): MCPToolArgs {
@@ -132,7 +146,7 @@ function omitUnusedOptionalArgs(args: MCPToolArgs, inputSchema: MCPToolDefinitio
 	let cleaned: MCPToolArgs | undefined;
 	const required = new Set(inputSchema.required ?? []);
 	for (const [key, value] of Object.entries(args)) {
-		if (required.has(key) || !Object.hasOwn(properties, key) || !isUnusedOptionalPlaceholder(value)) {
+		if (required.has(key) || !Object.hasOwn(properties, key) || !isUnusedOptionalPlaceholder(value, properties[key])) {
 			continue;
 		}
 		cleaned ??= { ...args };
