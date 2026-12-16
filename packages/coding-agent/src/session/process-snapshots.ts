@@ -28,14 +28,21 @@ export interface ProcessSnapshotHold {
 	readonly release: () => void;
 }
 
-const holds: ProcessSnapshots[] = [];
+/** One outstanding hold's lists, and its number: how many holds had been taken, or raised, when it last was. */
+interface Held extends ProcessSnapshots {
+	number: number;
+}
+
+const holds: Held[] = [];
+/** How many holds have been taken or raised so far, outstanding or not. */
+let taken = 0;
 /** What the process published before the first outstanding hold; published again once the last is released. */
 let unheld: ProcessSnapshots | undefined;
 
 /** Publishes `snapshots` until the returned hold is released (see the module comment for the stacking). */
 export function holdProcessSnapshots(snapshots: ProcessSnapshots): ProcessSnapshotHold {
 	if (holds.length === 0) unheld = { skills: getActiveSkills(), rules: getActiveRules() };
-	const hold: ProcessSnapshots = { ...snapshots };
+	const hold: Held = { ...snapshots, number: ++taken };
 	holds.push(hold);
 	publish();
 	return {
@@ -57,13 +64,27 @@ export function holdProcessSnapshots(snapshots: ProcessSnapshots): ProcessSnapsh
 	};
 }
 
-/** Moves an outstanding hold to the top, as its session refreshed a list last; false for a released hold. */
-function raise(hold: ProcessSnapshots): boolean {
+/**
+ * Moves an outstanding hold to the top with a new number, as its session refreshed a list last, so it counts as newer
+ * than every startup that began before; false for a released hold.
+ */
+function raise(hold: Held): boolean {
 	const index = holds.indexOf(hold);
 	if (index === -1) return false;
 	holds.splice(index, 1);
+	hold.number = ++taken;
 	holds.push(hold);
 	return true;
+}
+
+/** How many holds have been taken or raised so far: a mark to pass to {@link isProcessSnapshotHeldSince}. */
+export function processSnapshotHoldMark(): number {
+	return taken;
+}
+
+/** Whether a hold taken or raised after `mark` ({@link processSnapshotHoldMark}) is still outstanding. */
+export function isProcessSnapshotHeldSince(mark: number): boolean {
+	return (holds.at(-1)?.number ?? 0) > mark;
 }
 
 function publish(released?: ProcessSnapshots): void {
