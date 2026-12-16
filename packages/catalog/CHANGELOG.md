@@ -5,6 +5,7 @@
 ### Added
 
 - Added Sarvam Token Factory as a built-in provider with Sarvam 105B and seven serverless open-weight chat models. Sign in with `/login sarvam` or set `SARVAM_API_KEY` ([#22986](https://github.com/can1357/oh-my-pi/pull/22986) by [@vikashmaddi-sarvam](https://github.com/vikashmaddi-sarvam))
+- Added the Aesoteric provider (`aesoteric`) with live model discovery from `https://api.aesoteric.ai/v1/models`, bundled `DeepSeek-V4.1-Flash-1214-aeso`, and `/login aesoteric` (`AESOTERIC_API_KEY`) ([#22762](https://github.com/can1357/oh-my-pi/pull/22762) by [@vvsotnikov](https://github.com/vvsotnikov)).
 
 ## [19.8.6] - 2026-12-20
 
