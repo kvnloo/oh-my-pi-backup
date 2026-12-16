@@ -6098,7 +6098,9 @@ export function sarvamModelManagerOptions(config?: SimpleProviderConfig): ModelM
 				...model,
 				name: reference ? model.name : toModelName(entry.display_name, model.name),
 				input: modalities ? toInputCapabilities(modalities.input) : model.input,
-				reasoning: reference ? model.reasoning : isRecord(entry.reasoning),
+				// A Sarvam reasoning block marks a reasoning row; otherwise keep the generic
+				// parser's flag (`reasoning: true` / `supports_reasoning: true` from a proxy).
+				reasoning: reference ? model.reasoning : isRecord(entry.reasoning) || model.reasoning === true,
 			};
 			// Seeded ids keep the reviewed KDL ladder; a row the rules do not cover
 			// publishes its own ladder and off switch, so live discovery does not

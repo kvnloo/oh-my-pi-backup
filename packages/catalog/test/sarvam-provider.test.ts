@@ -12,6 +12,7 @@ import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { Effort } from "@oh-my-pi/pi-catalog/effort";
 import { resolveProviderModels } from "@oh-my-pi/pi-catalog/model-manager";
+import { clampThinkingLevelForModel } from "@oh-my-pi/pi-catalog/model-thinking";
 import { resolveModelCacheProviderId } from "@oh-my-pi/pi-catalog/provider-models";
 import { sarvamModelManagerOptions } from "@oh-my-pi/pi-catalog/provider-models/openai-compat";
 import type { FetchImpl, Model, ModelSpec } from "@oh-my-pi/pi-catalog/types";
@@ -172,6 +173,21 @@ describe("Sarvam discovery", () => {
 	test("keeps plain OpenAI rows from a proxy that omits type and access", async () => {
 		const { models } = await discover([{ id: "sarvam-next", object: "model", owned_by: "proxy" }]);
 		expect(models.map(model => model.id)).toEqual(["sarvam-next"]);
+	});
+
+	test("a proxy row's boolean reasoning flag keeps its thinking controls", async () => {
+		const { models } = await discover([
+			{ id: "sarvam-proxy-a", object: "model", owned_by: "proxy", reasoning: true },
+			{ id: "sarvam-proxy-b", object: "model", owned_by: "proxy", supports_reasoning: true },
+			{ id: "sarvam-proxy-c", object: "model", owned_by: "proxy" },
+		]);
+		for (const id of ["sarvam-proxy-a", "sarvam-proxy-b"]) {
+			const model = models.find(candidate => candidate.id === id);
+			expect(model?.reasoning).toBe(true);
+			expect(clampThinkingLevelForModel(model, Effort.High)).toBeDefined();
+		}
+		// A row with no reasoning signal stays a plain chat model.
+		expect(models.find(model => model.id === "sarvam-proxy-c")?.reasoning).toBe(false);
 	});
 
 	test("a seeded id keeps its reviewed KDL ladder over the row's", async () => {
