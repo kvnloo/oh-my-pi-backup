@@ -4,6 +4,7 @@
 
 ### Added
 
+- Added the Aesoteric provider (`aesoteric`) with live model discovery from `https://api.aesoteric.ai/v1/models`, bundled `DeepSeek-V4.1-Flash-1214-aeso`, and `/login aesoteric` (`AESOTERIC_API_KEY`) ([#22762](https://github.com/can1357/oh-my-pi/pull/22762) by [@vvsotnikov](https://github.com/vvsotnikov)).
 - Added Xiaomi MiMo TTS (`mimo-v2.5-tts`) on the `xiaomi-tts` speech API ([#22940](https://github.com/can1357/oh-my-pi/pull/22940) by [@Golden0Voyager](https://github.com/Golden0Voyager))
 
 ## [19.7.0] - 2026-12-15
