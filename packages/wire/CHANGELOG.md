@@ -5,6 +5,7 @@
 ### Added
 
 - `TspMarkdownProps.links`: link schemes the program handles itself, for Tern's `links` feature ([#23683](https://github.com/can1357/oh-my-pi/pull/23683) by [@materemias](https://github.com/materemias))
+- Added `ModelPresetsState` and an optional `SessionState.modelPresets` carrying the session's saved model presets and active one ([#23161](https://github.com/can1357/oh-my-pi/pull/23161) by [@mttzzz](https://github.com/mttzzz))
 
 ## [19.8.0] - 2026-12-17
 
