@@ -11,6 +11,7 @@
 ### Fixed
 
 - `/usage` now shows how far a window past its limit is used (for example, `107% used` in red) instead of `0% free` or `100%`.
+- `queue_update` now announces a queue change made while the session was detached from its agent, such as a queued prompt taken back during a foreground compaction or a queue dropped by `/new`, once the session reconnects, and re-announces the settled queue at that reconnect if it was read meanwhile, so a guest welcomed mid-compaction cannot keep an intermediate list; before, RPC clients and collab guests kept showing the old queue until the next change ([#22993](https://github.com/can1357/oh-my-pi/pull/22993) by [@mttzzz](https://github.com/mttzzz))
 
 ## [19.8.9] - 2026-12-22
 
