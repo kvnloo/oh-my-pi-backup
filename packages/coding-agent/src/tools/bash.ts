@@ -9,7 +9,7 @@ import {
 	formatTimeoutNotice,
 	WALL_TIME_NOTICE_MIN_MS,
 } from "./details/bash";
-import { persistedShellTrace } from "./shell-viz";
+import { liveWireShellTrace, persistedShellTrace } from "./shell-viz";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -1894,8 +1894,9 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 						},
 						onTrace: cfgDisplayShellVisualization.get(this.session.settings)
 							? trace => {
-									liveTrace = (toolSecrets?.transformResult({ content: [], details: trace }, "bash").details ??
+									const shaped = (toolSecrets?.transformResult({ content: [], details: trace }, "bash").details ??
 										trace) as ShellTrace;
+									liveTrace = liveWireShellTrace(shaped);
 									void report(latestText, {
 										output: latestText,
 										async: { state: "running", jobId, type: "bash" },
@@ -2821,7 +2822,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 					onTrace:
 						emitFrame && cfgDisplayShellVisualization.get(this.session.settings)
 							? next => {
-									trace = next;
+									trace = liveWireShellTrace(next);
 									emitFrame();
 								}
 							: undefined,

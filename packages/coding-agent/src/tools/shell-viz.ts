@@ -135,6 +135,36 @@ function historyEventWithoutValues(event: ShellTraceHistoryEvent): ShellTraceHis
 	}
 }
 
+/** Serialized bytes above which a live progress frame stops carrying the trace's expanded values. */
+const LIVE_TRACE_WIRE_BYTES = 256 * 1024;
+
+/**
+ * The snapshot a live progress frame carries on the wire. A trace that still fits goes verbatim so
+ * live views can draw values while the run is going. One that has grown past
+ * {@link LIVE_TRACE_WIRE_BYTES} goes structure-only — the stripped form a persisted card shows —
+ * because every frame re-serializes the whole trace, so a busy loop would otherwise flood RPC
+ * stdout (each frame up to the full trace, every poll) and trip the spool limit. The run binding
+ * survives the spread, so cards keep presenting the run itself; the final result still goes
+ * through {@link persistedShellTrace} whole.
+ */
+export function liveWireShellTrace(trace: ShellTrace): ShellTrace {
+	if (Buffer.byteLength(JSON.stringify(trace)) <= LIVE_TRACE_WIRE_BYTES) return trace;
+	return {
+		...trace,
+		units: trace.units.map(unit =>
+			unit.nodes.some(nodeHasValues) ? { ...unit, nodes: unit.nodes.map(nodeWithoutValues) } : unit,
+		),
+		...(trace.history
+			? {
+					history: trace.history.flatMap(event => {
+						const stripped = historyEventWithoutValues(event);
+						return stripped ? [stripped] : [];
+					}),
+				}
+			: {}),
+	};
+}
+
 /** Python-like Pseudo, all layers enabled, one pane, live, paused, normal speed. */
 export function defaultShellVizPreferences(): ShellVizPreferences {
 	return {
