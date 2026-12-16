@@ -75,6 +75,7 @@
 - In Tern, a question or prompt that arrives while a sheet such as Background jobs is open no longer takes the keys from the sheet: Esc closes the sheet, then the question gets the keys. Previously Esc went to the hidden question and left the sheet open with no way to close it.
 - `maxTokens` set on a `models.yml` custom model or in `modelOverrides` is now sent as-is to OpenAI-compatible endpoints instead of being silently capped at 64000 ([#23190](https://github.com/can1357/oh-my-pi/issues/23190))
 - On Windows, local memory takes a project folder spelled with forward slashes (`C:/repos/app`, as an embedding may create a session) and the same folder spelled with backslashes as one project; they were two scopes over one memory folder, so the consolidation of one overwrote the other's. Windows 8.3 aliases anywhere in a worktree cwd are also expanded before its path is transferred to the primary checkout, so an aliased worktree folder shares the primary folder's scope ([#22999](https://github.com/can1357/oh-my-pi/pull/22999) by [@mttzzz](https://github.com/mttzzz))
+- Re-keying stored local-memory threads retains the session's original cwd, so a repository created later at a synthetic primary-checkout path cannot claim another repository's threads or extracted outputs ([#22999](https://github.com/can1357/oh-my-pi/pull/22999) by [@mttzzz](https://github.com/mttzzz))
 
 ## [19.7.0] - 2026-12-15
 
