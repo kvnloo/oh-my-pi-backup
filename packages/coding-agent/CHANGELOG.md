@@ -5,6 +5,8 @@
 ### Added
 
 - The Fireworks Tier setting now also applies to Fireworks Nexus models that have a Priority lane ([#23851](https://github.com/can1357/oh-my-pi/pull/23851) by [@eggpeat](https://github.com/eggpeat)).
+- A collab `ui-request` that is one step of an `ask` form (`select`, `editor`) carries `formHtml`, the whole form as the agent wrote it (up to 64 KiB), so a guest can show the question with its context ([#23174](https://github.com/can1357/oh-my-pi/pull/23174) by [@mttzzz](https://github.com/mttzzz))
+
 ### Fixed
 
 - `/usage` now shows how far a window past its limit is used (for example, `107% used` in red) instead of `0% free` or `100%`.
