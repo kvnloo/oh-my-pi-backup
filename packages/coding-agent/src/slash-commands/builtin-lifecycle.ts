@@ -9,6 +9,7 @@ import { type CwdRescopeOptions, rescopeSessionToCwd } from "../session/cwd-resc
 import { memoryStatsUnavailableMessage, resolveMemoryBackend } from "../memory-backend";
 import type { InteractiveModeContext } from "../modes/types";
 import { continuesConversation } from "../modes/utils/conversation-position";
+import { feedback } from "../modes/view-model/chrome/status-notice";
 import {
 	COMPACT_MODES,
 	findCompactMode,
@@ -164,6 +165,7 @@ async function handleCompactTui(command: ParsedSlashCommand, runtime: TuiSlashCo
 		ctx.updatePendingMessagesDisplay();
 		ctx.showStatus(
 			`${compactionLabel(parsed.mode, "pending", currentTheme().symbols)} queued for when the agent yields`,
+			feedback.state,
 		);
 		ctx.runYieldCompaction();
 	} else {
@@ -250,6 +252,21 @@ async function requireDirectory(resolved: string, runtime: SlashCommandRuntime):
 	return false;
 }
 
+/**
+ * A path as pasted from a shell or Finder's "Copy as Pathname": one pair of
+ * enclosing quotes goes, and outside Windows (where `\` separates) every
+ * backslash escape (`Mobile\ Documents`, `iCloud\~md\~obsidian`) is the
+ * character it escapes.
+ */
+export function shellPathArg(arg: string): string {
+	const trimmed = arg.trim();
+	const quote = trimmed[0];
+	if ((quote === '"' || quote === "'") && trimmed.length > 1 && trimmed.endsWith(quote)) {
+		return trimmed.slice(1, -1);
+	}
+	return process.platform === "win32" ? trimmed : trimmed.replace(/\\(.)/g, "$1");
+}
+
 /** `/add-dir` and `/remove-dir`: change the session's additional workspace directories and refresh the prompt. */
 function workspaceDirectoryHandler(verb: "add" | "remove"): SlashCommandSpec["handle"] {
 	const add = verb === "add";
@@ -262,7 +279,7 @@ function workspaceDirectoryHandler(verb: "add" | "remove"): SlashCommandSpec["ha
 				runtime,
 			);
 		}
-		const resolved = resolveToCwd(command.args, runtime.cwd);
+		const resolved = resolveToCwd(shellPathArg(command.args), runtime.cwd);
 		if (add) {
 			const missing = await requireDirectory(resolved, runtime);
 			if (missing) return missing;
@@ -281,7 +298,7 @@ function workspaceDirectoryHandler(verb: "add" | "remove"): SlashCommandSpec["ha
 			await runtime.output(add ? `Already in the workspace: ${resolved}` : `Not a workspace directory: ${resolved}`);
 			return;
 		}
-		await session.refreshBaseSystemPrompt();
+		await session.proposeHeadRefresh();
 		await runtime.output(formatWorkspaceDirectories(runtime, `${add ? "Added" : "Removed"} ${changed}.`));
 	};
 }
@@ -401,7 +418,7 @@ async function handleMemory(command: ParsedSlashCommand, runtime: SlashCommandRu
 		case "clear":
 		case "reset":
 			await backend.clear(agentDir, cwd, session);
-			await session.refreshBaseSystemPrompt();
+			await session.forceHeadFold();
 			await runtime.output("Memory cleared.");
 			return;
 		case "enqueue":
@@ -430,6 +447,36 @@ async function handleMemory(command: ParsedSlashCommand, runtime: SlashCommandRu
 		default:
 			return usage("Usage: /memory <view|stats|diagnose|clear|reset|enqueue|rebuild|queue|sync>", runtime);
 	}
+}
+
+/**
+ * `/refresh [tree]`. A main session first runs the host's plugin reload (plugin roots, task agents,
+ * file commands, TUI MCP servers); a subagent reloads only its own skills and commands. `tree` then
+ * refreshes every live subagent below the session.
+ */
+async function handleRefresh(command: ParsedSlashCommand, runtime: SlashCommandRuntime): Promise<SlashCommandResult> {
+	const mode = command.args.trim().toLowerCase();
+	if (mode !== "" && mode !== "tree") return usage("Usage: /refresh [tree]", runtime);
+	const { session } = runtime;
+	const changed =
+		session.agentKind === "main"
+			? await session.foldHead(() => runtime.reloadPlugins())
+			: await session.refreshContext();
+	const lines = [
+		changed
+			? "Applied the held context changes. The next request rewrites the cached prompt (one cache break)."
+			: "Nothing to apply; the model already has the current context.",
+	];
+	if (mode === "tree") {
+		const tree = await session.refreshSubagents();
+		const failed = tree.failed.length > 0 ? `; failed: ${tree.failed.join(", ")}` : "";
+		lines.push(
+			tree.refreshed + tree.failed.length === 0
+				? "No live subagents to refresh."
+				: `Refreshed ${tree.refreshed} subagent${tree.refreshed === 1 ? "" : "s"} (${tree.changed} changed)${failed}.`,
+		);
+	}
+	await runtime.output(lines.join("\n"));
 }
 
 /** `/rename [title]` in ACP mode: set the typed title, or generate one (in the background when the host supports it). */
@@ -552,6 +599,17 @@ export const BUILTIN_LIFECYCLE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> =
 		},
 		handle: handleCompact,
 		handleTui: handleCompactTui,
+	},
+	{
+		name: "refresh",
+		icon: "restart",
+		description:
+			"Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; breaks the prompt cache once",
+		acpDescription: "Reload context sources and apply them now",
+		subcommands: subcommands({ tree: "Also refresh every live subagent below this session" }),
+		acpInputHint: "[tree]",
+		allowArgs: true,
+		handle: handleRefresh,
 	},
 	{
 		name: "shake",
@@ -757,15 +815,16 @@ export const BUILTIN_LIFECYCLE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> =
 		allowArgs: true,
 		handle: handleRename,
 		handleTui: clearThen(async (ctx, command) => {
-			const { session, sessionManager } = ctx;
+			const session = ctx.commandSession();
+			if (!session) return;
+			const { sessionManager } = session;
 			const sessionId = sessionManager.getSessionId();
 			// `renameTitle` resolves undefined for a generated title an interrupt cancelled.
 			const generation = session.renameTitle(command.args.trim());
 			const titleRevision = sessionManager.titleRevision;
 			const title = await generation;
 			if (
-				ctx.session !== session ||
-				ctx.sessionManager !== sessionManager ||
+				ctx.viewSession !== session ||
 				sessionManager.getSessionId() !== sessionId ||
 				sessionManager.titleRevision !== titleRevision ||
 				title === undefined
