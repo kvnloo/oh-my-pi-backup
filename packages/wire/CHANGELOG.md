@@ -5,6 +5,7 @@
 ### Added
 
 - `TspMarkdownProps.links`: link schemes the program handles itself, for Tern's `links` feature ([#23683](https://github.com/can1357/oh-my-pi/pull/23683) by [@materemias](https://github.com/materemias))
+- The `select` and `editor` forms of collab `ui-request` gain an optional `formHtml` ([#23174](https://github.com/can1357/oh-my-pi/pull/23174) by [@mttzzz](https://github.com/mttzzz))
 
 ## [19.8.0] - 2026-12-17
 
