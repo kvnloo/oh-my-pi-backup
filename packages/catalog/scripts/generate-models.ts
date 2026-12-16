@@ -100,6 +100,7 @@ const CREDENTIAL_SCOPED_PROVIDERS = new Set([
 	"modal",
 	"refuseless",
 	"verda",
+	"hopscotch",
 ]);
 /**
  * Providers whose authored seed is the complete documented fallback

@@ -15,6 +15,7 @@
 - Long sessions spend less time saving messages between tool calls ([#22680](https://github.com/can1357/oh-my-pi/pull/22680) by [@itskaism](https://github.com/itskaism)).
 - Long sessions spend less time finding the last compaction during turn checks and prompt-cache bridge estimates ([#23024](https://github.com/can1357/oh-my-pi/pull/23024) by [@itskaism](https://github.com/itskaism)).
 - Stdio MCP servers are now shared across concurrent omp sessions by default, including handshake-era servers, so sessions reuse one process instead of starting one per session.
+- `omp --help` lists `HOPSCOTCH_API_KEY` for the Hopscotch provider ([#23168](https://github.com/can1357/oh-my-pi/pull/23168) by [@robpalumbowow](https://github.com/robpalumbowow))
 
 ### Fixed
 
