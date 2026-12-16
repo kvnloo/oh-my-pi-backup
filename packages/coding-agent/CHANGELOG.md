@@ -33,8 +33,7 @@
 - `/reload tree` also reloads every live subagent below the current session, and `/reload` works in a subagent's view.
 - The `/reload` completion shows whether context changes are held for the warm prompt cache.
 - `providers.antigravity-cli.conversationSweep: false` (config file only) keeps Antigravity CLI conversations that omp otherwise deletes after 14 idle days.
-- Added `stt.keepLoaded` (off by default): keeps the local dictation model loaded in the shared speech worker instead of stopping it 15 minutes after the last dictation, so the first dictation after a pause starts at once; with `stt.enabled`, a session loads the dictation model as it starts and again when its daemon connection returns (a newer build replaces an idle kept worker), only when its files and engine runtime are already installed (never a background download or install), and the worker frees a model that nothing used for 15 minutes once another model is in use ([#23166](https://github.com/can1357/oh-my-pi/pull/23166) by [@mttzzz](https://github.com/mttzzz))
-- A fresh TUI session with `stt.keepLoaded` now warms its configured `modelRoles.dictation` once startup background discovery lists it, instead of loading the default `fluid-speech-pro` because the catalog did not list the configured model yet ([#23166](https://github.com/can1357/oh-my-pi/pull/23166) by [@mttzzz](https://github.com/mttzzz))
+- Added `stt.keepLoaded` (off by default), which keeps the local dictation model loaded between dictations and warms the configured local model when a session starts, so the first dictation after a pause is ready at once ([#23166](https://github.com/can1357/oh-my-pi/pull/23166) by [@mttzzz](https://github.com/mttzzz))
 
 ### Fixed
 
