@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Disabled credential tombstones returned by `AuthStorage.credentials.listDisabled()` now include the credential's token-free `identityKey` and honor the broker client's account-pool visibility ([#23164](https://github.com/can1357/oh-my-pi/pull/23164) by [@mttzzz](https://github.com/mttzzz))
+
 ## [19.7.1] - 2026-12-17
 
 ### Added
@@ -9,10 +13,6 @@
 - Added the `xiaomi-tts` speech API for Xiaomi MiMo text-to-speech ([#22940](https://github.com/can1357/oh-my-pi/pull/22940) by [@Golden0Voyager](https://github.com/Golden0Voyager)).
 - Antigravity CLI now checks daily for saved conversations that have been idle for 14 days and deletes them. To disable this cleanup, call `configureAgyConversationSweep(false)` from `providers/antigravity-cli/conversation-store`.
 - Managed `agy` updates now free disk space by removing downloaded releases older than the previous version.
-- Disabled credential tombstones returned by `AuthStorage.credentials.listDisabled()` now include the credential's token-free `identityKey` ([#23164](https://github.com/can1357/oh-my-pi/pull/23164) by [@mttzzz](https://github.com/mttzzz))
-- Added the `xiaomi-tts` speech API for Xiaomi MiMo TTS ([#22940](https://github.com/can1357/oh-my-pi/pull/22940) by [@Golden0Voyager](https://github.com/Golden0Voyager))
-- Antigravity CLI deletes its saved conversations once they have been idle for 14 days, checking once a day; `configureAgyConversationSweep(false)` from `providers/antigravity-cli/conversation-store` turns this off
-- Updating the managed `agy` binary deletes downloaded releases older than the previous one
 
 ### Fixed
 

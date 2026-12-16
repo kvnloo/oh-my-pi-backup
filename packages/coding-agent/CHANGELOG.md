@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `omp usage accounts --json` now lists every stored credential with its `credentialId`, type, identity fields, a controlled disabled reason code and `blockedUntilMs` while blocked, so scripts and host apps can target accounts without reading tokens ([#18805](https://github.com/can1357/oh-my-pi/issues/18805), [#23164](https://github.com/can1357/oh-my-pi/pull/23164) by [@mttzzz](https://github.com/mttzzz))
+
 ## [19.7.1] - 2026-12-17
 
 ### Breaking Changes
@@ -22,12 +26,6 @@
 ### Changed
 
 - `/refresh` is now `/reload`, with `/refresh` retained as an alias. Reload updates system prompt files (including those supplied on the command line), skills, task agents, custom commands, plugins, and TUI MCP servers. It also updates skills and custom commands in print mode. Run `/reload` from a subagent's view, or use `/reload tree` to include all live descendant subagents. The completion message tells you when context changes are held back to preserve the prompt cache.
-- RPC tool-approval `select` requests now carry the gated call's `toolCallId` (plus `parentToolCallId` for calls made from eval or a `bash` tool command), so hosts can show each prompt on the tool call it gates ([#22870](https://github.com/can1357/oh-my-pi/pull/22870) by [@pasquale95](https://github.com/pasquale95))
-- `omp usage accounts --json` now lists every stored credential with its `credentialId`, type, identity fields, disabled cause and `blockedUntilMs` while blocked, so scripts and host apps can target accounts without reading tokens ([#18805](https://github.com/can1357/oh-my-pi/issues/18805), [#23164](https://github.com/can1357/oh-my-pi/pull/23164) by [@mttzzz](https://github.com/mttzzz))
-- `tts` and cloud speech vocalization accept `xiaomi-tts` models, such as Xiaomi MiMo TTS ([#22940](https://github.com/can1357/oh-my-pi/pull/22940) by [@Golden0Voyager](https://github.com/Golden0Voyager))
-- `/reload tree` also reloads every live subagent below the current session, and `/reload` works in a subagent's view.
-- The `/reload` completion shows whether context changes are held for the warm prompt cache.
-- `providers.antigravity-cli.conversationSweep: false` (config file only) keeps Antigravity CLI conversations that omp otherwise deletes after 14 idle days.
 
 ### Fixed
 
