@@ -382,6 +382,45 @@ describe("offline session lease enrollment outcomes", () => {
 		});
 	});
 
+	const drops: { name: string; step: ClaimStep }[] = [
+		{ name: "before a later claim was sent", step: lostBeforeSubmit },
+		{
+			name: "right after a later grant",
+			step: { reply: { kind: "result", value: true }, recorded: true, drop: true },
+		},
+	];
+
+	for (const { name, step } of drops) {
+		it(`enrolls again the claims of a pass whose connection dropped ${name}`, async () => {
+			await scenario(async s => {
+				const first = managedSession(s, "first");
+				const second = managedSession(s, "second");
+				try {
+					first.append(line(1));
+					let replies = 0;
+					s.broker.rule = k => (k === second.key && replies++ === 0 ? step : "own");
+					s.broker.online = true;
+					s.tick();
+					// The broker granted the first claim, then dropped it with the connection.
+					expect(s.broker.claimsOf(first.key)).toBe(1);
+					expect(s.broker.ownedByUs(first.key)).toBe(false);
+					expect(() => first.lease.assertHeld()).toThrow();
+					s.tick(2_000);
+					expect(s.broker.claimsOf(first.key)).toBe(2);
+					expect(s.broker.ownedByUs(first.key)).toBe(true);
+					expect(s.broker.ownedByUs(second.key)).toBe(true);
+					first.lease.assertHeld();
+					second.lease.assertHeld();
+					first.append(line(2));
+					expect(first.read()).toBe(line(1) + line(2));
+				} finally {
+					await second.close();
+					await first.close();
+				}
+			});
+		});
+	}
+
 	it("backs off each unavailable endpoint on its own bounded schedule", async () => {
 		await scenario(async s => {
 			const a = s.broker;

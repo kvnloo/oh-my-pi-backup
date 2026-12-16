@@ -188,37 +188,57 @@ function enrollOffline(pending: PendingEndpoint, current?: LeaseTransport): void
 		retire(client);
 		return;
 	}
+	const granted: HeldLease[] = [];
+	let answered = false;
+	let lost: Error | undefined;
 	for (const lease of pending.leases) {
 		try {
-			const granted = request(client, {
+			const reply = request(client, {
 				method: "claim",
 				params: { profile: lease.profile, key: lease.key, session: lease.session },
 			});
-			if (granted === null) return;
-			if (granted !== true) throw new Error(`Another writer holds ${lease.key}; cannot enroll an offline session`);
+			if (reply === null) break;
+			if (reply !== true) throw new Error(`Another writer holds ${lease.key}; cannot enroll an offline session`);
 			lease.client = client;
 			clearFailure(lease);
+			granted.push(lease);
 		} catch (error) {
 			if (error instanceof LostLeaseRequest) {
 				if (error.claimSubmitted && !lease.error) failEnrollment(lease, error);
-				backOff(pending);
-				logger.warn("Lost the daemon connection while enrolling an offline session lease", {
-					error: error.message,
-					retryInMs: pending.delay,
-				});
-				return;
+				lost = error;
+				break;
 			}
 			failEnrollment(lease, error);
+			stopWatching(lease);
 		}
-		pending.delay = 0;
-		pending.retryAt = 0;
-		stopWatching(lease);
-		// A definitive reply still stands if its connection closed immediately afterward.
+		answered = true;
+		// Only a refusal outlives a connection that closed right after the reply.
 		if (client.lost) {
+			lost = new Error("Session lease daemon connection was lost");
 			retire(client);
-			return;
+			break;
 		}
 	}
+	if (!lost) {
+		if (answered) {
+			pending.delay = 0;
+			pending.retryAt = 0;
+		}
+		for (const lease of granted) stopWatching(lease);
+		return;
+	}
+	// The broker dropped this pass's grants with the connection, and another writer may now hold
+	// them. No write has used them yet. Fence each one until the broker grants it again.
+	for (const lease of granted) {
+		lease.client = undefined;
+		failEnrollment(lease, lost);
+	}
+	if (!pending.leases.size) return;
+	backOff(pending);
+	logger.warn("Lost the daemon connection while enrolling an offline session lease", {
+		error: lost.message,
+		retryInMs: pending.delay,
+	});
 }
 
 function watchOffline(lease: HeldLease, target: LeaseTarget): void {
