@@ -145,16 +145,25 @@ export async function ensureMentalModels(
 	bankId: string,
 	seeds: MentalModelSeed[],
 	debug: boolean,
+	/**
+	 * Pre-fetched existing models. The first-turn load path passes the
+	 * `detail=content` listing it needs for the rendered block anyway, so the
+	 * seed check rides on it instead of paying an extra metadata round trip
+	 * inside the first-turn deadline (#22544). When omitted, a metadata list
+	 * is fetched here (e.g. the explicit `/memory mm seed` entry point).
+	 */
+	existing?: MentalModelSummary[],
 ): Promise<void> {
 	if (seeds.length === 0) return;
 
-	let existing: MentalModelSummary[];
-	try {
-		const list = await client.listMentalModels(bankId, { detail: "metadata" });
-		existing = list.items ?? [];
-	} catch (err) {
-		logger.debug("Hindsight: ensureMentalModels list failed", { bankId, error: String(err) });
-		return;
+	if (existing === undefined) {
+		try {
+			const list = await client.listMentalModels(bankId, { detail: "metadata" });
+			existing = list.items ?? [];
+		} catch (err) {
+			logger.debug("Hindsight: ensureMentalModels list failed", { bankId, error: String(err) });
+			return;
+		}
 	}
 
 	for (const seed of seeds) {
@@ -202,6 +211,28 @@ export const MENTAL_MODEL_RENDER_BUDGET_CHARS_DEFAULT = 16_000;
 export type MentalModelsBlockLoadResult = { ok: true; block: string | undefined } | { ok: false };
 
 /**
+ * Filter/sort/render a pre-fetched mental-model listing into the
+ * `<mental_models>` block result. Split out of `tryLoadMentalModelsBlock` so
+ * a caller that already holds a `detail=content` listing (the auto-seed path
+ * reuses it for the seed check, #22544) can render without a second list
+ * round trip.
+ */
+export function buildMentalModelsBlockFromItems(
+	items: readonly MentalModelSummary[],
+	budgetChars: number = MENTAL_MODEL_RENDER_BUDGET_CHARS_DEFAULT,
+	visibleTags?: readonly string[],
+): MentalModelsBlockLoadResult {
+	const models = items.filter(
+		m => modelVisibleForTags(m, visibleTags) && typeof m.content === "string" && m.content.trim().length > 0,
+	);
+	if (models.length === 0) return { ok: true, block: undefined };
+
+	models.sort((a, b) => a.name.localeCompare(b.name));
+	const block = renderMentalModelsBlock(models, budgetChars);
+	return { ok: true, block: block || undefined };
+}
+
+/**
  * Pull the current mental-model snapshot while preserving whether the server
  * request failed. Boundary reloads use this distinction to retain a previously
  * rendered snapshot when Hindsight is unavailable.
@@ -219,15 +250,7 @@ export async function tryLoadMentalModelsBlock(
 		logger.debug("Hindsight: loadMentalModelsBlock list failed", { bankId, error: String(err) });
 		return { ok: false };
 	}
-
-	const models = (response.items ?? []).filter(
-		m => modelVisibleForTags(m, visibleTags) && typeof m.content === "string" && m.content.trim().length > 0,
-	);
-	if (models.length === 0) return { ok: true, block: undefined };
-
-	models.sort((a, b) => a.name.localeCompare(b.name));
-	const block = renderMentalModelsBlock(models, budgetChars);
-	return { ok: true, block: block || undefined };
+	return buildMentalModelsBlockFromItems(response.items ?? [], budgetChars, visibleTags);
 }
 
 /**

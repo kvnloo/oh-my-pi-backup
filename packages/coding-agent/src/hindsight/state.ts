@@ -6,7 +6,7 @@ import { findPersistedRecall, persistRecall } from "../memory-backend/recall-ent
 import type { MemoryPromptPreparation } from "../memory-backend/types";
 import type { AgentSession } from "../session/agent-session";
 import { type BankScope, ensureBankExists, type HindsightBankSet } from "./bank";
-import type { HindsightClientApi } from "./client";
+import type { HindsightClientApi, MentalModelSummary } from "./client";
 import type { HindsightConfig } from "./config";
 import {
 	composeRecallQuery,
@@ -18,6 +18,7 @@ import {
 	truncateRecallQuery,
 } from "./content";
 import {
+	buildMentalModelsBlockFromItems,
 	ensureMentalModels,
 	MENTAL_MODEL_FIRST_TURN_DEADLINE_MS,
 	resolveSeedsForScope,
@@ -709,14 +710,33 @@ export class HindsightSessionState implements HindsightSessionStateApi {
 			// read-only: we surface whatever models the operator has curated on the
 			// bank, but we do NOT POST to create new ones unless they explicitly
 			// asked. `/memory mm seed` remains the explicit-write entry point.
+			//
+			// The seed check and the rendered block share ONE `detail=content`
+			// listing (`seedAlreadyExists` only reads `id`/`tags`, both present on
+			// content items), so the metadata round trip is off the first-turn
+			// deadline's critical path (#22544). Seeds created during this pass
+			// have empty content until reflect finishes, so they would not appear
+			// in this load's block either way.
+			let preloadedItems: MentalModelSummary[] | undefined;
 			if (this.config.mentalModelAutoSeed) {
 				const seeds = resolveSeedsForScope(scope, this.config.scoping, this.config.mentalModelMaxTokens);
 				if (seeds.length > 0) {
-					await ensureMentalModels(this.client, this.bankId, seeds, this.config.debug);
+					try {
+						const list = await this.client.listMentalModels(this.bankId, { detail: "content" });
+						preloadedItems = list.items ?? [];
+					} catch (err) {
+						logger.debug("Hindsight: first-turn mental-model list failed", {
+							bankId: this.bankId,
+							error: String(err),
+						});
+					}
+					if (preloadedItems) {
+						await ensureMentalModels(this.client, this.bankId, seeds, this.config.debug, preloadedItems);
+					}
 				}
 			}
 
-			await this.#loadAndPublishMentalModels(generation, previousSnippet, "MM load");
+			await this.#loadAndPublishMentalModels(generation, previousSnippet, "MM load", preloadedItems);
 		})();
 		await this.#settleMentalModelsLoadWithinDeadline(bootstrap, generation, previousSnippet);
 	}
@@ -768,13 +788,16 @@ export class HindsightSessionState implements HindsightSessionStateApi {
 		generation: number,
 		previousSnippet: string | undefined,
 		reason: "MM load" | "MM reload" | "MM transcript reload",
+		preloadedItems?: MentalModelSummary[],
 	): Promise<void> {
-		const result = await tryLoadMentalModelsBlock(
-			this.client,
-			this.bankId,
-			this.config.mentalModelMaxRenderChars,
-			this.recallTags,
-		);
+		const result = preloadedItems
+			? buildMentalModelsBlockFromItems(preloadedItems, this.config.mentalModelMaxRenderChars, this.recallTags)
+			: await tryLoadMentalModelsBlock(
+					this.client,
+					this.bankId,
+					this.config.mentalModelMaxRenderChars,
+					this.recallTags,
+				);
 		if (generation !== this.#mentalModelsLoadGeneration) return;
 		if (!result.ok) {
 			this.mentalModelsLoadedAt = Date.now();

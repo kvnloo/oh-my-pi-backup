@@ -98,6 +98,24 @@ describe("ensureMentalModels", () => {
 		await ensureMentalModels(api, bank, [{ id: "x", name: "X", sourceQuery: "q", tags: [] }], false);
 		expect(created).toEqual([]);
 	});
+
+	it("skips the list round trip when a pre-fetched listing is passed (#22544)", async () => {
+		let listCalls = 0;
+		const existing = mental("user-preferences", "Preferences body");
+		const api = {
+			async listMentalModels() {
+				listCalls++;
+				return { items: [existing] };
+			},
+			async createMentalModel() {
+				throw new Error("must not create");
+			},
+		} as unknown as HindsightApi;
+		// The seed exists in the pre-fetched `detail=content` listing: no list
+		// call, no create, even though the mock's own list would also return it.
+		await ensureMentalModels(api, bank, [{ id: "user-preferences", name: "User preferences", sourceQuery: "q", tags: [] }], false, [existing]);
+		expect(listCalls).toBe(0);
+	});
 });
 
 describe("renderMentalModelsBlock", () => {
