@@ -2,9 +2,11 @@
 
 ## [Unreleased]
 
-## [19.7.1] - 2026-12-17
+### Added
 
-- Fixed the browser relay cursor lagging behind drags and still reading "Dragging" after a cancelled drag ([#22967](https://github.com/can1357/oh-my-pi/pull/22967) by [@will-bogusz](https://github.com/will-bogusz))
+- Added `stt.keepLoaded` (off by default), which keeps the local dictation model loaded between dictations and warms the configured local model when a session starts, so the first dictation after a pause is ready at once ([#23166](https://github.com/can1357/oh-my-pi/pull/23166) by [@mttzzz](https://github.com/mttzzz))
+
+## [19.7.1] - 2026-12-17
 
 ### Breaking Changes
 
@@ -24,16 +26,6 @@
 ### Changed
 
 - `/refresh` is now `/reload`, with `/refresh` retained as an alias. Reload updates system prompt files (including those supplied on the command line), skills, task agents, custom commands, plugins, and TUI MCP servers. It also updates skills and custom commands in print mode. Run `/reload` from a subagent's view, or use `/reload tree` to include all live descendant subagents. The completion message tells you when context changes are held back to preserve the prompt cache.
-- `/refresh` is now `/reload`; `/refresh` still works as an alias.
-
-### Added
-
-- RPC tool-approval `select` requests now carry the gated call's `toolCallId` (plus `parentToolCallId` for calls made from eval or a `bash` tool command), so hosts can show each prompt on the tool call it gates ([#22870](https://github.com/can1357/oh-my-pi/pull/22870) by [@pasquale95](https://github.com/pasquale95))
-- `tts` and cloud speech vocalization accept `xiaomi-tts` models, such as Xiaomi MiMo TTS ([#22940](https://github.com/can1357/oh-my-pi/pull/22940) by [@Golden0Voyager](https://github.com/Golden0Voyager))
-- `/reload tree` also reloads every live subagent below the current session, and `/reload` works in a subagent's view.
-- The `/reload` completion shows whether context changes are held for the warm prompt cache.
-- `providers.antigravity-cli.conversationSweep: false` (config file only) keeps Antigravity CLI conversations that omp otherwise deletes after 14 idle days.
-- Added `stt.keepLoaded` (off by default), which keeps the local dictation model loaded between dictations and warms the configured local model when a session starts, so the first dictation after a pause is ready at once ([#23166](https://github.com/can1357/oh-my-pi/pull/23166) by [@mttzzz](https://github.com/mttzzz))
 
 ### Fixed
 
