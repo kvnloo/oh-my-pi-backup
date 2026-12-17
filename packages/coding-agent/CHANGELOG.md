@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The browser relay no longer brings Chrome (or Brave) in front of your app when omp brings a tab forward (`Page.bringToFront`, `Target.activateTarget`): the tab is selected in its window without focusing it.
+
 ## [19.7.1] - 2026-12-17
 
 ### Breaking Changes
