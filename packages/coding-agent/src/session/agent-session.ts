@@ -1716,6 +1716,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 */
 	#promptSetupAbortController: AbortController | undefined;
 	/**
+	 * The in-flight direct prompt's setup, admitted before disposal began. A session
+	 * close during turn setup waits (bounded) for it instead of silently dropping a
+	 * prompt it already acknowledged: the setup runs to a settled turn and the
+	 * transcript records the prompt (interrupted like any turn a close cuts off)
+	 * rather than vanishing with no session file.
+	 */
+	#admittedDirectSetup: { generation: number; promise: Promise<void>; resolve: () => void } | undefined;
+	/**
 	 * Deferred UI/RPC MCP discovery still in flight (see `sdk.ts`). A turn waits on it,
 	 * bounded, so its system prompt already carries the MCP routes and instructions;
 	 * otherwise the prompt changes on the next turn and the provider prompt cache misses.
@@ -8761,6 +8769,26 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 	async #doDispose(options: AgentSessionDisposeOptions = {}): Promise<void> {
 		this.beginDispose();
+		// A direct prompt admitted before the close (e.g. an RPC `prompt` acked, then
+		// stdin closed during turn setup) must not be silently dropped: wait, bounded,
+		// for its setup to run to a settled turn so the transcript records the prompt —
+		// interrupted like any turn a close cuts off — and a brand-new session still
+		// leaves a file. A setup that never settles (a parked extension hook) cannot
+		// hold the exit past the deadline: its setup controller is aborted and disposal
+		// proceeds, dropping the prompt exactly as before.
+		if (this.#admittedDirectSetup) {
+			const admitted = this.#admittedDirectSetup;
+			try {
+				await withTimeout(
+					admitted.promise,
+					options.drainTimeoutMs ?? POST_PROMPT_DRAIN_TIMEOUT_MS,
+					"Timed out waiting for the admitted prompt's turn setup during dispose",
+				);
+			} catch (error) {
+				logger.warn("Admitted prompt still settling at dispose deadline", { error: String(error) });
+				this.#promptSetupAbortController?.abort(options.reason);
+			}
+		}
 		// Stop cache warming before the drain windows below: an armed tick firing
 		// mid-dispose would issue a paid warm request and persist usage into the
 		// closing session writer.
@@ -11919,10 +11947,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	): Promise<QueuedMessagePreparation & { toolCommandDelivery: ToolCommandPromptDelivery }> {
 		const sessionGeneration = this.#sessionGeneration;
 		const alreadyDisposing = this.#isDisposed && origin === "direct";
+		// A direct prompt whose setup was admitted before disposal began may keep
+		// running to a settled turn across the close (see #admittedDirectSetup); the
+		// waiting dispose — not the dropped prompt — owns the outcome then.
+		const admittedBeforeDispose =
+			origin === "direct" && this.#admittedDirectSetup?.generation === generation;
 		const isCurrent = () =>
 			this.#promptGeneration === generation &&
 			this.#sessionGeneration === sessionGeneration &&
-			(!this.#isDisposed || alreadyDisposing) &&
+			(!this.#isDisposed || alreadyDisposing || admittedBeforeDispose) &&
 			!signal?.aborted;
 		const cancelled = { toolCommandDelivery: { catalog: false, routes: false }, commit: () => undefined };
 		// Memory recall searches what the user typed; a skill prompt's text is mostly the injected skill body.
@@ -12055,6 +12088,17 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#promptSequence++;
 		const setupAbort = new AbortController();
 		this.#promptSetupAbortController = setupAbort;
+		// Register this direct prompt's setup so a session close during turn setup can
+		// wait for it (see #admittedDirectSetup) instead of dropping the prompt it
+		// already acknowledged; cleared once the prompt settles dispatched or dropped.
+		let admittedResolve: () => void = () => {};
+		const admittedSetup = this.#admittedDirectSetup = {
+			generation,
+			promise: new Promise<void>(resolve => {
+				admittedResolve = resolve;
+			}),
+			resolve: () => admittedResolve(),
+		};
 		try {
 			options?.onPromptAdmitted?.();
 			await this.#recovery.maybeRestoreRetryFallbackPrimary(setupAbort.signal);
@@ -12377,6 +12421,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			// after this frame returns; its wake re-checks parked steers
 			// against zero.
 			this.#endInFlight(inFlightEpoch);
+			if (this.#admittedDirectSetup === admittedSetup) {
+				admittedSetup.resolve();
+				this.#admittedDirectSetup = undefined;
+			}
 			if (this.#promptSetupAbortController === setupAbort) this.#promptSetupAbortController = undefined;
 		}
 	}
