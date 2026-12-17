@@ -18,6 +18,7 @@
  *   an array index when the current value is an array
  *   (`agent://Parent.Child/reports/0/data`)
  */
+import { readdirSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
@@ -396,7 +397,7 @@ export class AgentProtocolHandler implements ProtocolHandler {
 		const ref = registry.get(outputId);
 		if (ref && isTranscriptRefInScope(ref, root, storage) && isSuperseded(registry, outputId)) return null;
 		if (dirs.length === 0) return null;
-		const foundPath = (await this.#findOutput(dirs, outputId)).foundPath;
+		const foundPath = this.#findOutput(dirs, outputId).foundPath;
 		return foundPath && !(await isBlankFile(foundPath)) ? foundPath : null;
 	}
 
@@ -587,7 +588,7 @@ export class AgentProtocolHandler implements ProtocolHandler {
 	async #resolveOutput(url: InternalUrl, target: OutputTarget): Promise<InternalResource> {
 		const { outputId, dirs, registry } = target;
 		const extraction = target.segments.length > 0;
-		const scan = dirs.length > 0 ? await this.#findOutput(dirs, outputId) : undefined;
+		const scan = dirs.length > 0 ? this.#findOutput(dirs, outputId) : undefined;
 		const { root, storage } = target;
 		const candidate = registry?.get(outputId);
 		const ref =
@@ -784,15 +785,20 @@ export class AgentProtocolHandler implements ProtocolHandler {
 	 * Scan every registered artifacts dir (in priority order) for `<id>.md`.
 	 * Returns the resolved path and its same-dir `.json` sidecar, plus the set
 	 * of available ids gathered from the scanned dirs for the not-found message.
+	 *
+	 * The listings are synchronous on purpose. There is a dir for each
+	 * registered agent, thousands in a large session tree, and most do not
+	 * exist; an awaited listing costs an event-loop turn each, which in a busy
+	 * process took minutes for one read. Listed in place they take milliseconds.
 	 */
-	async #findOutput(dirs: string[], id: string): Promise<OutputScan> {
+	#findOutput(dirs: string[], id: string): OutputScan {
 		const byId = new Map<string, string>();
 		const jsonById = new Map<string, string>();
 		let anyDirExists = false;
 		for (const dir of dirs) {
 			let files: string[];
 			try {
-				files = await fs.readdir(dir);
+				files = readdirSync(dir);
 			} catch (err) {
 				if (isEnoent(err)) continue;
 				throw err;
@@ -821,12 +827,13 @@ export class AgentProtocolHandler implements ProtocolHandler {
 		return { foundPath, jsonPath, anyDirExists, availableIds };
 	}
 
+	/** Ids with a published output, listed in place for the reason {@link #findOutput} gives. */
 	async complete(): Promise<UrlCompletion[]> {
 		const ids = new Set<string>();
 		for (const dir of artifactsDirsFromRegistry()) {
 			let files: string[];
 			try {
-				files = await fs.readdir(dir);
+				files = readdirSync(dir);
 			} catch (err) {
 				if (isEnoent(err)) continue;
 				throw err;

@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- Fixed `agent://` and `history://` reads, messages to a parked agent and subagent starts waiting minutes in a session with thousands of subagent transcripts: the roster rescan after a subagent ends awaits filesystem calls only for transcripts it registers, lists directories and agent outputs in place, yields by time, and reads the root transcript for Vibe spawn records only past what it read before ([#23315](https://github.com/can1357/oh-my-pi/pull/23315) by [@sjawhar](https://github.com/sjawhar)).
 - Fixed Spotlight collapsing a file the agent wrote (a heredoc, `eval` code, an `edit`) as already seen when the agent later reads or prints it.
 
 ## [19.7.1] - 2026-12-17

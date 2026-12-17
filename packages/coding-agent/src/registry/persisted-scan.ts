@@ -18,7 +18,7 @@ import {
 import { isSubSessionTranscriptName } from "../session/sub-sessions";
 import { loadBundledAgents } from "../task/agents";
 import { isReadOnlyAgent } from "../task/read-only-policy";
-import { persistedVibeChildIds } from "../vibe/lifecycle";
+import { isVibeChildIdForm, persistedVibeChildIds, VIBE_LIFECYCLE_CUSTOM_TYPE } from "../vibe/lifecycle";
 import {
 	agentTranscriptStorage,
 	type AgentHistorySummary,
@@ -32,6 +32,8 @@ import { getAgentTombstonePath } from "./agent-tombstone";
 
 /** Maximum prefix entries inspected for task metadata. */
 const MAX_METADATA_LINES = 64;
+/** Longest a roster scan runs between two yields to the event loop: one frame. */
+const SCAN_YIELD_MS = 16;
 /**
  * Upper bound on records scanned to compute an advisor transcript's Hub metrics.
  * Well above any healthy advisor file (post issue #9553 the file grows O(new
@@ -494,25 +496,127 @@ async function readPersistedAgentMetadata(
 	};
 }
 
+/**
+ * The Vibe child ids a plain-file root transcript's spawn records claim, and
+ * the byte after the last complete line read for them, so a later read goes
+ * on from there: the root transcript of a long session holds over 100 MB, and
+ * a rescan that read it from its start for every transcript with no
+ * registered ref waited on dozens of event-loop turns.
+ *
+ * The cursor holds only while the bytes before it are the ones it read. A
+ * session rewrites its whole journal at times (pruning, a header change), and
+ * a rewrite can move or drop lines before the cursor and then grow past it.
+ * So a read goes on from the cursor only when the file is the same file
+ * (`identity`: a rewrite publishes a new file by rename) and the last bytes
+ * before the cursor (`tail`) are unchanged; otherwise it derives the ids again
+ * from the start.
+ */
+interface VibeChildIdsRead {
+	offset: number;
+	ids: Set<string>;
+	/** The last bytes before `offset`, at most {@link VIBE_READ_CHECK_BYTES}. */
+	tail: Uint8Array;
+	/** Device and inode of the file when it was read. */
+	identity?: string;
+	/** The read in flight, which a concurrent caller waits for. */
+	pending?: Promise<void>;
+}
+
+/** Upper bound on root transcripts whose Vibe child ids are kept; the oldest is forgotten first. */
+const MAX_VIBE_CHILD_ID_READS = 32;
+/** Bytes read at once on from the last complete line; doubled while a window holds no newline. */
+const VIBE_READ_WINDOW_BYTES = 8 * 1024 * 1024;
+/** Bytes before a read's offset that must be unchanged for the read to go on from it. */
+const VIBE_READ_CHECK_BYTES = 64;
+
+const vibeChildIdReads = new Map<string, VibeChildIdsRead>();
+
 async function readPersistedVibeChildIds(
 	sessionFile: string,
 	shouldContinue: () => boolean,
 	storage?: SessionStorage,
 ): Promise<Set<string>> {
-	const ids = new Set<string>();
 	try {
-		await visitPersistedRecords(
-			sessionFile,
-			entry => {
-				for (const id of persistedVibeChildIds([entry])) ids.add(id);
-			},
-			{ shouldContinue },
-			storage,
-		);
-		return ids;
+		if (storage) {
+			// A custom backend has no read from an offset here: read it whole.
+			const ids = new Set<string>();
+			await visitPersistedRecords(
+				sessionFile,
+				entry => {
+					for (const id of persistedVibeChildIds([entry])) ids.add(id);
+				},
+				{ shouldContinue },
+				storage,
+			);
+			return ids;
+		}
+		let read = vibeChildIdReads.get(sessionFile);
+		if (!read) {
+			read = { offset: 0, ids: new Set(), tail: new Uint8Array() };
+			vibeChildIdReads.set(sessionFile, read);
+			if (vibeChildIdReads.size > MAX_VIBE_CHILD_ID_READS) {
+				vibeChildIdReads.delete(vibeChildIdReads.keys().next().value!);
+			}
+		}
+		while (read.pending) await read.pending;
+		const pending = readVibeChildIdsOn(read, sessionFile, shouldContinue);
+		read.pending = pending;
+		try {
+			await pending;
+		} finally {
+			if (read.pending === pending) read.pending = undefined;
+		}
+		return new Set(read.ids);
 	} catch (error) {
 		if (isFilesystemError(error)) throw error;
 		return new Set();
+	}
+}
+
+/** Read `sessionFile` on from `read.offset` to its last complete line, adding the Vibe child ids it claims. */
+async function readVibeChildIdsOn(
+	read: VibeChildIdsRead,
+	sessionFile: string,
+	shouldContinue: () => boolean,
+): Promise<void> {
+	const stat = await fs.promises.stat(sessionFile);
+	const size = stat.size;
+	const identity = `${stat.dev}:${stat.ino}`;
+	let rewritten = identity !== read.identity || size < read.offset;
+	if (!rewritten && read.offset > 0) {
+		const before = await Bun.file(sessionFile)
+			.slice(read.offset - read.tail.length, read.offset)
+			.bytes();
+		rewritten = !Buffer.from(before).equals(read.tail);
+	}
+	if (rewritten) {
+		read.offset = 0;
+		read.ids.clear();
+		read.tail = new Uint8Array();
+	}
+	read.identity = identity;
+	let window = VIBE_READ_WINDOW_BYTES;
+	while (read.offset < size && shouldContinue()) {
+		const bytes = await Bun.file(sessionFile)
+			.slice(read.offset, Math.min(size, read.offset + window))
+			.bytes();
+		const end = bytes.lastIndexOf(0x0a) + 1;
+		if (end === 0) {
+			if (read.offset + window >= size) return;
+			window *= 2;
+			continue;
+		}
+		for (const line of new TextDecoder().decode(bytes.subarray(0, end)).split("\n")) {
+			// Parse only a line that can hold a lifecycle record.
+			if (!line.includes(VIBE_LIFECYCLE_CUSTOM_TYPE)) continue;
+			const entry = tryParseJson(line);
+			if (entry !== undefined) for (const id of persistedVibeChildIds([entry])) read.ids.add(id);
+		}
+		read.offset += end;
+		read.tail = Buffer.concat([read.tail, bytes.subarray(Math.max(0, end - VIBE_READ_CHECK_BYTES), end)]).subarray(
+			-VIBE_READ_CHECK_BYTES,
+		);
+		window = VIBE_READ_WINDOW_BYTES;
 	}
 }
 
@@ -585,9 +689,9 @@ async function registerPersistedSubagentsFromDir(
 	if (!shouldContinue()) return;
 	let entries: readonly (fs.Dirent | string)[];
 	try {
-		entries = storage
-			? storage.listFilesSync(dir, "*.jsonl")
-			: await fs.promises.readdir(dir, { withFileTypes: true });
+		// Listed in place: an awaited listing is an event-loop turn for every
+		// directory, and a rescan of a large tree waited on hundreds of them.
+		entries = storage ? storage.listFilesSync(dir, "*.jsonl") : fs.readdirSync(dir, { withFileTypes: true });
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException).code;
 		if (code === "ENOENT" || code === "ENOTDIR") return;
@@ -599,12 +703,17 @@ async function registerPersistedSubagentsFromDir(
 		if (typeof entry !== "string" && entry.isDirectory()) childDirectories.add(entry.name);
 	}
 	const resolvedDir = storage ? path.resolve(dir) : dir;
-	let entriesSinceYield = 0;
+	// Yield by time, not by entry count: a transcript whose ref is registered
+	// costs no awaited I/O, and a yield per 16 of them made a rescan of a large
+	// tree wait on hundreds of event-loop turns, each as long as the slowest
+	// task the loop runs meanwhile. An awaited read gives the loop its turn,
+	// so the time counts from the last one.
+	let lastYield = performance.now();
 	for (const entry of entries) {
 		if (!shouldContinue()) return;
-		if (++entriesSinceYield >= 16) {
-			entriesSinceYield = 0;
+		if (performance.now() - lastYield >= SCAN_YIELD_MS) {
 			await Bun.sleep(0);
+			lastYield = performance.now();
 		}
 		if (!shouldContinue()) return;
 		const name =
@@ -630,6 +739,7 @@ async function registerPersistedSubagentsFromDir(
 					readPersistedAgentMetadata(sessionFile, [], storage),
 					rootSessionId(),
 				]);
+				lastYield = performance.now();
 				if (!shouldContinue()) return;
 				// The id is reused across `/new`; refresh it to the current session's file.
 				if (existing) registry.unregister(advisorId);
@@ -668,21 +778,13 @@ async function registerPersistedSubagentsFromDir(
 		const id = name.slice(0, -6);
 		const existing = registry.get(id);
 		const sameStorage = !!existing && agentTranscriptStorage(existing) === storage;
-		if ((!sameStorage || existing?.sessionFile !== sessionFile) && (await vibeOwned()).has(id)) continue;
-		let tombstoned = false;
-		try {
-			if (storage) tombstoned = await storage.exists(getAgentTombstonePath(sessionFile));
-			else {
-				await fs.promises.access(getAgentTombstonePath(sessionFile));
-				tombstoned = true;
-			}
-		} catch (error) {
-			// A missing tombstone is the normal case. Any other fault (EACCES/
-			// EMFILE/EIO) is transient: surface it so the roster latch drops and
-			// the next call retries instead of silently skipping this transcript.
-			if (isFilesystemError(error)) throw error;
+		// The Vibe children are read from the root transcript, which in a long
+		// session holds over 100 MB; a nested (dotted) id is never one of them.
+		if ((!sameStorage || existing?.sessionFile !== sessionFile) && isVibeChildIdForm(id)) {
+			const vibeIds = await vibeOwned();
+			lastYield = performance.now();
+			if (vibeIds.has(id)) continue;
 		}
-		if (!shouldContinue()) return;
 		const replaceable =
 			existing !== undefined &&
 			existing.kind === "sub" &&
@@ -707,6 +809,7 @@ async function registerPersistedSubagentsFromDir(
 					readPersistedHeaderId(existing.sessionFile, storage),
 					readPersistedHeaderId(sessionFile, storage),
 				]);
+				lastYield = performance.now();
 				if (!shouldContinue()) return;
 				if (sourceHeaderId !== undefined && sourceHeaderId === copiedHeaderId && registry.get(id) === existing) {
 					onCopiedRef?.(existing);
@@ -715,6 +818,7 @@ async function registerPersistedSubagentsFromDir(
 			if (sameStorage && existing.sessionFile === sessionFile) {
 				// A fork that copied this tree moved the live ref onto its own id; its transcript still names this root.
 				const rootId = await rootSessionId();
+				lastYield = performance.now();
 				if (!shouldContinue()) return;
 				if (rootId !== undefined && existing.history?.rootSessionId !== rootId) {
 					registry.setHistory(id, { rootSessionId: rootId }, sessionFile);
@@ -729,6 +833,22 @@ async function registerPersistedSubagentsFromDir(
 			}
 		} else {
 			const expected = existing ?? null;
+			// Probed only here, for a transcript this scan may register: the probe
+			// is an awaited filesystem call, and a registered ref needs no answer from it.
+			let tombstoned = false;
+			try {
+				if (storage) tombstoned = await storage.exists(getAgentTombstonePath(sessionFile));
+				else {
+					await fs.promises.access(getAgentTombstonePath(sessionFile));
+					tombstoned = true;
+				}
+			} catch (error) {
+				// A missing tombstone is the normal case. Any other fault (EACCES/
+				// EMFILE/EIO) is transient: surface it so the roster latch drops and
+				// the next call retries instead of silently skipping this transcript.
+				if (isFilesystemError(error)) throw error;
+			}
+			if (!shouldContinue()) return;
 			const [metadata, rootId] = await Promise.all([
 				readPersistedAgentMetadata(
 					sessionFile,
@@ -737,6 +857,7 @@ async function registerPersistedSubagentsFromDir(
 				),
 				rootSessionId(),
 			]);
+			lastYield = performance.now();
 			if (!shouldContinue()) return;
 			// Metadata reads yield. A spawn may claim the id while this scan is
 			// inspecting the file; never replace that live generation with a
@@ -793,6 +914,7 @@ async function registerPersistedSubagentsFromDir(
 				owned,
 				onCopiedRef,
 			);
+			lastYield = performance.now();
 		}
 	}
 }
