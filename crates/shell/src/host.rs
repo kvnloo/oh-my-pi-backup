@@ -29,10 +29,10 @@ use parking_lot::Mutex;
 
 use crate::{
 	bash::{
-		Deadline, Event, ExitStatus, ExtProc, FdRef, File, FileKind, Fs, IntrinsicId, Invocation,
-		JobToken, Lineage, ModeId, NativeRef, OsHandle, PipeMirror, ProcUsage, ResolveCtx, Resolved,
-		Rlimit, RunId, Signal, SpawnFuture, SpawnSpec, StdFd, StdioSpec, SystemTimeLike, Task, Timer,
-		TtyInfo, UnitAdmission, UnitIo, UnitStart, UserInfo, Verdict,
+		Deadline, Event, EnvView, ExitStatus, ExtProc, FdRef, File, FileKind, Fs, IntrinsicId,
+		Invocation, JobToken, Lineage, ModeId, NativeRef, OsHandle, PipeMirror, ProcUsage,
+		ResolveCtx, Resolved, Rlimit, RunId, Signal, SpawnFuture, SpawnSpec, StdFd, StdioSpec,
+		SystemTimeLike, Task, Timer, TtyInfo, UnitAdmission, UnitIo, UnitStart, UserInfo, Verdict,
 	},
 	commands::{self, SessionCommands},
 	output_decode,
@@ -955,7 +955,10 @@ impl crate::bash::Host for PiHost {
 		// writes. The ovnfs CLI can auto-start a daemon that would inherit
 		// seccomp for its lifetime; its worktree mutations come through the touch
 		// channel instead.
-		let changes = if crate::sys::has_seccomp_tracking() && !touch::starts_ovnfs(&spec) {
+		let changes = if crate::sys::has_seccomp_tracking()
+			&& !tracking_disabled(spec.env)
+			&& !touch::starts_ovnfs(&spec)
+		{
 			match &log {
 				Some(log) => Some(SpawnChanges::Shared(log.collector())),
 				None => self
@@ -1315,6 +1318,20 @@ impl crate::bash::Host for PiHost {
 		}
 		Verdict::Continue
 	}
+}
+
+/// Whether the command environment turns file-change tracking off
+/// (`OMP_DISABLE_FILE_TRACKING`, alias `PI_DISABLE_FILE_TRACKING`).
+///
+/// A session that starts processes meant to outlive it (a multiplexer
+/// server, an editor daemon, anything `setsid`, `nohup` or `&` starts)
+/// opts out: those processes keep the filter after this process exits,
+/// and with the listener gone every tracked call in them fails
+/// (`ENOSYS`).
+fn tracking_disabled(env: &EnvView) -> bool {
+	[b"OMP_DISABLE_FILE_TRACKING" as &[u8], b"PI_DISABLE_FILE_TRACKING"]
+		.iter()
+		.any(|name| crate::git::flag_on(env.get(name).and_then(|v| v.to_str().ok())))
 }
 
 /// Refuse a signal that would reach pi itself.
