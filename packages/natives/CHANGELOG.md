@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Fixed the macOS agent cursor appearing over your other windows when the agent works in a window behind them
+- Fixed the macOS agent cursor appearing over your other windows when the agent works in a window behind them ([#23298](https://github.com/can1357/oh-my-pi/pull/23298) by [@will-bogusz](https://github.com/will-bogusz))
 
 ## [19.7.1] - 2026-12-17
 
