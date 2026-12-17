@@ -141,6 +141,17 @@ export class BashRunner {
 					cwd,
 					timeout: clampTimeout("bash", undefined, cfgToolsMaxTimeout.get(this.#host.settings)) * 1000,
 					onMinimizedSave: originalText => this.#saveOriginalArtifact(target, originalText),
+					// `!` commands and RPC `bash` reach the sink through this runner,
+					// unlike the agent's bash tool which wires its own allocator.
+					// Without one, output that overflows the inline view is truncated
+					// with no `local://` artifact to recover the elided bytes from.
+					allocateArtifact: async () => {
+						try {
+							return await this.#host.sessionManager.allocateArtifactPath();
+						} catch {
+							return {};
+						}
+					},
 					env: {
 						...shellEnv,
 						...sessionShellEnv({ id: target.sessionId, file: this.#host.sessionManager.getSessionFile() }),
