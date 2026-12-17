@@ -5,6 +5,9 @@
 ### Changed
 
 - New sessions reuse the models catalog an earlier session downloaded while it is unchanged, instead of downloading it again
+### Added
+
+- Added the `mittwald` provider (mittwald AI Hosting). Its chat models are discovered live from the endpoint, so new or retired models need no omp update.
 
 ## [19.7.1] - 2026-12-17
 
