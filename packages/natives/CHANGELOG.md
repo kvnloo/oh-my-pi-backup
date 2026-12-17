@@ -2,16 +2,6 @@
 
 ## [Unreleased]
 
-## [19.7.1] - 2026-12-17
-
-### Fixed
-
-- The agent cursor now stops when a drag is released, refused, or canceled on macOS, Windows, and X11 ([#22964](https://github.com/can1357/oh-my-pi/pull/22964) by [@will-bogusz](https://github.com/will-bogusz)).
-- On Windows and X11, moving the agent cursor over a window no longer hides existing annotations or prevents new ones from appearing. On X11, it also no longer causes `presentCanvas` to fail with `WindowUnavailable` ([#22965](https://github.com/can1357/oh-my-pi/pull/22965) by [@will-bogusz](https://github.com/will-bogusz), [#23063](https://github.com/can1357/oh-my-pi/pull/23063) by [@will-bogusz](https://github.com/will-bogusz)).
-- The `diff` builtin now accepts options between its two file operands ([#23186](https://github.com/can1357/oh-my-pi/pull/23186) by [@alphastorm](https://github.com/alphastorm)).
-- On Windows, `computer` can now click a WPF button in a background window without bringing the window forward or switching to takeover mode, as long as the click point is unobstructed. This matches `press()` behavior ([#21900](https://github.com/can1357/oh-my-pi/pull/21900) by [@will-bogusz](https://github.com/will-bogusz)).
-- The `diff` builtin accepts options between its two file operands, such as `diff -u --label a one.txt --label b -` ([#23186](https://github.com/can1357/oh-my-pi/pull/23186) by [@alphastorm](https://github.com/alphastorm))
-
 ### Added
 
 - `VcsGitRepo.linkedWorktree()` reports `registered`, whether the repository lists the checkout: the `gitdir` file of its worktree entry records the checkout's own `.git` file. A copy of a worktree, a worktree moved without `git worktree move`, a `.git` pointer written at another checkout's entry, and a directory whose `.git` is a symlink to a worktree's `.git` file are linked worktrees that are not registered; a symlink to the checkout directory is the checkout ([#22999](https://github.com/can1357/oh-my-pi/pull/22999) by [@mttzzz](https://github.com/mttzzz))
@@ -21,6 +11,15 @@
 
 - Repository discovery stops at inaccessible nested `.git` and `.jj` boundaries instead of walking past them and adopting an enclosing repository or workspace, including a bare Git directory whose `HEAD` is readable but whose `objects` or `refs` entries cannot be inspected; local memory keeps the nested project's own scope rather than exposing its threads and consolidation to that enclosing project. An inaccessible outer `.jj` boundary does not hide a readable Git checkout nearer to the queried directory ([#22999](https://github.com/can1357/oh-my-pi/pull/22999) by [@mttzzz](https://github.com/mttzzz))
 - `vcs.detachGitDir` finds the worktree entry of a checkout whose entry records a relative `gitdir` (`worktree.useRelativePaths`), as git reads it, and removes it with the `.git` pointer instead of leaving it behind ([#22999](https://github.com/can1357/oh-my-pi/pull/22999) by [@mttzzz](https://github.com/mttzzz))
+
+## [19.7.1] - 2026-12-17
+
+### Fixed
+
+- The agent cursor now stops when a drag is released, refused, or canceled on macOS, Windows, and X11 ([#22964](https://github.com/can1357/oh-my-pi/pull/22964) by [@will-bogusz](https://github.com/will-bogusz)).
+- On Windows and X11, moving the agent cursor over a window no longer hides existing annotations or prevents new ones from appearing. On X11, it also no longer causes `presentCanvas` to fail with `WindowUnavailable` ([#22965](https://github.com/can1357/oh-my-pi/pull/22965) by [@will-bogusz](https://github.com/will-bogusz), [#23063](https://github.com/can1357/oh-my-pi/pull/23063) by [@will-bogusz](https://github.com/will-bogusz)).
+- The `diff` builtin now accepts options between its two file operands ([#23186](https://github.com/can1357/oh-my-pi/pull/23186) by [@alphastorm](https://github.com/alphastorm)).
+- On Windows, `computer` can now click a WPF button in a background window without bringing the window forward or switching to takeover mode, as long as the click point is unobstructed. This matches `press()` behavior ([#21900](https://github.com/can1357/oh-my-pi/pull/21900) by [@will-bogusz](https://github.com/will-bogusz)).
 
 ## [19.7.0] - 2026-12-15
 
