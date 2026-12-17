@@ -7,6 +7,7 @@
 - Added `tools.textToolCalls` (default on). Turn it off to stop text the model writes from becoming a tool call: DeepSeek, Kimi K2 and Qwen-on-Ollama calls written as text, in-band tool calling for models without tool support (`tools.format`), and inline edit recovery. Such a call is then shown as a failed tool call and nothing runs. This recovery is not sound: a call the model repeats from a file, a web page or an image cannot always be told from one it meant.
 - Set `steeringTarget` to `aside` to have messages you send while the agent works answered right away in the agent's voice instead of interrupting it; requests it must act on are passed to it as a steer, and anything still unanswered when it finishes goes to it as you wrote it.
 - `/btw` can look things up with read-only tools (`read`, `grep`, `glob`) when the conversation cannot answer, without touching the main agent's files or state.
+- Connect Sarvam Token Factory models with `/login sarvam` or `SARVAM_API_KEY` ([#22986](https://github.com/can1357/oh-my-pi/pull/22986) by [@vikashmaddi-sarvam](https://github.com/vikashmaddi-sarvam))
 
 ### Fixed
 

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added Sarvam Token Factory as a built-in provider with Sarvam 105B and seven serverless open-weight chat models. Sign in with `/login sarvam` or set `SARVAM_API_KEY` ([#22986](https://github.com/can1357/oh-my-pi/pull/22986) by [@vikashmaddi-sarvam](https://github.com/vikashmaddi-sarvam))
+
 ### Removed
 
 - Removed the `stripDeepseekSpecialTokens` compat flag (`strip-deepseek-special-tokens` rule axis); the DeepSeek reply scanner now drops those tokens on every host.
