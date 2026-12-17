@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `renderChartSvg(spec, { width })`: draws the chart for a viewport of `width` user units (720 by default, at least 320), with the label column, the figure columns and the plot sized to it; a width that is not finite, below the minimum, or too narrow for the chart's fixed parts throws a `RangeError` ([#23169](https://github.com/can1357/oh-my-pi/pull/23169) by [@mttzzz](https://github.com/mttzzz))
+
 ## [19.7.1] - 2026-12-17
 
 ### Breaking Changes
@@ -22,11 +26,6 @@
 ### Changed
 
 - `/refresh` is now `/reload`, with `/refresh` retained as an alias. Reload updates system prompt files (including those supplied on the command line), skills, task agents, custom commands, plugins, and TUI MCP servers. It also updates skills and custom commands in print mode. Run `/reload` from a subagent's view, or use `/reload tree` to include all live descendant subagents. The completion message tells you when context changes are held back to preserve the prompt cache.
-- `tts` and cloud speech vocalization accept `xiaomi-tts` models, such as Xiaomi MiMo TTS ([#22940](https://github.com/can1357/oh-my-pi/pull/22940) by [@Golden0Voyager](https://github.com/Golden0Voyager))
-- `/reload tree` also reloads every live subagent below the current session, and `/reload` works in a subagent's view.
-- The `/reload` completion shows whether context changes are held for the warm prompt cache.
-- `providers.antigravity-cli.conversationSweep: false` (config file only) keeps Antigravity CLI conversations that omp otherwise deletes after 14 idle days.
-- Added `renderChartSvg(spec, { width })`: draws the chart for a viewport of `width` user units (720 by default, at least 320), with the label column, the figure columns and the plot sized to it; a width that is not finite, below the minimum, or too narrow for the chart's fixed parts throws a `RangeError` ([#23169](https://github.com/can1357/oh-my-pi/pull/23169) by [@mttzzz](https://github.com/mttzzz))
 
 ### Fixed
 
