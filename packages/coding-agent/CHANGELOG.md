@@ -13,6 +13,7 @@
 
 - Fixed Spotlight collapsing a file the agent wrote (a heredoc, `eval` code, an `edit`) as already seen when the agent later reads or prints it.
 - Added mittwald AI Hosting as a built-in provider: `/login mittwald` or `MITTWALD_API_KEY`, with models discovered live from the service.
+- Added mittwald AI Hosting as a built-in provider: `/login mittwald` or `MITTWALD_API_KEY`, with models discovered live from the service ([#23262](https://github.com/can1357/oh-my-pi/pull/23262) by [@dfischer-mw](https://github.com/dfischer-mw)).
 
 ## [19.7.1] - 2026-12-17
 
