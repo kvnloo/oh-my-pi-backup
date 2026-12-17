@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ## [19.7.1] - 2026-12-17
+### Added
+
+- Added `releaseUnusedPages()`, which schedules native heap page reclamation through the idle trimmer once JS-side native objects such as unloaded speech models are freed.
 
 ### Fixed
 
