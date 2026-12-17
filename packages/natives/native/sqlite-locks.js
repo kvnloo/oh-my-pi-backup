@@ -24,3 +24,18 @@ export function installSqliteLockShim() {
 export function heldFileKind(path) {
 	return native("heldFileKind")?.(path) ?? null;
 }
+
+/** Start the native off-main-thread speculative prompt; returns a non-zero lease id, or `0` when skipped. */
+export function startNativePrepaint(version, cwd) {
+	return native("startNativePrepaint")?.(version, cwd) ?? 0;
+}
+
+/** Stop the native speculative prompt (for `leaseId`, or unconditionally if omitted), clear it, optionally keep raw mode across TUI handoff, and return any typed draft. */
+export function stopNativePrepaint(leaseId, keepRaw) {
+	return native("stopNativePrepaint")?.(leaseId, keepRaw) ?? null;
+}
+
+/** Restore the original cooked termios saved before `startNativePrepaint` after a `keepRaw` handoff. */
+export function restoreNativePrepaintTermios() {
+	native("restoreNativePrepaintTermios")?.();
+}

@@ -172,6 +172,18 @@ const NORMAL_KEYS = "\x1b[?1l\x1b>";
 /** Raw-mode restore failures of a revoked pty (terminal closed), which needs no restoring. */
 const REVOKED_TTY_ERRNOS = ["EIO", "EBADF", "ENXIO", "ENOTTY"] as const;
 
+let rawModeRestoreHook: (() => void) | undefined;
+
+/**
+ * Register a process-wide callback invoked after `#leaveRawMode()` returns stdin
+ * to cooked mode. Used when native startup prepaint keeps raw mode active across
+ * the TUI handoff so `host.suspend()` and teardown still restore the pre-prepaint
+ * canonical termios baseline.
+ */
+export function setRawModeRestoreHook(hook: (() => void) | undefined): void {
+	rawModeRestoreHook = hook;
+}
+
 /** Whether `error` is a revoked-pty errno, as `.code` or as Bun's codeless "setRawMode failed with errno: <n>". */
 function isRevokedTtyError(error: unknown): boolean {
 	const code = (error as NodeJS.ErrnoException).code;
@@ -776,6 +788,7 @@ export class ProcessTerminalInput implements TerminalInput {
 		if (!stdin.isTTY || !stdin.setRawMode) return;
 		try {
 			stdin.setRawMode(this.#wasRaw);
+			if (!this.#wasRaw) rawModeRestoreHook?.();
 		} catch (error) {
 			if (isRevokedTtyError(error)) return;
 			throw error;

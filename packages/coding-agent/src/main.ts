@@ -109,9 +109,15 @@ import { invokeSkillCommandFromText, isKnownSkillCommand, submitCliPrompt } from
 import {
 	applyStartupComposerPreferences,
 	type ComposerLease,
+	hasActiveNativePrepaintLease,
+	restoreNativePrepaintTermiosAfterTui,
+	stopPendingNativePrepaint,
 	stopPendingStartupComposer,
+	takeNativePrepaintDraft,
 	takeStartupComposerLease,
 } from "./modes/startup-frame";
+import type { NativePrepaintResult } from "@oh-my-pi/pi-natives/sqlite-locks";
+import type { InputEvent } from "@oh-my-pi/pi-tui";
 import type { SubmittedUserInput } from "./modes/types";
 import { createWarpEventBridgeExtension } from "./modes/warp-events";
 import { AgentLifecycleManager, type PersistedSubagentReviverFactory } from "./registry/agent-lifecycle";
@@ -399,6 +405,8 @@ function startStartupWatchdog(): void {
 function resumeStartupWatchdog(): void {
 	if (isBunTestRuntime() || !startupWatchdogActive || startupWatchdogTimer) return;
 	startupWatchdogTimer = setInterval(() => {
+		// Do not write raw stderr lines over an active native prepaint prompt.
+		if (hasActiveNativePrepaintLease()) return;
 		const elapsed = Math.round((Date.now() - startupWatchdogStartedAt) / 1000);
 		const phase = logger.openSpanPath().join(" > ") || "module load / pre-phase work";
 		process.stderr.write(
@@ -740,6 +748,10 @@ async function runInteractiveMode(
 	// Interactive-only graph boundary; login dialogs and overlays load on first real use.
 	const { InteractiveMode: InteractiveModeConstructor } = await import("./modes/interactive-mode");
 	let mode: InteractiveMode;
+	let nativeDraft: NativePrepaintResult | null = null;
+	let submittedNativeSnapshot: string | undefined;
+	const deferredNativeEvents: InputEvent[] = [];
+	let releaseDeferredGate: (() => void) | undefined;
 	try {
 		// The interactive mode adopts a started frame; a frame still starting would be started twice.
 		await startupLease?.ready;
@@ -754,7 +766,38 @@ async function runInteractiveMode(
 			subagentEventBus,
 		);
 		startupLease?.adopt();
+		// Stop the native reader while keeping raw mode + bracketed paste active
+		// across the handoff so an in-flight paste never hits cooked-mode line
+		// discipline before the live TUI reader takes over.
+		nativeDraft = takeNativePrepaintDraft(true);
+		const hasDeferred = Boolean(nativeDraft?.deferredRawInput && nativeDraft.deferredRawInput.length > 0);
+		if (nativeDraft && !hasDeferred && nativeDraft.submitted && nativeDraft.text.trim().length > 0) {
+			// Hold the submitted snapshot separately from the live composer so any
+			// input arriving while `mode.init()` awaits `session_start` hooks stays
+			// in the editor instead of mutating the queued submission.
+			submittedNativeSnapshot = nativeDraft.text;
+		} else if (nativeDraft?.text && nativeDraft.text.length > 0) {
+			mode.composer.setText(nativeDraft.text);
+			mode.composer.setCursor(nativeDraft.cursorOffset);
+		}
+		if (nativeDraft?.deferredRawInput && nativeDraft.deferredRawInput.length > 0) {
+			// Queue decoded paste/key/Enter events arriving while `mode.init()` still
+			// has submission disabled (during startup hooks) so a pasted prompt
+			// followed by Enter is retained and replayed in FIFO order once the
+			// submit gate and startup worktree/migration gates have completed.
+			releaseDeferredGate = mode.shell.interceptInput(event => {
+				if (event.type === "paste" || event.type === "key") {
+					deferredNativeEvents.push(event);
+					return true;
+				}
+				return false;
+			});
+			process.stdin.unshift(Buffer.from(nativeDraft.deferredRawInput));
+		}
 	} catch (error) {
+		releaseDeferredGate?.();
+		stopPendingNativePrepaint();
+		restoreNativePrepaintTermiosAfterTui();
 		startupLease?.dispose();
 		throw error;
 	}
@@ -825,9 +868,20 @@ async function runInteractiveMode(
 					(startupGoal !== undefined || initialMessage !== undefined || initialMessages.length > 0),
 			}),
 		);
+		// Keep `releaseDeferredGate` armed through `mode.init()` and non-interactive
+		// startup steps so post-paste keystrokes stay strictly ordered after the
+		// buffered paste+Enter; release early only if an interactive startup dialog
+		// needs live keyboard input.
+		const releaseDeferredGateForDialog = (): void => {
+			releaseDeferredGate?.();
+			releaseDeferredGate = undefined;
+		};
 
 		if (setupWizard && playStartupSplash) await setupWizard.runStartupSplash(mode);
-		if (setupWizard && setupScenes.length > 0) await setupWizard.runSetupWizard(mode, setupScenes);
+		if (setupWizard && setupScenes.length > 0) {
+			releaseDeferredGateForDialog();
+			await setupWizard.runSetupWizard(mode, setupScenes);
+		}
 
 		const checkedVersionPromise = versionCheckPromise.catch(() => undefined);
 		await logger.time("InteractiveMode.renderInitialMessages", () =>
@@ -867,9 +921,13 @@ async function runInteractiveMode(
 			show[notify.kind].call(mode, notify.message);
 		}
 
-		if (offersStartupWorktree) await mode.maybeAutoCreateWorktree();
+		if (offersStartupWorktree) {
+			if (mode.mayAskForStartupWorktree()) releaseDeferredGateForDialog();
+			await mode.maybeAutoCreateWorktree();
+		}
 
 		if (foreignConfigTools.length > 0) {
+			releaseDeferredGateForDialog();
 			try {
 				await offerForeignConfigMigration(mode, foreignConfigTools);
 			} catch (error) {
@@ -887,6 +945,8 @@ async function runInteractiveMode(
 		// Guest mutations stay gated through setup dialogs and replay; only a successful startup opens the room.
 		mode.collabController.startupComplete();
 	} catch (error) {
+		releaseDeferredGate?.();
+		releaseDeferredGate = undefined;
 		// Init publishes before startup dialogs: withdraw the room before restoring the terminal.
 		try {
 			await mode.collabController.shutdown("startup failed");
@@ -894,6 +954,7 @@ async function runInteractiveMode(
 			logger.warn("Failed to stop collaboration after startup failure", { error: String(cleanupError) });
 		} finally {
 			mode.stop();
+			restoreNativePrepaintTermiosAfterTui();
 		}
 		throw error;
 	}
@@ -917,6 +978,17 @@ async function runInteractiveMode(
 					: `Restored: ${agents} going on with their interrupted turns.`,
 			);
 		});
+	}
+	// Replay captured native startup input after setup, worktree selection, and
+	// migration gates so prompts never start against a pre-worktree checkout or
+	// while the bootstrap submit gate is still closed.
+	releaseDeferredGate?.();
+	releaseDeferredGate = undefined;
+	if (submittedNativeSnapshot !== undefined) {
+		mode.composer.submitText(submittedNativeSnapshot);
+	}
+	for (const event of deferredNativeEvents) {
+		mode.shell.input(event);
 	}
 	// `steer` queues a CLI message into a turn the user may have already started instead of AgentBusyError.
 	const cliPromptHost = { skillCommands: mode.skillCommands, session };
@@ -1822,11 +1894,13 @@ export async function runRootCommand(
 		const notifs: (InteractiveModeNotify | null)[] = [];
 
 		if (parsedArgs.version) {
+			stopPendingNativePrepaint();
 			writeStartupNotice(parsedArgs, `${VERSION}\n`);
 			process.exit(0);
 		}
 
 		if (parsedArgs.export) {
+			stopPendingNativePrepaint();
 			// Export loads no extensions, so none can own a value the bootstrap parse rejected.
 			if (reportInvalidFlagValues(parsedArgs)) process.exit(2);
 			let result: string;
@@ -1851,6 +1925,9 @@ export async function runRootCommand(
 			registerDebugSignal();
 		}
 		const mode = parsedArgs.mode || "text";
+		if (isRpcMode(mode) || parsedArgs.print) {
+			stopPendingNativePrepaint();
+		}
 		// RPC owns stdin. Claim its singleton stream before plugin/extension discovery can load an in-process consumer.
 		const rpcInput = isRpcMode(mode) ? claimRpcInput() : undefined;
 
@@ -2707,7 +2784,10 @@ export async function runRootCommand(
 
 			if ($env.PI_TIMING) {
 				logger.printTimings("interactive handoff, before TUI");
-				if (logger.shouldExitAfterTimings()) process.exit(0);
+				if (logger.shouldExitAfterTimings()) {
+					stopPendingNativePrepaint();
+					process.exit(0);
+				}
 			}
 			const startupLease = takeStartupComposerLease();
 			try {
@@ -2745,9 +2825,12 @@ export async function runRootCommand(
 					initialAudios,
 				);
 			} finally {
+				stopPendingNativePrepaint();
+				restoreNativePrepaintTermiosAfterTui();
 				startupLease?.dispose();
 			}
 		} else {
+			stopPendingNativePrepaint();
 			stopStartupWatchdog();
 			// PI_TIMING prints the tree after the run; otherwise stop recording so subagents do not grow it.
 			if (!$env.PI_TIMING) logger.endTiming();

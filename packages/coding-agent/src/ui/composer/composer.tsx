@@ -2863,6 +2863,48 @@ export class Composer {
 		(this.onSubmit ?? this.#options.onSubmit)?.(text, richText);
 	}
 
+	/**
+	 * Submit an explicit plain-text snapshot through the same transform and
+	 * `onSubmit` pipeline as `submit()` without reading or clearing the live
+	 * draft buffer. Used when replaying a native startup submission after live
+	 * stdin has already opened.
+	 */
+	submitText(rawText: string): void {
+		if (this.#disableSubmit()) return;
+		if (rawText.trim() === "" && !this.onSubmit) return;
+		const richText: RichTextPart[] = [{ type: "text", text: rawText }];
+		let text = rawText;
+		if (this.#submitTransform) {
+			const next = this.#submitTransform(text);
+			if (next === undefined) return;
+			text = next;
+		}
+		const entry: HistoryEntry = {
+			text: rawText,
+			state: { document: new AtomDocument(rawText), images: [], links: [] },
+		};
+		if (this.onSubmit) this.#submitted = { entry, sent: text };
+		else {
+			const plain = rawText.trim();
+			if (plain) this.#persistHistory?.(plain);
+			this.#remember(entry);
+		}
+		// Isolate any attachments on the live draft while the detached snapshot runs:
+		// `setupEditorSubmitHandler` reads and clears these arrays synchronously.
+		const savedImages = this.pendingImages.splice(0);
+		const savedImageLinks = this.pendingImageLinks.splice(0);
+		const savedAudios = this.pendingAudios.splice(0);
+		const savedAudioLinks = this.pendingAudioLinks.splice(0);
+		try {
+			(this.onSubmit ?? this.#options.onSubmit)?.(text, richText);
+		} finally {
+			this.pendingImages.splice(0, this.pendingImages.length, ...savedImages);
+			this.pendingImageLinks.splice(0, this.pendingImageLinks.length, ...savedImageLinks);
+			this.pendingAudios.splice(0, this.pendingAudios.length, ...savedAudios);
+			this.pendingAudioLinks.splice(0, this.pendingAudioLinks.length, ...savedAudioLinks);
+		}
+	}
+
 	#nativeSendable(): boolean {
 		return (
 			this.#options.sendable !== false &&
