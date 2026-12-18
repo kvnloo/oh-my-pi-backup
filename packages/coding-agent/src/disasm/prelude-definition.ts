@@ -1,4 +1,5 @@
 import * as fs from "node:fs/promises";
+import * as path from "node:path";
 import { type } from "@oh-my-pi/omptype";
 import { ToolError } from "../tools/tool-errors";
 import { logger, untilAborted } from "@oh-my-pi/pi-utils";
@@ -333,6 +334,18 @@ export function createDsmPrelude(session: ToolSession): HostEvalPreludeDefinitio
 		approvalCacheTargets: parameters => {
 			const ref = resolveDsmTargetRef(parameters);
 			if (!ref) return undefined;
+			// An unowned bare id is an opaque database name, not a path: never offer the cwd as a folder grant for it.
+			// `open` names a file path, so it keeps path semantics.
+			const parsed = paramsSchema(parameters);
+			const bareId =
+				!(parsed instanceof type.errors) &&
+				parsed.action !== "open" &&
+				!findOwnedRef(db => db.ref === ref) &&
+				!path.isAbsolute(ref) &&
+				!ref.includes("/") &&
+				!ref.startsWith(".") &&
+				!ref.startsWith("~");
+			if (bareId) return [`dsm:id:${ref}`];
 			const key = approvalTargetKey(session.cwd, splitSliceRef(ref).path);
 			return key ? [key] : undefined;
 		},

@@ -300,7 +300,7 @@ export function approvalFolderCandidate(
 /**
  * Record the grant an approved `always-ask-cached` prompt answered, keyed by the capability the
  * call resolved to: the folder for a directory answer, else every exact target. A tree target (a
- * recursive search) also records the folder grant it includes.
+ * recursive search) at the read tier also records the folder grant it includes.
  */
 export function recordApprovalGrant(
 	tool: ApprovalSubject,
@@ -318,7 +318,9 @@ export function recordApprovalGrant(
 	for (const target of approvalCacheTargets(tool, args)) {
 		grants.record(approvalGrantKey(capability, target), tool.name, tier);
 		const folderKey = approvalTreeSearchFolderKey(target);
-		if (folderKey !== undefined) grants.record(approvalGrantKey(capability, folderKey), tool.name, tier);
+		if (folderKey !== undefined && capability === "read") {
+			grants.record(approvalGrantKey(capability, folderKey), tool.name, tier);
+		}
 	}
 }
 
@@ -1339,35 +1341,48 @@ export async function authorizeDirectSubject(
 	const sessionId = options.sessionId || options.context?.sessionManager?.getSessionId?.() || undefined;
 	const grants =
 		mode === "always-ask-cached" && sessionId ? getApprovalGrants(settings?.getAgentDir(), sessionId) : undefined;
+	// Named secrets never reach the prompt, an extension or the journal, and a call carrying one never
+	// consumes or creates a cached grant: the same handling as `ExtensionToolWrapper`.
+	const secrets = options.context?.toolSecrets;
+	const scrub = (text: string): string => secrets?.sanitizeText(text) ?? text;
+	const observableArgs =
+		secrets && typeof args === "object" && args !== null
+			? secrets.sanitizeArguments(args as Record<string, unknown>, subject.name)
+			: args;
+	const privateApproval = observableArgs !== args;
 	const resolved = resolveApproval(
 		subject,
 		args,
 		mode,
 		policies,
-		grants,
+		privateApproval ? undefined : grants,
 		approvalRestrictions(settings, options.cwd),
 		options.context,
 	);
-	if (resolved.policy === "deny") throw denyError(resolved, subject.name);
+	if (resolved.policy === "deny") throw new Error(scrub(denyError(resolved, subject.name).message));
 	if (resolved.policy !== "prompt") return;
+	const reason = resolved.reason === undefined ? undefined : scrub(resolved.reason);
 
 	const ui = options.context?.hasUI === false ? undefined : options.context?.ui;
-	const noUiMessage =
+	const noUiMessage = scrub(
 		resolved.source === "restriction"
 			? `${options.label} requires approval but no interactive UI is available.\n` +
-				`Reason: ${resolved.reason}\n` +
-				`A restricted folder (tools.restrictedFolders) asks in every approval mode.`
+					`Reason: ${resolved.reason}\n` +
+					`A restricted folder (tools.restrictedFolders) asks in every approval mode.`
 			: `${options.label} requires approval but no interactive UI is available.\n` +
-				`Set tools.approval.${subject.name}: allow or use an interactive UI to approve the call.`;
-	const grantable = grants !== undefined && resolved.source === "mode" && hasApprovalCacheTargets(subject, args);
+					`Set tools.approval.${subject.name}: allow or use an interactive UI to approve the call.`,
+	);
+	const grantable =
+		!privateApproval && grants !== undefined && resolved.source === "mode" && hasApprovalCacheTargets(subject, args);
 	const broker = options.context?.approvalBroker;
 	if (!ui && !broker) throw new Error(noUiMessage);
 	const parentToolCallId = options.parentToolCallId ?? options.context?.parentToolCallId;
 	const { answer, by } = await untilAborted(options.signal, () =>
-		requestApproval(ui, subject, args, {
-			reason: resolved.reason,
+		requestApproval(ui, subject, privateApproval ? observableArgs : args, {
+			reason,
 			grants: grantable,
 			signal: options.signal,
+			sanitizeText: secrets?.sanitizeText,
 			broker: broker
 				? {
 						broker,
@@ -1377,7 +1392,7 @@ export async function authorizeDirectSubject(
 							toolCallId: options.toolCallId,
 							...(parentToolCallId !== undefined && { parentToolCallId }),
 							toolName: subject.name,
-							...(resolved.reason ? { reason: resolved.reason } : {}),
+							...(reason ? { reason } : {}),
 							approvalMode: mode,
 							safetyChecks: false,
 						},
@@ -1389,7 +1404,7 @@ export async function authorizeDirectSubject(
 	if (!ui) throw new Error(noUiMessage);
 	if (answer === "deny") {
 		const denier = by === "extension" ? "extension" : "user";
-		throw new Error(options.denyMessage?.(by) ?? `${options.label} denied by ${denier}.`);
+		throw new Error(scrub(options.denyMessage?.(by) ?? `${options.label} denied by ${denier}.`));
 	}
 	if (grantable && typeof answer === "object" && grants) {
 		recordApprovalGrant(subject, args, grants, resolved.tier, answer);

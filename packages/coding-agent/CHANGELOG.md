@@ -4,7 +4,7 @@
 
 ### Added
 
-- `always-ask-cached` grants are now recorded per target and `tools.restrictedFolders` is enforced across eval preludes (`archive`, `commit`, `dsm`, `ratchet`, `browser`), with approval checked before execution via `ExtensionToolWrapper.authorize` / `authorizeBridgeSubject`
+- In `always-ask-cached` mode, the `archive`, `commit`, `dsm`, `ratchet`, and `browser` eval preludes now record approvals per target (for example one project's sessions, one session file, or one flow) instead of per tool, and `tools.restrictedFolders` now applies to the files and folders they touch. Read-tier `archive` calls, `commit` `draft`, and `dsm` calls now prompt until you grant them.
 
 ### Fixed
 

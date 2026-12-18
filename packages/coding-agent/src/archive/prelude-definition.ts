@@ -4,6 +4,7 @@ import { readerIncludesThinking } from "@oh-my-pi/snapcompact";
 import { PUBLIC_TRANSCRIPT_KINDS, withoutThinkingDetail } from "../session/transcript-view";
 import { getSessionsDir } from "@oh-my-pi/pi-utils/dirs";
 import { resolveRestrictedFolderPaths } from "../tools/approval";
+import { sessionDirForCwd } from "../session/session-paths";
 import { approvalDirectoryKey } from "../tools/approval-cache";
 import { shortenPath } from "../utils/render-utils";
 import { ToolError } from "../tools/tool-errors";
@@ -30,6 +31,8 @@ import { archiveTranscript } from "./transcript";
 import archiveJavascript from "./prelude.js" with { type: "text" };
 import archivePython from "./prelude.py" with { type: "text" };
 
+/** Grant key for archive calls that read across every project's sessions. */
+const ARCHIVE_ALL_TARGET = "archive:all";
 /** Listing size when a call omits `limit`. */
 const DEFAULT_LIMIT = 20;
 /** Characters of a transcript rendering when a call omits `budget`: about a thousand tokens. */
@@ -264,29 +267,30 @@ export function createArchivePrelude(session: ToolSession): HostEvalPreludeDefin
 		// satisfies a call across the whole sessions directory.
 		approvalCacheTargets: parameters => {
 			const parsed = paramsSchema(parameters);
-			if (parsed instanceof type.errors || parsed.action === "projects") {
-				return [approvalDirectoryKey(getSessionsDir())];
-			}
+			if (parsed instanceof type.errors) return undefined;
+			if (parsed.action === "projects") return [ARCHIVE_ALL_TARGET];
 			if ("id" in parsed) {
-				const file = isSessionFileId(parsed.id) ? approvalTargetKey(session.cwd, parsed.id) : undefined;
-				return [file ?? approvalDirectoryKey(getSessionsDir())];
+				if (!isSessionFileId(parsed.id)) return [ARCHIVE_ALL_TARGET];
+				const key = approvalTargetKey(session.cwd, parsed.id);
+				return key ? [key] : undefined;
 			}
 			const project = "project" in parsed ? parsed.project : undefined;
-			if (project === undefined) return [approvalDirectoryKey(session.cwd)];
-			if (project !== "*") return [approvalDirectoryKey(resolveToCwd(project, session.cwd))];
-			return [approvalDirectoryKey(getSessionsDir())];
+			if (project === "*") return [ARCHIVE_ALL_TARGET];
+			const projectPath = project === undefined ? session.cwd : resolveToCwd(project, session.cwd);
+			return [approvalDirectoryKey(sessionDirForCwd(projectPath))];
 		},
 		approvalRestrictionPaths: parameters => {
-			const sessionsDir = getSessionsDir();
 			const parsed = paramsSchema(parameters);
-			if (parsed instanceof type.errors) return [sessionsDir];
+			if (parsed instanceof type.errors) return undefined;
+			const paths = [getSessionsDir()];
+			const project = "project" in parsed ? parsed.project : undefined;
+			if (project !== "*" && !("id" in parsed) && parsed.action !== "projects") {
+				paths.push(sessionDirForCwd(project === undefined ? session.cwd : resolveToCwd(project, session.cwd)));
+			}
 			const acrossProjects =
-				parsed.action === "projects" ||
-				("id" in parsed && !isSessionFileId(parsed.id)) ||
-				("project" in parsed && parsed.project === "*");
-			return acrossProjects
-				? [sessionsDir, ...resolveRestrictedFolderPaths(session.settings, session.cwd)]
-				: [sessionsDir];
+				parsed.action === "projects" || ("id" in parsed && !isSessionFileId(parsed.id)) || project === "*";
+			if (acrossProjects) paths.push(...resolveRestrictedFolderPaths(session.settings, session.cwd));
+			return paths;
 		},
 		enabled: () => cfgArchiveEnabled.get(session.settings) === true,
 		invoke: async (parameters, context) => {

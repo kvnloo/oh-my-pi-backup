@@ -340,6 +340,11 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 		};
 	}
 
+	/** Whether `value` is a real `ExtensionToolWrapper` instance (safe against proxies without private brand slots). */
+	static isWrapper(value: object): value is ExtensionToolWrapper {
+		return #authorize in value;
+	}
+
 	async #authorize(
 		toolCallId: string,
 		params: Static<TParameters>,
@@ -464,74 +469,75 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 			}
 		}
 
-		// 2. Full approval gate against the (possibly revised) input that will actually run — resolves
-		// policy and prompts on `effectiveParams`, so the user approves exactly what executes. A revised
-		// input that newly resolves to `deny` is caught here even though the original passed the
-		// short-circuit above.
-		// Compare against `acpApprovedArgs` before `resolveApproval` runs: `EditTool.#inspect`
-		// caches a non-wire `Symbol(edit.inspection)` property on `resolvedArgs`, which
-		// makes `Bun.deepEquals` return `false` even when no extension rewrote the input.
-		const privateParams =
-			effectiveParams === params && !emitsLocalToolCall ? originalPrivateParams : prepare(effectiveParams);
-		const displayedArgs = approvalArgs(effectiveParams, context);
-		const observableArgs =
-			secrets && typeof displayedArgs === "object" && displayedArgs !== null
-				? secrets.sanitizeArguments(displayedArgs as Record<string, unknown>, toolName)
-				: displayedArgs;
-		// Check the actual target against local policy, but never let a masked target
-		// consume or create a cached grant, or reuse approval of different ACP input.
-		const privateApproval = privateParams !== effectiveParams || observableArgs !== displayedArgs;
-		const acpBypass =
-			!privateApproval &&
-			context !== undefined &&
-			Object.hasOwn(context, "acpApprovedArgs") &&
-			Bun.deepEquals(effectiveParams, context.acpApprovedArgs);
-		const resolvedArgs = approvalArgs(privateParams, context);
-		this.tool.bindApprovalTargets?.(resolvedArgs);
-		const resolved = resolveApproval(
-			this.tool,
-			resolvedArgs,
-			approvalMode,
-			userPolicies,
-			privateApproval ? undefined : approvalGrants,
-			restrictions,
-			context,
-		);
-		context?.toolCommandTierResolved?.(resolved.tier);
-		if (resolved.policy === "deny") {
-			cancelPreflight();
-			throw denyError(resolved, this.tool.name);
-		}
-		const pendingSafetyChecks = computerSafetyChecks(context);
-		// Only a prompt `always-ask-cached` itself raised can be remembered by target; provider safety
-		// checks are per-call, so they never offer a grant of any kind.
-		const grantable =
-			!privateApproval &&
-			approvalGrants !== undefined &&
-			resolved.policy === "prompt" &&
-			resolved.source === "mode" &&
-			pendingSafetyChecks.length === 0;
-		const cacheTargets = grantable && hasApprovalCacheTargets(this.tool, resolvedArgs);
-		// A prompt the approval mode raised can be approved for the rest of the session — unless the call
-		// can be remembered by target instead, which keeps the grant to what it touches.
-		const sessionScope =
-			!privateApproval && pendingSafetyChecks.length === 0 && !cacheTargets
-				? sessionApprovalScope(resolved, toolName)
-				: undefined;
-		const sessionApproved = sessionScope !== undefined && this.runner.hasSessionApproval(sessionScope.key);
-		const approvalCheck = {
-			required: pendingSafetyChecks.length > 0 || (resolved.policy === "prompt" && !acpBypass && !sessionApproved),
-			reason:
-				resolved.reason === undefined ? undefined : (secrets?.sanitizeText(resolved.reason) ?? resolved.reason),
-		};
-		const interceptorEnabled = approvalSettings ? cfgToolInterceptorEnabled.get(approvalSettings) : false;
-		if (interceptorEnabled && approvalSettings && !acpBypass) {
-			const aliases = [resolved.policyKey, this.tool.customWireName].filter(
-				(alias): alias is string => typeof alias === "string" && alias.length > 0 && alias !== this.tool.name,
+		// Past this point the preflight entry is registered; any failure must release it, since no
+		// postflight runs for a call that never executes.
+		try {
+			// 2. Full approval gate against the (possibly revised) input that will actually run — resolves
+			// policy and prompts on `effectiveParams`, so the user approves exactly what executes. A revised
+			// input that newly resolves to `deny` is caught here even though the original passed the
+			// short-circuit above.
+			// Compare against `acpApprovedArgs` before `resolveApproval` runs: `EditTool.#inspect`
+			// caches a non-wire `Symbol(edit.inspection)` property on `resolvedArgs`, which
+			// makes `Bun.deepEquals` return `false` even when no extension rewrote the input.
+			const privateParams =
+				effectiveParams === params && !emitsLocalToolCall ? originalPrivateParams : prepare(effectiveParams);
+			const displayedArgs = approvalArgs(effectiveParams, context);
+			const observableArgs =
+				secrets && typeof displayedArgs === "object" && displayedArgs !== null
+					? secrets.sanitizeArguments(displayedArgs as Record<string, unknown>, toolName)
+					: displayedArgs;
+			// Check the actual target against local policy, but never let a masked target
+			// consume or create a cached grant, or reuse approval of different ACP input.
+			const privateApproval = privateParams !== effectiveParams || observableArgs !== displayedArgs;
+			const acpBypass =
+				!privateApproval &&
+				context !== undefined &&
+				Object.hasOwn(context, "acpApprovedArgs") &&
+				Bun.deepEquals(effectiveParams, context.acpApprovedArgs);
+			const resolvedArgs = approvalArgs(privateParams, context);
+			this.tool.bindApprovalTargets?.(resolvedArgs);
+			const resolved = resolveApproval(
+				this.tool,
+				resolvedArgs,
+				approvalMode,
+				userPolicies,
+				privateApproval ? undefined : approvalGrants,
+				restrictions,
+				context,
 			);
-			let interception: InterceptionResult;
-			try {
-				interception = await untilAborted(signal, () =>
+			context?.toolCommandTierResolved?.(resolved.tier);
+			if (resolved.policy === "deny") {
+				throw denyError(resolved, this.tool.name);
+			}
+			const pendingSafetyChecks = computerSafetyChecks(context);
+			// Only a prompt `always-ask-cached` itself raised can be remembered by target; provider safety
+			// checks are per-call, so they never offer a grant of any kind.
+			const grantable =
+				!privateApproval &&
+				approvalGrants !== undefined &&
+				resolved.policy === "prompt" &&
+				resolved.source === "mode" &&
+				pendingSafetyChecks.length === 0;
+			const cacheTargets = grantable && hasApprovalCacheTargets(this.tool, resolvedArgs);
+			// A prompt the approval mode raised can be approved for the rest of the session — unless the call
+			// can be remembered by target instead, which keeps the grant to what it touches.
+			const sessionScope =
+				!privateApproval && pendingSafetyChecks.length === 0 && !cacheTargets
+					? sessionApprovalScope(resolved, toolName)
+					: undefined;
+			const sessionApproved = sessionScope !== undefined && this.runner.hasSessionApproval(sessionScope.key);
+			const approvalCheck = {
+				required:
+					pendingSafetyChecks.length > 0 || (resolved.policy === "prompt" && !acpBypass && !sessionApproved),
+				reason:
+					resolved.reason === undefined ? undefined : (secrets?.sanitizeText(resolved.reason) ?? resolved.reason),
+			};
+			const interceptorEnabled = approvalSettings ? cfgToolInterceptorEnabled.get(approvalSettings) : false;
+			if (interceptorEnabled && approvalSettings && !acpBypass) {
+				const aliases = [resolved.policyKey, this.tool.customWireName].filter(
+					(alias): alias is string => typeof alias === "string" && alias.length > 0 && alias !== this.tool.name,
+				);
+				const interception: InterceptionResult = await untilAborted(signal, () =>
 					checkToolInterception(this.tool.name, resolvedArgs, {
 						availableTools: context?.toolNames ?? [],
 						toolAliases: aliases,
@@ -545,125 +551,121 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 						signal,
 					}),
 				);
-			} catch (error) {
-				cancelPreflight();
-				throw error;
-			}
-			if (interception.block) {
-				cancelPreflight();
-				throw denyError(
-					{
-						policy: "deny",
-						tier: resolved.tier,
-						override: true,
-						source: "tool",
-						reason: formatInterceptionDenyReason(interception),
-						...(resolved.policyKey ? { policyKey: resolved.policyKey } : {}),
-					},
-					this.tool.name,
-				);
-			}
-		}
-
-		if (approvalCheck.required) {
-			const scheduledCall = context?.toolCall?.toolCalls[context.toolCall.index];
-			if (
-				scheduledCall?.id === toolCallId &&
-				(scheduledCall.name === this.tool.name || scheduledCall.name === this.tool.customWireName)
-			) {
-				await untilAborted(signal, () => this.runner.waitForToolApprovalPreview(toolCallId));
-			}
-
-			const hasUI = this.runner.hasUI();
-			const safetyChecks = pendingSafetyChecks.length > 0;
-			// The broker reports the approval to handlers and the journal and settles it; this applies the answer.
-			// Named secrets never reach the prompt, an extension or the journal: the prompt renders the observable
-			// arguments and is redacted, `approvalCheck.reason` already is, and so is any resolution reason.
-			let outcome: ApprovalOutcome;
-			let releaseApprovalWait: (() => void) | undefined;
-			try {
-				outcome = await this.runner.approvalBroker.request(
-					hasUI ? this.runner.getUIContext() : undefined,
-					() =>
-						buildApprovalPrompt(this.tool, privateApproval ? observableArgs : resolvedArgs, {
-							reason: approvalCheck.reason,
-							sanitizeText: secrets?.sanitizeText,
-							appendix: safetyChecks
-								? ["Provider safety checks:", ...safetyCheckLines(pendingSafetyChecks, secrets?.sanitizeText)]
-								: [],
-							sessionSubject: sessionScope?.subject,
-							grants: cacheTargets,
-						}),
-					{
-						subject: {
-							sessionId: context?.sessionManager?.getSessionId() ?? "",
-							approvalId: crypto.randomUUID(),
-							toolName: this.tool.name,
-							toolCallId,
-							...(context?.parentToolCallId !== undefined && { parentToolCallId: context.parentToolCallId }),
-							...(approvalCheck.reason ? { reason: approvalCheck.reason } : {}),
-							approvalMode,
-							safetyChecks,
+				if (interception.block) {
+					throw denyError(
+						{
+							policy: "deny",
+							tier: resolved.tier,
+							override: true,
+							source: "tool",
+							reason: formatInterceptionDenyReason(interception),
+							...(resolved.policyKey ? { policyKey: resolved.policyKey } : {}),
 						},
-						answerable: extensionAnswerable(resolved, { hasUI, safetyChecks }),
-						...(signal ? { signal } : {}),
-						...(secrets && { sanitizeText: secrets.sanitizeText }),
-						onDialog: () => {
-							context?.onApprovalPrompt?.();
-							releaseApprovalWait = context?.awaitingApproval?.();
-						},
-					},
-				);
-			} catch (err) {
-				cancelPreflight();
-				throw err;
-			} finally {
-				releaseApprovalWait?.();
-			}
-
-			// Provider safety checks fail closed without an interactive prompt. Unlike
-			// ordinary tier approval, no setting, yolo mode or extension may bypass this gate.
-			if (!hasUI) {
-				cancelPreflight();
-				if (safetyChecks) {
-					throw new Error(
-						`Tool "${this.tool.name}" has pending provider safety checks but no interactive UI is available.`,
+						this.tool.name,
 					);
 				}
-				if (resolved.source === "restriction") {
+			}
+
+			if (approvalCheck.required) {
+				const scheduledCall = context?.toolCall?.toolCalls[context.toolCall.index];
+				if (
+					scheduledCall?.id === toolCallId &&
+					(scheduledCall.name === this.tool.name || scheduledCall.name === this.tool.customWireName)
+				) {
+					await untilAborted(signal, () => this.runner.waitForToolApprovalPreview(toolCallId));
+				}
+
+				const hasUI = this.runner.hasUI();
+				const safetyChecks = pendingSafetyChecks.length > 0;
+				// The broker reports the approval to handlers and the journal and settles it; this applies the answer.
+				// Named secrets never reach the prompt, an extension or the journal: the prompt renders the observable
+				// arguments and is redacted, `approvalCheck.reason` already is, and so is any resolution reason.
+				let outcome: ApprovalOutcome;
+				let releaseApprovalWait: (() => void) | undefined;
+				try {
+					outcome = await this.runner.approvalBroker.request(
+						hasUI ? this.runner.getUIContext() : undefined,
+						() =>
+							buildApprovalPrompt(this.tool, privateApproval ? observableArgs : resolvedArgs, {
+								reason: approvalCheck.reason,
+								sanitizeText: secrets?.sanitizeText,
+								appendix: safetyChecks
+									? [
+											"Provider safety checks:",
+											...safetyCheckLines(pendingSafetyChecks, secrets?.sanitizeText),
+										]
+									: [],
+								sessionSubject: sessionScope?.subject,
+								grants: cacheTargets,
+							}),
+						{
+							subject: {
+								sessionId: context?.sessionManager?.getSessionId() ?? "",
+								approvalId: crypto.randomUUID(),
+								toolName: this.tool.name,
+								toolCallId,
+								...(context?.parentToolCallId !== undefined && { parentToolCallId: context.parentToolCallId }),
+								...(approvalCheck.reason ? { reason: approvalCheck.reason } : {}),
+								approvalMode,
+								safetyChecks,
+							},
+							answerable: extensionAnswerable(resolved, { hasUI, safetyChecks }),
+							...(signal ? { signal } : {}),
+							...(secrets && { sanitizeText: secrets.sanitizeText }),
+							onDialog: () => {
+								context?.onApprovalPrompt?.();
+								releaseApprovalWait = context?.awaitingApproval?.();
+							},
+						},
+					);
+				} finally {
+					releaseApprovalWait?.();
+				}
+
+				// Provider safety checks fail closed without an interactive prompt. Unlike
+				// ordinary tier approval, no setting, yolo mode or extension may bypass this gate.
+				if (!hasUI) {
+					if (safetyChecks) {
+						throw new Error(
+							`Tool "${this.tool.name}" has pending provider safety checks but no interactive UI is available.`,
+						);
+					}
+					if (resolved.source === "restriction") {
+						throw new Error(
+							`Tool "${this.tool.name}" requires approval but no interactive UI available.\n` +
+								`Reason: ${resolved.reason}\n` +
+								`A restricted folder (tools.restrictedFolders) asks in every approval mode.`,
+						);
+					}
 					throw new Error(
 						`Tool "${this.tool.name}" requires approval but no interactive UI available.\n` +
-							`Reason: ${resolved.reason}\n` +
-							`A restricted folder (tools.restrictedFolders) asks in every approval mode.`,
+							`Options:\n` +
+							`  1. Set tools.approvalMode: yolo in /settings\n` +
+							`  2. Add tools.approval.${this.tool.name}: allow to config\n` +
+							`  3. Use an interactive UI to approve the tool call`,
 					);
 				}
-				throw new Error(
-					`Tool "${this.tool.name}" requires approval but no interactive UI available.\n` +
-						`Options:\n` +
-						`  1. Set tools.approvalMode: yolo in /settings\n` +
-						`  2. Add tools.approval.${this.tool.name}: allow to config\n` +
-						`  3. Use an interactive UI to approve the tool call`,
-				);
-			}
 
-			const { answer, by } = outcome;
-			if (answer === "deny") {
-				cancelPreflight();
-				throw new Error(`Tool call denied by ${by === "extension" ? "extension" : "user"}: ${this.tool.name}`);
-			}
-			if (answer === "session" && sessionScope) this.runner.grantSessionApproval(sessionScope.key);
-			if (cacheTargets && typeof answer === "object" && approvalGrants) {
-				recordApprovalGrant(this.tool, resolvedArgs, approvalGrants, resolved.tier, answer);
-			}
-			if (pendingSafetyChecks.length > 0) {
-				if (!context) {
-					cancelPreflight();
-					throw new Error("Provider safety approval context is unavailable");
+				const { answer, by } = outcome;
+				if (answer === "deny") {
+					throw new Error(`Tool call denied by ${by === "extension" ? "extension" : "user"}: ${this.tool.name}`);
 				}
-				context.providerSafetyApproved = true;
+				if (answer === "session" && sessionScope) this.runner.grantSessionApproval(sessionScope.key);
+				if (cacheTargets && typeof answer === "object" && approvalGrants) {
+					recordApprovalGrant(this.tool, resolvedArgs, approvalGrants, resolved.tier, answer);
+				}
+				if (pendingSafetyChecks.length > 0) {
+					if (!context) {
+						throw new Error("Provider safety approval context is unavailable");
+					}
+					context.providerSafetyApproved = true;
+				}
 			}
+			return { effectiveParams, privateParams, pendingAdditionalContext, cancelPreflight, loopDispatchedToolCall };
+		} catch (err) {
+			cancelPreflight();
+			throw err;
 		}
-		return { effectiveParams, privateParams, pendingAdditionalContext, cancelPreflight, loopDispatchedToolCall };
 	}
 
 	async #execute(
@@ -797,7 +799,7 @@ export async function authorizeBridgeSubject(
 		wrapWithRunner?: boolean;
 	},
 ): Promise<unknown> {
-	if (subject instanceof ExtensionToolWrapper) {
+	if (ExtensionToolWrapper.isWrapper(subject)) {
 		const { effectiveParams } = await subject.authorize(options.toolCallId, params, options.signal, options.context);
 		return effectiveParams;
 	}
