@@ -506,6 +506,31 @@ describe("read approval over delimited lists and unsplittable entries", () => {
 		expect(targets).not.toContain(directoryGrant as string);
 	});
 
+	it("keeps the path inside an existing `data.json?q=` directory as a grant candidate", () => {
+		write("data.json", JSON.stringify({ name: "n" }));
+		fs.mkdirSync(path.join(dir, "data.json?q="));
+		const tool = new ReadTool(session());
+		const targets = tool.approvalCacheTargets({ path: "data.json?q=/a.zip:m" }) ?? [];
+		expect(targets).toContain(path.join(fs.realpathSync(dir), "data.json?q=", "a.zip:m"));
+	});
+
+	it("keys `../<dir>/data.json?q=.name` the same as the plain file", () => {
+		const name = path.basename(dir);
+		write("data.json", JSON.stringify({ name: "n" }));
+		const tool = new ReadTool(session());
+		const targets = tool.approvalCacheTargets({ path: `../${name}/data.json?q=.name` }) ?? [];
+		expect(targets).toHaveLength(1);
+		expect(targets).toEqual(tool.approvalCacheTargets({ path: `../${name}/data.json` }) ?? []);
+	});
+
+	it("does not peel `d?q=.` into the existing directory `d`", () => {
+		fs.mkdirSync(path.join(dir, "d"));
+		const tool = new ReadTool(session());
+		const directoryGrant = tool.approvalCacheTargets({ path: "d" })?.[0];
+		expect(directoryGrant).toBeDefined();
+		expect(tool.approvalCacheTargets({ path: "d?q=." }) ?? []).not.toContain(directoryGrant as string);
+	});
+
 	it("probes a list mixing an archive member and an internal URL without throwing", async () => {
 		await ar.writeArchive(path.join(dir, "bundle.zip"), "zip", [["a", "member a"]]);
 		const entry = "bundle.zip:a;local://x.zip:member";
@@ -608,6 +633,35 @@ describe("read maxRawBytes", () => {
 		const tool = new ReadTool(session());
 		expect(textOf(await readRaw(tool, "verbatim://fixture:raw", 10))).toContain("ééééé");
 		await expect(readRaw(tool, "verbatim://fixture:raw", 9)).rejects.toThrow(/exceeds the .* read limit/);
+	});
+
+	it("enforces the limit exactly for virtual linePage and value resources", async () => {
+		const router = InternalUrlRouter.instance();
+		router.register({
+			scheme: "pagedvirt",
+			spec: { backing: "virtual", selectors: "lines", immutable: true },
+			resolve: async url => ({
+				url: url.href,
+				content: "0123456789",
+				contentType: "text/plain",
+				linePage: { totalLines: 1 },
+			}),
+		});
+		router.register({
+			scheme: "valuevirt",
+			spec: { backing: "virtual", selectors: "lines", immutable: true },
+			resolve: async url => ({
+				url: url.href,
+				content: "0123456789",
+				contentType: "text/plain",
+				shape: "value",
+			}),
+		});
+		const tool = new ReadTool(session());
+		for (const target of ["pagedvirt://fixture:raw", "valuevirt://fixture:raw"]) {
+			expect(textOf(await readRaw(tool, target, 10))).toContain("0123456789");
+			await expect(readRaw(tool, target, 9)).rejects.toThrow(/exceeds the .* read limit/);
+		}
 	});
 });
 

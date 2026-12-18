@@ -548,9 +548,10 @@ export async function resizeImage(
 			quality: number,
 			width?: number,
 			height?: number,
+			imageOptions?: Bun.Image.ConstructorOptions,
 		): Promise<EncodedCandidate> {
 			const pipeline = () => {
-				const image = new Bun.Image(source);
+				const image = new Bun.Image(source, imageOptions);
 				return width === undefined || height === undefined ? image : image.resize(width, height);
 			};
 			const candidates = await Promise.all([
@@ -595,7 +596,7 @@ export async function resizeImage(
 		} else {
 			[targetPng, firstLossy] = await Promise.all([
 				resizedPng(targetWidth, targetHeight),
-				encodeLossy(inputBuffer, opts.jpegQuality, targetWidth, targetHeight),
+				encodeLossy(inputBuffer, opts.jpegQuality, targetWidth, targetHeight, verifiedImageOptions),
 			]);
 		}
 		let best: EncodedCandidate = { buffer: targetPng, mimeType: "image/png" };

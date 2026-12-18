@@ -1533,11 +1533,27 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		if (rawPath.length === 0) return [];
 		const router = InternalUrlRouter.instance();
 		const isUrlOrInternal = router.canHandle(rawPath) || isReadableUrlPath(rawPath) || /^file:\/\//i.test(rawPath);
+		// True when the literal directory prefix up to the first separator after `queryIndex` exists,
+		// so a `?` inside a path component may name a real directory (`d?q=/x`).
+		const hasExistingQueryDirPrefix = (fullPath: string, queryIndex: number): boolean => {
+			if (queryIndex < 0) return false;
+			const rest = fullPath.slice(queryIndex);
+			const rel = rest.search(/[\\/]/);
+			if (rel === -1) return false;
+			return probeLiteralPathExistsSync(fullPath.slice(0, queryIndex + rel), this.session.cwd) !== "missing";
+		};
 		const imageQuestionSplit = splitImageQuestionTarget(rawPath);
 		let shouldPeelImageQuestion = isUrlOrInternal;
 		if (!isUrlOrInternal && imageQuestionSplit.path !== rawPath) {
 			const literalProbe = probeLiteralPathExistsSync(rawPath, this.session.cwd);
-			if (literalProbe === "missing") {
+			const peeledKey = approvalTargetKey(this.session.cwd, imageQuestionSplit.path);
+			const peeledIsDirectory =
+				peeledKey !== undefined && path.isAbsolute(peeledKey) && !approvalTargetNamesFile(peeledKey);
+			if (
+				literalProbe === "missing" &&
+				!peeledIsDirectory &&
+				!hasExistingQueryDirPrefix(rawPath, rawPath.indexOf("?"))
+			) {
 				const candidatePath = splitPathAndSelPreferringLiteralSync(rawPath, this.session.cwd).path;
 				const candidateProbe =
 					candidatePath === rawPath ? literalProbe : probeLiteralPathExistsSync(candidatePath, this.session.cwd);
@@ -1582,17 +1598,13 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		// `notes?compact=1:2` with a plain-text `notes` and a literal file `notes?compact=1` reads the
 		// literal when the JSON route rejects it, so the grant must cover both candidates. The whole
 		// selectorless path also stays a candidate when it may name a path below a literal `?`-named
-		// directory: it has a `..` segment, or a non-`q`/`query` parameter value contains a path
-		// separator (`dir?compact=/a.zip:m`). A `q=` jq filter containing `/` (`.a // .b`) does not.
+		// directory: the query has a `..` segment, or the literal prefix up to the first separator
+		// after `?` exists on disk. A `q=` jq filter containing `/` (`.a // .b`) does not.
 		if (
 			useJsonQueryPath &&
 			((sel !== undefined && probeLiteralPathExistsSync(selectorless, this.session.cwd) !== "missing") ||
-				/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(selectorless) ||
-				jsonQueryTarget.queryString.split("&").some(part => {
-					const eq = part.indexOf("=");
-					const name = eq === -1 ? part : part.slice(0, eq);
-					return name !== "q" && name !== "query" && /[\\/]/.test(eq === -1 ? part : part.slice(eq + 1));
-				}))
+				/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(jsonQueryTarget.queryString) ||
+				hasExistingQueryDirPrefix(selectorless, selectorless.indexOf("?")))
 		) {
 			targets.push(selectorless);
 		}
