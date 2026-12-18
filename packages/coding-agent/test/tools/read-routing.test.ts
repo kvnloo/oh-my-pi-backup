@@ -487,6 +487,25 @@ describe("read approval over delimited lists and unsplittable entries", () => {
 		}
 	});
 
+	it("keys a `q=` filter containing `//` the same as a plain query", () => {
+		write("data.json", JSON.stringify({ name: "n", id: 1 }));
+		const tool = new ReadTool(session());
+		const plain = tool.approvalCacheTargets({ path: "data.json?q=.name" });
+		expect(plain).toHaveLength(1);
+		expect(tool.approvalCacheTargets({ path: "data.json?q=.name // .id" })).toEqual(plain);
+		expect(plain).toEqual(tool.approvalCacheTargets({ path: "data.json" }));
+	});
+
+	it("does not grant an existing directory prefix for a `?` query with a path separator", () => {
+		fs.mkdirSync(path.join(dir, "d"));
+		const tool = new ReadTool(session());
+		const directoryGrant = tool.approvalCacheTargets({ path: "d" })?.[0];
+		expect(directoryGrant).toBeDefined();
+		const targets = tool.approvalCacheTargets({ path: "d?compact=1/file.txt" }) ?? [];
+		expect(targets).toHaveLength(1);
+		expect(targets).not.toContain(directoryGrant as string);
+	});
+
 	it("probes a list mixing an archive member and an internal URL without throwing", async () => {
 		await ar.writeArchive(path.join(dir, "bundle.zip"), "zip", [["a", "member a"]]);
 		const entry = "bundle.zip:a;local://x.zip:member";
@@ -567,7 +586,7 @@ describe("read maxRawBytes", () => {
 		await expect(readRaw(tool, "data.txt:raw", 9)).rejects.toThrow(/exceeds the .* read limit/);
 	});
 
-	it("rejects an oversized file before buffering when the file is a located URL", async () => {
+	it("rejects an oversized located URL :raw read", async () => {
 		fs.mkdirSync(path.join(dir, "session", "local"), { recursive: true });
 		write("session/local/0.log", "0123456789");
 		const tool = new ReadTool(

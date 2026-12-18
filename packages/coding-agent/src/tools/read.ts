@@ -1565,20 +1565,34 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			!router.canHandle(selectorless) && !isReadableUrlPath(selectorless)
 				? splitJsonQueryTarget(selectorless)
 				: null;
+		// JSON execution rejects a directory, so a `jsonPath` naming an existing directory never takes
+		// the JSON route: the whole selectorless path stays the target and no unrelated directory
+		// prefix becomes a grant.
+		const jsonPathKey =
+			jsonQueryTarget === null ? undefined : approvalTargetKey(this.session.cwd, jsonQueryTarget.jsonPath);
+		const jsonPathIsDirectory =
+			jsonPathKey !== undefined && path.isAbsolute(jsonPathKey) && !approvalTargetNamesFile(jsonPathKey);
 		const useJsonQueryPath =
 			jsonQueryTarget !== null &&
+			!jsonPathIsDirectory &&
 			probeLiteralPathExistsSync(sel === undefined ? selectorless : withoutImageQuestion, this.session.cwd) ===
 				"missing" &&
 			parseJsonSelector(jsonQueryTarget.queryString) !== null;
 		const targets = useJsonQueryPath ? [jsonQueryTarget.jsonPath] : [selectorless];
 		// `notes?compact=1:2` with a plain-text `notes` and a literal file `notes?compact=1` reads the
-		// literal when the JSON route rejects it, so the grant must cover both candidates. A query that
-		// itself contains a path separator (`dir?compact=/a.zip:m`) may name a path below a literal
-		// `dir?compact=` directory instead, so the whole selectorless path stays a candidate too.
+		// literal when the JSON route rejects it, so the grant must cover both candidates. The whole
+		// selectorless path also stays a candidate when it may name a path below a literal `?`-named
+		// directory: it has a `..` segment, or a non-`q`/`query` parameter value contains a path
+		// separator (`dir?compact=/a.zip:m`). A `q=` jq filter containing `/` (`.a // .b`) does not.
 		if (
 			useJsonQueryPath &&
 			((sel !== undefined && probeLiteralPathExistsSync(selectorless, this.session.cwd) !== "missing") ||
-				/[\\/]/.test(jsonQueryTarget.queryString))
+				/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(selectorless) ||
+				jsonQueryTarget.queryString.split("&").some(part => {
+					const eq = part.indexOf("=");
+					const name = eq === -1 ? part : part.slice(0, eq);
+					return name !== "q" && name !== "query" && /[\\/]/.test(eq === -1 ? part : part.slice(eq + 1));
+				}))
 		) {
 			targets.push(selectorless);
 		}
@@ -3915,7 +3929,21 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			...resource.details,
 		};
 
+		const ignoreResultLimits =
+			(resource.unbounded ?? spec.unbounded === true) || (programmatic && isRawSelector(parsedSel));
+		const maxRawBytes = toolContext?.maxRawBytes;
+		const assertVirtualMaxRawBytes = (text: string): void => {
+			if (!ignoreResultLimits || maxRawBytes === undefined) return;
+			const size = Buffer.byteLength(text, "utf8");
+			if (size > maxRawBytes) {
+				throw new ToolError(
+					`Resource '${url}' (${formatBytes(size)}) exceeds the ${formatBytes(maxRawBytes)} read limit.`,
+				);
+			}
+		};
+
 		if (resource.linePage) {
+			assertVirtualMaxRawBytes(resource.content);
 			details.totalLines = resource.linePage.totalLines;
 			if (isRawSelector(parsedSel)) details.raw = true;
 			const parts = resource.content ? [resource.content, ...(resource.notes ?? [])] : (resource.notes ?? []);
@@ -3930,6 +3958,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				throw new ToolError("Cannot combine query extraction with line selectors");
 			}
 			if (parsedSel.kind === "raw") details.raw = true;
+			assertVirtualMaxRawBytes(resource.content);
 			return toolResult(details).text(resource.content).sourceInternal(url).done();
 		}
 
@@ -3950,17 +3979,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			new URL(canonical).pathname.toLowerCase().endsWith(".ipynb") &&
 			!isRawSelector(parsedSel);
 		const text = notebook ? notebookToEditableText(resource.content, canonical) : resource.content;
-		const ignoreResultLimits =
-			(resource.unbounded ?? spec.unbounded === true) || (programmatic && isRawSelector(parsedSel));
-		const maxRawBytes = toolContext?.maxRawBytes;
-		if (ignoreResultLimits && maxRawBytes !== undefined) {
-			const size = Buffer.byteLength(text, "utf8");
-			if (size > maxRawBytes) {
-				throw new ToolError(
-					`Resource '${url}' (${formatBytes(size)}) exceeds the ${formatBytes(maxRawBytes)} read limit.`,
-				);
-			}
-		}
+		assertVirtualMaxRawBytes(text);
 		return buildInMemorySelectorResult(this.session, text, parsedSel, {
 			details,
 			sourcePath: mirror ?? resource.sourcePath,

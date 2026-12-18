@@ -68,6 +68,7 @@ function modelBoundaryImageCacheKey(image: ImageContent, resize: ImageResizeOpti
 		resize?.minDimension,
 		resize?.maxBytes,
 		resize?.jpegQuality,
+		resize?.verifyDecode === true,
 	].join(",");
 	return `${resizeKey}:${image.mimeType}:${image.data.length}:${image.data.slice(0, 32)}:${image.data.slice(-32)}:${String(Bun.hash(image.data))}`;
 }

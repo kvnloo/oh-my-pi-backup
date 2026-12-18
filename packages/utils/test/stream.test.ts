@@ -100,6 +100,23 @@ describe("readLines", () => {
 		);
 	});
 
+	it("validates maxLineBytes before pulling any chunk", async () => {
+		let pullCount = 0;
+		const stream = new ReadableStream<Uint8Array>(
+			{
+				pull(controller) {
+					pullCount++;
+					controller.close();
+				},
+			},
+			{ highWaterMark: 0 },
+		);
+		await expect(collect(readLines(stream, undefined, { maxLineBytes: Number.NaN }))).rejects.toBeInstanceOf(
+			RangeError,
+		);
+		expect(pullCount).toBe(0);
+	});
+
 	it("treats maxLineBytes 0 as valid: empty lines pass, non-empty lines are rejected", async () => {
 		const empty = await collect(readLines(streamOf(["\n\n"]), undefined, { maxLineBytes: 0 }));
 		expect(empty.map(line => line.length)).toEqual([0, 0]);

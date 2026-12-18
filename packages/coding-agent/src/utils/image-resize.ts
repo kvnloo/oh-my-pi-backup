@@ -217,8 +217,11 @@ export async function decodePixels(bytes: Uint8Array, maxSide: number): Promise<
  * `input` with its color premultiplied by alpha, as an uncompressed PNG for `Bun.Image` to
  * resample, when some pixel is translucent; `undefined` when every pixel is opaque.
  */
-async function premultipliedPng(input: Uint8Array): Promise<Uint8Array | undefined> {
-	const source = await readRgba(new Bun.Image(input));
+async function premultipliedPng(
+	input: Uint8Array,
+	imageOptions?: Bun.Image.ConstructorOptions,
+): Promise<Uint8Array | undefined> {
+	const source = await readRgba(new Bun.Image(input, imageOptions));
 	if (!source) return undefined;
 	const { pixels } = source;
 	let translucent = false;
@@ -499,6 +502,7 @@ export async function resizeImage(
 				inputBuffer,
 				{ width: originalWidth, height: originalHeight },
 				{ minSide: minDimension, maxSide: Math.min(opts.maxWidth, opts.maxHeight), maxBytes: opts.maxBytes },
+				verifiedImageOptions,
 			);
 			return {
 				...encodedResult(
@@ -512,7 +516,9 @@ export async function resizeImage(
 			};
 		}
 
-		const premultiplied = mayHaveAlpha(inputBuffer) ? await premultipliedPng(inputBuffer) : undefined;
+		const premultiplied = mayHaveAlpha(inputBuffer)
+			? await premultipliedPng(inputBuffer, verifiedImageOptions)
+			: undefined;
 		const translucent = premultiplied !== undefined;
 		// No lossy format keeps a translucent image's alpha once WebP is excluded.
 		const lossy = !(translucent && opts.excludeWebP);
@@ -521,7 +527,7 @@ export async function resizeImage(
 		// for ladder intermediates.
 		async function resizedPng(width: number, height: number, compressionLevel?: number): Promise<Uint8Array> {
 			if (!premultiplied) {
-				const image = new Bun.Image(inputBuffer).resize(width, height);
+				const image = new Bun.Image(inputBuffer, verifiedImageOptions).resize(width, height);
 				return (compressionLevel === undefined ? image.png() : image.png({ compressionLevel })).bytes();
 			}
 			const resized = await readRgba(new Bun.Image(premultiplied).resize(width, height));
@@ -703,6 +709,7 @@ async function fitImageBytes(
 	input: Uint8Array,
 	{ width, height }: { width: number; height: number },
 	bounds: ImageFitBounds,
+	imageOptions?: Bun.Image.ConstructorOptions,
 ): Promise<{ buffer: Uint8Array; mimeType: string; width: number; height: number; content: BoxEdges }> {
 	const {
 		minSide = 1,
@@ -748,7 +755,7 @@ async function fitImageBytes(
 	const left = (canvasWidth - scaledWidth) >> 1;
 	const top = (canvasHeight - scaledHeight) >> 1;
 
-	const resized = new Bun.Image(input).resize(scaledWidth, scaledHeight);
+	const resized = new Bun.Image(input, imageOptions).resize(scaledWidth, scaledHeight);
 	let png: Uint8Array;
 	if (canvasWidth === scaledWidth && canvasHeight === scaledHeight) {
 		png = await resized.png().bytes();
