@@ -4257,9 +4257,14 @@ export interface RawExit {
 }
 
 /**
- * Single-pass no-follow open + stat + bounded read. Eliminates `lstat` TOCTOU
+ * Single-pass no-follow open + stat + bounded read.
+ *
+ * Eliminates `lstat` TOCTOU
  * windows by classifying `symlink`, `directory`, `not-regular`, `too-large`,
- * or `ok` from the opened descriptor itself.
+ * or `ok` from the opened descriptor itself. No-follow applies to the final
+ * path component only; parent directories are resolved normally, so callers
+ * must validate or canonicalize them. `maxBytes` must be a non-negative 32-bit
+ * integer, otherwise the call fails.
  */
 export declare function readBoundedFileChecked(path: string, maxBytes: number): Promise<BoundedFileReadOutcome>
 
@@ -6229,7 +6234,12 @@ export interface WorkspaceDirectoryError {
 export declare function wrapTextWithAnsi(text: string, width: number, tabWidth: number): Array<string>
 
 /**
- * Safely write a regular file without following symlinks/reparse points,
- * creating parent directories (`0o700`) and file (`0o600`) on Unix.
+ * Write a regular file without following a final-component symlink.
+ *
+ * Does not follow a symlink/reparse point at the
+ * **final path component**, creating parent directories (`0o700`) and the file
+ * (`0o600`) on Unix. Ancestor directories are not checked: callers must
+ * validate or canonicalize the parent path, since a symlinked ancestor is
+ * followed.
  */
 export declare function writeLocalFileNoFollow(path: string, data: Uint8Array): Promise<void>

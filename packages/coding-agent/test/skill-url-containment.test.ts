@@ -151,3 +151,37 @@ it("allows direct ReadTool access to symlinked local skill files while enforcing
 		readTool.execute("read-restricted-skill-ref", { path: "skill://linked/references/secret.md" }),
 	).rejects.toThrow(/Refusing skill path into restricted path/i);
 });
+
+it("refuses a skill:// symlinked directory that points into restrictedFolders", async () => {
+	const dirSkillDir = path.join(tempDir, "dir-skill");
+	await fs.mkdir(dirSkillDir, { recursive: true });
+	await fs.writeFile(path.join(dirSkillDir, "SKILL.md"), "---\nname: dirlinked\ndescription: d\n---\n# Dir Linked\n");
+
+	const restrictedDir = path.join(tempDir, "restricted-skill-dir-target");
+	await fs.mkdir(restrictedDir, { recursive: true });
+	await fs.writeFile(path.join(restrictedDir, "secret.md"), "RESTRICTED_DIR_SECRET\n");
+	await fs.symlink(restrictedDir, path.join(dirSkillDir, "linked-dir"));
+
+	const dirSkill: Skill = {
+		name: "dirlinked",
+		description: "d",
+		filePath: path.join(dirSkillDir, "SKILL.md"),
+		baseDir: dirSkillDir,
+		source: "custom:user",
+	};
+	const readTool = new ReadTool({
+		cwd: tempDir,
+		hasUI: false,
+		getSessionFile: () => null,
+		getSessionSpawns: () => "*",
+		settings: Settings.isolated({ "tools.restrictedFolders": [restrictedDir] }),
+		skills: [dirSkill],
+	});
+
+	await expect(
+		readTool.execute("read-restricted-skill-dir", { path: "skill://dirlinked/linked-dir" }),
+	).rejects.toThrow(/Refusing skill path into restricted path/i);
+	await expect(
+		readTool.execute("read-restricted-skill-dir-file", { path: "skill://dirlinked/linked-dir/secret.md" }),
+	).rejects.toThrow(/Refusing skill path into restricted path/i);
+});

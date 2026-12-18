@@ -1572,11 +1572,13 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			parseJsonSelector(jsonQueryTarget.queryString) !== null;
 		const targets = useJsonQueryPath ? [jsonQueryTarget.jsonPath] : [selectorless];
 		// `notes?compact=1:2` with a plain-text `notes` and a literal file `notes?compact=1` reads the
-		// literal when the JSON route rejects it, so the grant must cover both candidates.
+		// literal when the JSON route rejects it, so the grant must cover both candidates. A query that
+		// itself contains a path separator (`dir?compact=/a.zip:m`) may name a path below a literal
+		// `dir?compact=` directory instead, so the whole selectorless path stays a candidate too.
 		if (
 			useJsonQueryPath &&
-			sel !== undefined &&
-			probeLiteralPathExistsSync(selectorless, this.session.cwd) !== "missing"
+			((sel !== undefined && probeLiteralPathExistsSync(selectorless, this.session.cwd) !== "missing") ||
+				/[\\/]/.test(jsonQueryTarget.queryString))
 		) {
 			targets.push(selectorless);
 		}
@@ -2688,12 +2690,18 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				throw new ToolError(`Refusing ${label} into restricted path: ${restricted}`);
 			}
 		};
+		// A single-path read skips the delimiter split approval used, so a spelling like `x;/../restricted/f.json?q=.a`
+		// can approve as different parts than it executes as: re-check every resolved filesystem target here.
+		const assertResolvedNotRestricted = (resolvedAbsolutePath: string): void => {
+			if (singlePathOnly && restrictions) assertNotRestricted(resolvedAbsolutePath, "read");
+		};
 		if (located && extractUriScheme(located.url) === "skill") {
 			await this.#assertSkillPathNotRestricted(located.path, restrictions);
 		}
 
 		if (!rawPathIsLiteral) {
 			const archivePath = await resolveArchiveReadPath(this.session, readPath, suffixCache, signal);
+			if (archivePath) assertResolvedNotRestricted(archivePath.absolutePath);
 			if (archivePath?.suffixResolution) {
 				assertNotRestricted(archivePath.absolutePath, "suffix resolution");
 				markRawSuffixResolution(archivePath.suffixResolution, isRawSelector(parseSel(literalSplit.sel)));
@@ -2721,6 +2729,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			}
 
 			const sqlitePath = await resolveSqliteReadPath(this.session, readPath, suffixCache, signal);
+			if (sqlitePath) assertResolvedNotRestricted(sqlitePath.absolutePath);
 			// A disassembler database stored as SQLite (Binary Ninja `.bndb`) belongs to its backend:
 			// views take the disassembler route below and a bare read shows database metadata.
 			if (sqlitePath && !databaseOwner(sqlitePath.absolutePath)) {
@@ -2740,6 +2749,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 					? null
 					: await resolveJsonReadPath(this.session, jsonReadPath, suffixCache, signal);
 			if (jsonPath) {
+				assertResolvedNotRestricted(jsonPath.absolutePath);
 				if (jsonPath.suffixResolution) {
 					assertNotRestricted(jsonPath.absolutePath, "suffix resolution");
 					markRawSuffixResolution(jsonPath.suffixResolution, isRawSelector(parseSel(literalSplit.sel)));
@@ -2766,7 +2776,10 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				const binaryParsed = parseSel(literalSplit.sel);
 				if (!isRawSelector(binaryParsed)) {
 					const binaryView = await resolveBinaryViewPath(this.session, literalSplit.path);
-					if (binaryView) return readBinary(this.session, binaryView, binaryParsed, signal);
+					if (binaryView) {
+						assertResolvedNotRestricted(binaryView.absolutePath);
+						return readBinary(this.session, binaryView, binaryParsed, signal);
+					}
 				}
 			}
 
@@ -2790,6 +2803,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				: parseSel(localTarget.sel);
 
 		let absolutePath = await resolveReadPath(localReadPath, this.session.cwd);
+		assertResolvedNotRestricted(absolutePath);
 		let suffixResolution: { from: string; to: string } | undefined;
 
 		let isDirectory = false;
@@ -2946,6 +2960,16 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		}
 
 		const ext = path.extname(absolutePath).toLowerCase();
+		const resolvedDisplayPath = located?.url ?? formatPathRelativeToCwd(absolutePath, this.session.cwd);
+		const assertWithinMaxRawBytes = (size: number): void => {
+			if (maxRawBytes !== undefined && size > maxRawBytes) {
+				throw new ToolError(
+					`File '${resolvedDisplayPath}' (${formatBytes(size)}) exceeds the ${formatBytes(maxRawBytes)} read limit.`,
+				);
+			}
+		};
+		// Whole-file reads (unbounded schemes, a program's `:raw`) are capped before any byte is buffered.
+		if (located?.spec.unbounded || (programmatic && isRawSelector(parsed))) assertWithinMaxRawBytes(fileSize);
 		// Buffer once for every consumer below: the image sniff, the binary sniff,
 		// the structural summary, the rendered window, bracket context, and the
 		// snapshot hash all want the same bytes. Magic bytes come from the
@@ -2966,15 +2990,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		// BMP and TIFF reach the model transcoded to PNG.
 		const transcodedMimeType =
 			imageHeader && !mimeType && !heifMimeType ? parseTranscodedImageMimeType(imageHeader) : null;
-		const resolvedDisplayPath = located?.url ?? formatPathRelativeToCwd(absolutePath, this.session.cwd);
 		const shouldConvertWithMarkit = CONVERTIBLE_EXTENSIONS.has(ext);
-		const assertWithinMaxRawBytes = (size: number): void => {
-			if (maxRawBytes !== undefined && size > maxRawBytes) {
-				throw new ToolError(
-					`File '${resolvedDisplayPath}' (${formatBytes(size)}) exceeds the ${formatBytes(maxRawBytes)} read limit.`,
-				);
-			}
-		};
 		// Profiler reports (macOS `sample` call trees, V8 `.cpuprofile` JSON):
 		// a whole-file read gets a bottleneck summary (hot paths, top self
 		// time/samples) instead of the raw dump. Line selectors and `:raw` read the
@@ -3084,8 +3100,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				immutable,
 			});
 		} else if (shouldConvertWithMarkit) {
-			if (programmatic && isRawSelector(parsed)) assertWithinMaxRawBytes(fileSize);
-			// Convert document via markit.
+			// Convert document via markit (size already capped above for whole-file reads).
 			const result = await convertFileWithMarkit(absolutePath, signal);
 			if (result.ok) {
 				const renderedContent = result.content;
@@ -3146,7 +3161,6 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			// So does a program's `:raw` read: it parses the bytes, so a page or a cut line would corrupt them.
 			// Only model-facing raw calls reach the disk range formatters below.
 			if (located?.spec.unbounded || (programmatic && isRawSelector(parsed))) {
-				assertWithinMaxRawBytes(fileSize);
 				const text = buffered?.strippedText ?? (await Bun.file(absolutePath).text());
 				return buildInMemorySelectorResult(this.session, text, parsed, {
 					details: { resolvedPath: absolutePath },
@@ -3936,6 +3950,17 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			new URL(canonical).pathname.toLowerCase().endsWith(".ipynb") &&
 			!isRawSelector(parsedSel);
 		const text = notebook ? notebookToEditableText(resource.content, canonical) : resource.content;
+		const ignoreResultLimits =
+			(resource.unbounded ?? spec.unbounded === true) || (programmatic && isRawSelector(parsedSel));
+		const maxRawBytes = toolContext?.maxRawBytes;
+		if (ignoreResultLimits && maxRawBytes !== undefined) {
+			const size = Buffer.byteLength(text, "utf8");
+			if (size > maxRawBytes) {
+				throw new ToolError(
+					`Resource '${url}' (${formatBytes(size)}) exceeds the ${formatBytes(maxRawBytes)} read limit.`,
+				);
+			}
+		}
 		return buildInMemorySelectorResult(this.session, text, parsedSel, {
 			details,
 			sourcePath: mirror ?? resource.sourcePath,
@@ -3943,8 +3968,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			sourceStartLine: resource.sourceStartLine,
 			sourceInternal: url,
 			entityLabel: notebook ? "notebook" : "resource",
-			ignoreResultLimits:
-				(resource.unbounded ?? spec.unbounded === true) || (programmatic && isRawSelector(parsedSel)),
+			ignoreResultLimits,
 			programmatic,
 			immutable: resource.immutable,
 		});

@@ -413,8 +413,17 @@ export async function resizeImage(
 		},
 	});
 
+	// `verifyDecode` callers hand us untrusted bytes: refuse oversized canvases before any pixel buffer exists.
+	const verifiedImageOptions: Bun.Image.ConstructorOptions | undefined = options?.verifyDecode
+		? { maxPixels: MAX_VERIFIED_IMAGE_PIXELS }
+		: undefined;
+
 	try {
-		const { width: originalWidth, height: originalHeight, format } = await new Bun.Image(inputBuffer).metadata();
+		const {
+			width: originalWidth,
+			height: originalHeight,
+			format,
+		} = await new Bun.Image(inputBuffer, verifiedImageOptions).metadata();
 		if (
 			options?.verifyDecode &&
 			(originalWidth > MAX_VERIFIED_IMAGE_DIM ||
@@ -445,8 +454,8 @@ export async function resizeImage(
 			!(opts.excludeWebP && sourceMime === "image/webp")
 		) {
 			if (options?.verifyDecode) {
-				const rgba = await readRgba(new Bun.Image(inputBuffer));
-				if (!rgba) return decodeFailedResult(readImageHeaderDimensions(inputBuffer));
+				// A 1×1 resize forces a full decode (rejecting corrupt data) without allocating a full-frame PNG.
+				await new Bun.Image(inputBuffer, verifiedImageOptions).resize(1, 1).png().bytes();
 			}
 			return {
 				buffer: inputBuffer,

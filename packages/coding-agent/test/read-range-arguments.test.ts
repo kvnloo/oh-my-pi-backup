@@ -74,6 +74,12 @@ describe("read range arguments", () => {
 		expect(await readText({ path: "notes:1-5", offset: 2, limit: 2, raw: true })).toBe("b\nc\n");
 	});
 
+	it("translates range arguments on a literal file whose name contains `;`", async () => {
+		await Bun.write(temp.join("a;b.md"), "one\ntwo\nthree\nfour\n");
+		expect(translateReadRangeArguments({ offset: 2, limit: 2 }, "a;b.md", temp.path())).toBe("a;b.md:2-3");
+		expect(await readText({ path: "a;b.md", offset: 2, limit: 2, raw: true })).toBe("two\nthree\n");
+	});
+
 	it("translates range arguments after agent-loop validation", async () => {
 		const validated = validateAgentToolArguments(
 			tool as never,

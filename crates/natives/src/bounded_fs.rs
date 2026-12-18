@@ -1,8 +1,11 @@
 //! Cross-platform bounded regular-file read and no-follow write primitives.
 //!
-//! Enforces `O_NOFOLLOW | O_NONBLOCK` on Unix and
+//! Enforces `O_NOFOLLOW | O_NONBLOCK | O_NOCTTY` on Unix and
 //! `FILE_FLAG_OPEN_REPARSE_POINT` with reparse-point rejection on Windows,
-//! preventing symlink/junction TOCTOU and FIFO/device hangs.
+//! so a symlink/junction at the **final path component** is never followed
+//! and FIFO/device opens cannot hang. Ancestor directories are resolved
+//! normally: callers must validate or canonicalize parent directories
+//! themselves, because a symlinked ancestor is not rejected.
 
 use std::{
 	fmt,
@@ -23,13 +26,16 @@ use crate::task;
 #[derive(Debug)]
 enum OpenNoFollowError {
 	Symlink(io::Error),
+	/// The open itself reported a non-regular target (e.g. a Unix socket).
+	#[cfg_attr(not(unix), allow(dead_code))]
+	NotRegular(io::Error),
 	Io(io::Error),
 }
 
 impl fmt::Display for OpenNoFollowError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::Symlink(e) | Self::Io(e) => e.fmt(f),
+			Self::Symlink(e) | Self::NotRegular(e) | Self::Io(e) => e.fmt(f),
 		}
 	}
 }
@@ -42,14 +48,14 @@ fn open_no_follow(
 ) -> result::Result<(fs::File, fs::Metadata), OpenNoFollowError> {
 	use std::os::unix::fs::OpenOptionsExt;
 	let file = opts
-		.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+		.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY)
 		.open(path)
-		.map_err(|e| {
-			if e.raw_os_error() == Some(libc::ELOOP) {
-				OpenNoFollowError::Symlink(e)
-			} else {
-				OpenNoFollowError::Io(e)
-			}
+		.map_err(|e| match e.raw_os_error() {
+			Some(libc::ELOOP) => OpenNoFollowError::Symlink(e),
+			// Opening a Unix socket fails with ENXIO (Linux) or EOPNOTSUPP
+			// (macOS).
+			Some(libc::ENXIO | libc::EOPNOTSUPP) => OpenNoFollowError::NotRegular(e),
+			_ => OpenNoFollowError::Io(e),
 		})?;
 	let meta = file.metadata().map_err(OpenNoFollowError::Io)?;
 	Ok((file, meta))
@@ -141,6 +147,9 @@ fn read_bounded_inner(path: &str, max_bytes: u32) -> Result<BoundedFileReadOutco
 	let (file, meta) = match open_no_follow(Path::new(path), &mut opts, true) {
 		Ok(res) => res,
 		Err(OpenNoFollowError::Symlink(_)) => return Ok(rejected(BoundedFileReadStatus::Symlink)),
+		Err(OpenNoFollowError::NotRegular(_)) => {
+			return Ok(rejected(BoundedFileReadStatus::NotRegular));
+		},
 		Err(OpenNoFollowError::Io(e)) => {
 			return Err(Error::from_reason(format!("Cannot read {path}: {e}")));
 		},
@@ -168,48 +177,77 @@ fn read_bounded_inner(path: &str, max_bytes: u32) -> Result<BoundedFileReadOutco
 	Ok(BoundedFileReadOutcome { status: BoundedFileReadStatus::Ok, data: Some(Buffer::from(buf)) })
 }
 
-/// Single-pass no-follow open + stat + bounded read. Eliminates `lstat` TOCTOU
+/// Validate a JS-supplied byte limit as a finite non-negative 32-bit integer.
+fn parse_max_bytes(max_bytes: f64) -> Result<u32> {
+	if max_bytes.is_finite()
+		&& max_bytes >= 0.0
+		&& max_bytes.fract() == 0.0
+		&& max_bytes <= f64::from(u32::MAX)
+	{
+		// Validated above: integral and within `u32` range, so the cast is exact.
+		#[allow(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "range-checked to non-negative integer <= u32::MAX above"
+		)]
+		return Ok(max_bytes as u32);
+	}
+	Err(Error::from_reason("maxBytes must be a non-negative 32-bit integer"))
+}
+
+/// Single-pass no-follow open + stat + bounded read.
+///
+/// Eliminates `lstat` TOCTOU
 /// windows by classifying `symlink`, `directory`, `not-regular`, `too-large`,
-/// or `ok` from the opened descriptor itself.
+/// or `ok` from the opened descriptor itself. No-follow applies to the final
+/// path component only; parent directories are resolved normally, so callers
+/// must validate or canonicalize them. `maxBytes` must be a non-negative 32-bit
+/// integer, otherwise the call fails.
 #[napi(js_name = "readBoundedFileChecked", ts_return_type = "Promise<BoundedFileReadOutcome>")]
 pub fn read_bounded_file_checked(
 	path: String,
-	max_bytes: u32,
-) -> AsyncTask<task::Blocking<BoundedFileReadOutcome>> {
-	task::blocking("bounded_fs.read_checked", (), move |_| read_bounded_inner(&path, max_bytes))
+	max_bytes: f64,
+) -> Result<AsyncTask<task::Blocking<BoundedFileReadOutcome>>> {
+	let max_bytes = parse_max_bytes(max_bytes)?;
+	Ok(task::blocking("bounded_fs.read_checked", (), move |_| read_bounded_inner(&path, max_bytes)))
 }
 
-/// Safely write a regular file without following symlinks/reparse points,
-/// creating parent directories (`0o700`) and file (`0o600`) on Unix.
+fn write_no_follow_inner(path: &str, payload: &[u8]) -> Result<()> {
+	let target = Path::new(path);
+	ensure_parent_dir(target)
+		.map_err(|e| Error::from_reason(format!("Cannot write {path}: {e}")))?;
+	let mut opts = OpenOptions::new();
+	opts.write(true).create(true);
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::OpenOptionsExt;
+		opts.mode(0o600);
+	}
+	let (mut file, meta) = open_no_follow(target, &mut opts, false)
+		.map_err(|e| Error::from_reason(format!("Cannot write {path}: {e}")))?;
+	if !meta.is_file() {
+		return Err(Error::from_reason(format!("Cannot write {path}: target is not a regular file")));
+	}
+	file
+		.set_len(0)
+		.map_err(|e| Error::from_reason(format!("Cannot truncate {path}: {e}")))?;
+	file
+		.write_all(payload)
+		.map_err(|e| Error::from_reason(format!("Cannot write {path}: {e}")))?;
+	Ok(())
+}
+
+/// Write a regular file without following a final-component symlink.
+///
+/// Does not follow a symlink/reparse point at the
+/// **final path component**, creating parent directories (`0o700`) and the file
+/// (`0o600`) on Unix. Ancestor directories are not checked: callers must
+/// validate or canonicalize the parent path, since a symlinked ancestor is
+/// followed.
 #[napi(js_name = "writeLocalFileNoFollow", ts_return_type = "Promise<void>")]
 pub fn write_local_file_no_follow(path: String, data: Uint8Array) -> AsyncTask<task::Blocking<()>> {
 	let payload = data.to_vec();
-	task::blocking("bounded_fs.write", (), move |_| -> Result<()> {
-		let target = Path::new(&path);
-		ensure_parent_dir(target)
-			.map_err(|e| Error::from_reason(format!("Cannot write {path}: {e}")))?;
-		let mut opts = OpenOptions::new();
-		opts.write(true).create(true);
-		#[cfg(unix)]
-		{
-			use std::os::unix::fs::OpenOptionsExt;
-			opts.mode(0o600);
-		}
-		let (mut file, meta) = open_no_follow(target, &mut opts, false)
-			.map_err(|e| Error::from_reason(format!("Cannot write {path}: {e}")))?;
-		if !meta.is_file() {
-			return Err(Error::from_reason(format!(
-				"Cannot write {path}: target is not a regular file"
-			)));
-		}
-		file
-			.set_len(0)
-			.map_err(|e| Error::from_reason(format!("Cannot truncate {path}: {e}")))?;
-		file
-			.write_all(&payload)
-			.map_err(|e| Error::from_reason(format!("Cannot write {path}: {e}")))?;
-		Ok(())
-	})
+	task::blocking("bounded_fs.write", (), move |_| write_no_follow_inner(&path, &payload))
 }
 
 #[cfg(test)]
@@ -270,5 +308,80 @@ mod tests {
 				Err(OpenNoFollowError::Symlink(_))
 			));
 		}
+	}
+
+	#[test]
+	fn max_bytes_must_be_a_non_negative_32_bit_integer() {
+		assert_eq!(parse_max_bytes(0.0).unwrap(), 0);
+		assert_eq!(parse_max_bytes(f64::from(u32::MAX)).unwrap(), u32::MAX);
+		for bad in [-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 4_294_967_296.0, 1.5] {
+			assert!(parse_max_bytes(bad).is_err(), "{bad} must be rejected");
+		}
+	}
+
+	#[test]
+	fn write_no_follow_inner_truncates_existing_content() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("data.txt").to_string_lossy().into_owned();
+		write_no_follow_inner(&path, b"hello world").unwrap();
+		write_no_follow_inner(&path, b"hi").unwrap();
+		assert_eq!(fs::read(&path).unwrap(), b"hi");
+		let read = read_bounded_inner(&path, 16).unwrap();
+		assert_eq!(read.status, BoundedFileReadStatus::Ok);
+		assert_eq!(read.data.as_deref(), Some(b"hi".as_slice()));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn write_no_follow_inner_creates_private_file_and_parent_dir() {
+		use std::os::unix::fs::PermissionsExt;
+		let dir = tempfile::tempdir().unwrap();
+		let parent = dir.path().join("a/b");
+		let path = parent.join("data.txt");
+		write_no_follow_inner(&path.to_string_lossy(), b"x").unwrap();
+		assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+		assert_eq!(fs::metadata(&parent).unwrap().permissions().mode() & 0o777, 0o700);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn symlink_final_component_is_rejected_without_touching_target() {
+		let dir = tempfile::tempdir().unwrap();
+		let target = dir.path().join("target.txt");
+		fs::write(&target, b"original").unwrap();
+		let link = dir.path().join("link.txt");
+		std::os::unix::fs::symlink(&target, &link).unwrap();
+		let link_str = link.to_string_lossy().into_owned();
+
+		assert_eq!(
+			read_bounded_inner(&link_str, 1024).unwrap().status,
+			BoundedFileReadStatus::Symlink
+		);
+		assert!(write_no_follow_inner(&link_str, b"clobbered").is_err());
+		assert_eq!(fs::read(&target).unwrap(), b"original");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn device_nodes_are_not_regular_on_read_and_rejected_on_write() {
+		assert_eq!(
+			read_bounded_inner("/dev/null", 1024).unwrap().status,
+			BoundedFileReadStatus::NotRegular
+		);
+		assert!(write_no_follow_inner("/dev/null", b"x").is_err());
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn unix_socket_is_not_regular_on_read() {
+		let dir = tempfile::tempdir().unwrap();
+		let sock = dir.path().join("s.sock");
+		let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+		assert_eq!(
+			read_bounded_inner(&sock.to_string_lossy(), 1024)
+				.unwrap()
+				.status,
+			BoundedFileReadStatus::NotRegular
+		);
 	}
 }

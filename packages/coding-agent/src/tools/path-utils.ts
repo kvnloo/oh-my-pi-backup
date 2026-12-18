@@ -858,14 +858,22 @@ function splitTopLevelSemicolons(text: string): string[] {
 	return parts.map(normalizePathLikeInput).filter(part => part.length > 0);
 }
 
-/** Whether `candidate` names an existing path; only missing/invalid-path errors count as absent, others throw. */
-function pathExistsSync(candidate: string, cwd: string): boolean {
+/**
+ * Whether `candidate` names an existing filesystem path. Missing/invalid-path errors are `"missing"`; any other
+ * failure (`EACCES`, `EPERM`, `ELOOP`) is `"unknown"`. Never throws, so approval-time probing cannot fail a read.
+ * Routed URLs are never filesystem paths: they report `"missing"` without being resolved.
+ */
+function pathExistsSync(
+	candidate: string,
+	cwd: string,
+	isRoutedUrl: (part: string) => boolean,
+): "exists" | "missing" | "unknown" {
+	if (isRoutedUrl(candidate)) return "missing";
 	try {
 		fs.statSync(resolveToCwd(candidate, cwd));
-		return true;
+		return "exists";
 	} catch (err) {
-		if (MISSING_OR_INVALID_PATH_CODES.has((err as NodeJS.ErrnoException).code ?? "")) return false;
-		throw err;
+		return MISSING_OR_INVALID_PATH_CODES.has((err as NodeJS.ErrnoException).code ?? "") ? "missing" : "unknown";
 	}
 }
 
@@ -877,7 +885,7 @@ export const ZIP_DOCUMENT_MEMBER_RE = /\.(?:docx|docm|dotx|xlsx|xlsm|pptx|pptm|o
  * member segment must not be only a line selector (`a.zip:1-5` is a selector read, not a member; `a.zip:x.txt:2`
  * is member `x.txt` with a selector).
  */
-function isExistingArchiveMemberSync(entry: string, cwd: string): boolean {
+function isExistingArchiveMemberSync(entry: string, cwd: string, isRoutedUrl: (part: string) => boolean): boolean {
 	const candidates = parseArchivePathCandidates(entry);
 	const normalized = entry.replace(/\\/g, "/");
 	for (const match of normalized.matchAll(ZIP_DOCUMENT_MEMBER_RE)) {
@@ -888,7 +896,7 @@ function isExistingArchiveMemberSync(entry: string, cwd: string): boolean {
 		if (archivePath === entry || subPath.length === 0) continue;
 		const firstSegment = subPath.split(";", 1)[0];
 		if (splitPathAndSel(`x:${firstSegment}`).path === "x") continue;
-		if (pathExistsSync(archivePath, cwd)) return true;
+		if (pathExistsSync(archivePath, cwd, isRoutedUrl) === "exists") return true;
 	}
 	return false;
 }
@@ -916,7 +924,7 @@ export function splitDelimitedPathEntrySync(
 	const partResolvesSync = (part: string): boolean => {
 		if (isRoutedUrl(part)) return true;
 		const peeled = splitPathAndSel(stripQuerySuffix(part)).path;
-		return pathExistsSync(parseSearchPath(peeled).basePath, cwd);
+		return pathExistsSync(parseSearchPath(peeled).basePath, cwd, isRoutedUrl) === "exists";
 	};
 	const routedEntry = isRoutedUrl(normalizedEntry);
 	const peeledEntry = splitPathAndSel(normalizedEntry).path;
@@ -932,8 +940,8 @@ export function splitDelimitedPathEntrySync(
 		if (
 			!routedEntry &&
 			normalizedEntry.includes(":") &&
-			isExistingArchiveMemberSync(normalizedEntry, cwd) &&
-			!(parts.length >= 2 && parts.every(part => isExistingArchiveMemberSync(part, cwd)))
+			isExistingArchiveMemberSync(normalizedEntry, cwd, isRoutedUrl) &&
+			!(parts.length >= 2 && parts.every(part => isExistingArchiveMemberSync(part, cwd, isRoutedUrl)))
 		) {
 			return null;
 		}
@@ -954,7 +962,13 @@ export function splitDelimitedPathEntrySync(
 	if (routedEntry) return null;
 	const queryBase = splitPathAndSel(stripQuerySuffix(normalizedEntry)).path;
 	if (queryBase !== normalizedEntry && probeLiteralPathExistsSync(queryBase, cwd) !== "missing") return null;
-	if (!hasGlobPathChars(peeledEntry) && pathExistsSync(parseSearchPath(peeledEntry).basePath, cwd)) return null;
+	// An unreadable path (`"unknown"`) cannot be proven absent, so it stays whole like an existing one.
+	if (
+		!hasGlobPathChars(peeledEntry) &&
+		pathExistsSync(parseSearchPath(peeledEntry).basePath, cwd, isRoutedUrl) !== "missing"
+	) {
+		return null;
+	}
 	for (const [mode, requirement] of [
 		["comma", normalizedEntry.includes("?") ? "all" : "some"],
 		["whitespace", "all"],

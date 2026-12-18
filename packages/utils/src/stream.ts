@@ -20,23 +20,30 @@ export interface ReadLinesOptions {
 	maxLineBytes?: number;
 }
 
+function assertValidMaxLineBytes(maxLineBytes: number): void {
+	if (!Number.isFinite(maxLineBytes) || maxLineBytes < 0 || !Number.isInteger(maxLineBytes)) {
+		throw new RangeError("maxLineBytes must be a non-negative integer");
+	}
+}
+
 /**
  * Split a byte stream on LF boundaries.
  *
  * Every yielded line owns its bytes and remains unchanged after the generator
  * advances or drains. Line terminators are excluded. Set `requireTerminator`
  * for protocols that must not dispatch an incomplete final line. Set
- * `maxLineBytes` to reject any line (excluding LF) larger than that byte limit
- * before buffering it.
+ * `maxLineBytes` (a non-negative integer, else `RangeError`) to reject any line
+ * (excluding LF) larger than that byte limit before buffering it.
  */
 export async function* readLines(
 	stream: ReadableStream<Uint8Array>,
 	signal?: AbortSignal,
 	options?: ReadLinesOptions,
 ): AsyncGenerator<Uint8Array> {
+	const maxLineBytes = options?.maxLineBytes;
+	if (maxLineBytes !== undefined) assertValidMaxLineBytes(maxLineBytes);
 	const buffer = new ConcatSink();
 	const source = abortableSource(stream, signal);
-	const maxLineBytes = options?.maxLineBytes;
 	try {
 		for await (const chunk of source) {
 			for (const line of buffer.appendAndFlushLines(chunk, maxLineBytes)) {
@@ -183,6 +190,7 @@ export class ConcatSink {
 	 * is set and a line would exceed it, the sink is cleared and an error is thrown.
 	 */
 	*appendAndFlushLines(chunk: Uint8Array, maxLineBytes?: number): Generator<Uint8Array> {
+		if (maxLineBytes !== undefined) assertValidMaxLineBytes(maxLineBytes);
 		let pos = 0;
 		while (pos < chunk.length) {
 			const nl = chunk.indexOf(LF, pos);
