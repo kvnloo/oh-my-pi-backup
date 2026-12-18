@@ -1,5 +1,4 @@
 import { type } from "@oh-my-pi/omptype";
-import * as path from "node:path";
 import type { AgentToolResult, ToolApprovalDecision } from "@oh-my-pi/pi-agent-core";
 import type { ModelCost } from "@oh-my-pi/pi-catalog/types";
 import type { ExtensionAskDialogResult } from "../modes/view-model/overlays/ask-dialog";
@@ -17,10 +16,10 @@ import {
 	applyPlan,
 	approvalStatus,
 	checkVariant,
+	flowDir,
 	gateVariant,
 	initFlow,
 	type PriceLookup,
-	RATCHET_ROOT,
 	RATCHET_STAGES,
 	RatchetError,
 	type RatchetStage,
@@ -288,7 +287,17 @@ export function createRatchetPrelude(session: ToolSession): HostEvalPreludeDefin
 		python: ratchetPython,
 		exports: ["ratchet"],
 		approval: ratchetApproval,
-		approvalCacheTargets: () => [approvalDirectoryKey(path.resolve(session.cwd, RATCHET_ROOT))],
+		// Every action names its flow, so a grant covers that flow's directory alone; an invalid call has no target.
+		approvalCacheTargets: parameters => {
+			const parsed = paramsSchema(parameters);
+			if (parsed instanceof type.errors) return undefined;
+			try {
+				return [approvalDirectoryKey(flowDir(session.cwd, parsed.flow))];
+			} catch (err) {
+				if (err instanceof RatchetError) return undefined;
+				throw err;
+			}
+		},
 		enabled: () => cfgRatchetEnabled.get(session.settings) === true,
 		invoke: async (parameters, context) => {
 			const parsed = paramsSchema(parameters);

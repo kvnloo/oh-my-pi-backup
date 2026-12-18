@@ -278,12 +278,17 @@ export function createDsmPrelude(session: ToolSession): HostEvalPreludeDefinitio
 				return null;
 		}
 	};
-	const findOwnedRef = (match: (db: DisasmDatabase) => boolean): string | undefined => {
+	/** Distinct connected databases this session holds under the active backend, as `invoke` looks them up. */
+	const ownedDatabases = (): DisasmDatabase[] => {
+		const backend = cfgDisasmBackend.get(session.settings);
+		const databases = new Map<string, DisasmDatabase>();
 		for (const entry of owner.references.values()) {
-			if (match(entry.db)) return entry.db.ref;
+			if (entry.backend === backend && entry.db.connected) databases.set(entry.db.handle, entry.db);
 		}
-		return undefined;
+		return [...databases.values()];
 	};
+	const findOwnedRef = (match: (db: DisasmDatabase) => boolean): string | undefined =>
+		ownedDatabases().find(match)?.ref;
 	const resolveDsmTargetRef = (parameters: unknown): string | undefined => {
 		const parsed = paramsSchema(parameters);
 		if (parsed instanceof type.errors) return undefined;
@@ -294,11 +299,16 @@ export function createDsmPrelude(session: ToolSession): HostEvalPreludeDefinitio
 		if (parsed.action === "get") {
 			if (parsed.ref) {
 				const ref = parsed.ref;
-				return findOwnedRef(db => db.id === ref || db.name === ref || db.handle === ref) ?? ref;
+				return findOwnedRef(db => db.id === ref || db.name === ref || db.ref === ref) ?? ref;
 			}
-			return owner.references.size === 1 ? owner.references.values().next().value?.db.ref : undefined;
+			const owned = ownedDatabases();
+			return owned.length === 1 ? owned[0].ref : undefined;
 		}
-		return "lease" in parsed ? owner.references.get(parsed.lease)?.db.ref : undefined;
+		if (!("lease" in parsed)) return undefined;
+		const entry = owner.references.get(parsed.lease);
+		return entry && entry.backend === cfgDisasmBackend.get(session.settings) && entry.db.connected
+			? entry.db.ref
+			: undefined;
 	};
 	return {
 		name: "dsm",

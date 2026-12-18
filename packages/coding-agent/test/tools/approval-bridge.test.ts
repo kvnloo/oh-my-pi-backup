@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
+import { createArchivePrelude } from "@oh-my-pi/pi-coding-agent/archive/prelude-definition";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { type HostEvalPreludeDefinition, invokeEvalPrelude } from "@oh-my-pi/pi-coding-agent/eval/preludes";
@@ -162,9 +163,16 @@ describe("approvalTouchesFilesystem and bridge authorization", () => {
 
 	it("records always-ask-cached grants across invokeEvalPrelude calls via approvalCacheTargets", async () => {
 		const targetFile = path.join(cwd, "open", "notes.txt");
+		const siblingFile = path.join(cwd, "open", "sibling.txt");
 		await Bun.write(targetFile, "hello\n");
+		await Bun.write(siblingFile, "world\n");
 
-		const select = vi.fn(async (_title: string, options: string[]) => options[0]!);
+		// Answer with the exact-file grant, not the directory grant the menu lists first.
+		const select = vi.fn(async (_title: string, options: string[]) => {
+			const choice = options.find(option => option === "Approve File");
+			if (!choice) throw new Error(`No exact-file grant offered: ${options.join(" | ")}`);
+			return choice;
+		});
 		const invoke = vi.fn(async () => ({ content: [{ type: "text" as const, text: "ok" }] }));
 		const prelude: HostEvalPreludeDefinition = {
 			name: "notes",
@@ -204,5 +212,63 @@ describe("approvalTouchesFilesystem and bridge authorization", () => {
 
 		expect(select).toHaveBeenCalledTimes(1);
 		expect(invoke).toHaveBeenCalledTimes(2);
+
+		// A file grant covers that file only: a sibling in the same directory still prompts.
+		await invokeEvalPrelude("notes", { path: "open/sibling.txt" }, { session, toolCallId: "p-3", context: ctx });
+		expect(select).toHaveBeenCalledTimes(2);
+		expect(invoke).toHaveBeenCalledTimes(3);
+	});
+
+	it("does not let an approved single-project archive call satisfy a later all-projects call", async () => {
+		const openDir = path.join(cwd, "open");
+		const select = vi.fn(async (_title: string, options: string[]) => {
+			const choice = options.find(option => option.startsWith("Approve Directory"));
+			if (!choice) throw new Error(`No directory grant offered: ${options.join(" | ")}`);
+			return choice;
+		});
+		const settings = Settings.isolated({ "tools.approvalMode": "always-ask-cached" });
+		const sessionMgr = SessionManager.inMemory(cwd);
+		const session: ToolSession = {
+			cwd,
+			hasUI: true,
+			settings,
+			getSessionFile: () => null,
+			getSessionId: () => sessionMgr.getSessionId(),
+			getSessionSpawns: () => "*",
+			getEvalPreludes: () => [prelude],
+		};
+		// The real archive prelude decides the cache targets; only the host call itself is stubbed.
+		const invoke = vi.fn(async () => ({ content: [{ type: "text" as const, text: "ok" }] }));
+		const prelude: HostEvalPreludeDefinition = { ...createArchivePrelude(session), invoke };
+		const ctx = {
+			hasUI: true,
+			ui: { select } as unknown as ExtensionUIContext,
+			settings,
+			sessionManager: sessionMgr,
+		} as unknown as AgentToolContext;
+
+		await invokeEvalPrelude(
+			"archive",
+			{ action: "sessions", project: openDir },
+			{ session, toolCallId: "a-1", context: ctx },
+		);
+		expect(select).toHaveBeenCalledTimes(1);
+
+		// Repeating the same project is remembered.
+		await invokeEvalPrelude(
+			"archive",
+			{ action: "sessions", project: openDir },
+			{ session, toolCallId: "a-2", context: ctx },
+		);
+		expect(select).toHaveBeenCalledTimes(1);
+
+		// All projects is a wider read than the granted one, so it prompts again.
+		await invokeEvalPrelude(
+			"archive",
+			{ action: "sessions", project: "*" },
+			{ session, toolCallId: "a-3", context: ctx },
+		);
+		expect(select).toHaveBeenCalledTimes(2);
+		expect(invoke).toHaveBeenCalledTimes(3);
 	});
 });

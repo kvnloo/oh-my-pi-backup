@@ -8,7 +8,7 @@ import x11Guidance from "../../prompts/system/browser-x11.md" with { type: "text
 import browserCoreDescription from "../../prompts/tools/browser-core.md" with { type: "text" };
 import browserDescription from "../../prompts/tools/browser.md" with { type: "text" };
 import type { ToolSession } from "../../sdk";
-import { resolveToCwd } from "../path-utils";
+import { isInternalUrlPath, resolveToCwd } from "../path-utils";
 import { redactUrlForLog } from "../../utils/redact-url";
 import { isActEnabled } from "../act/decide";
 import { withPreludeArguments } from "../prelude-arguments";
@@ -33,7 +33,7 @@ export interface BrowserDocumentationOptions {
 
 const BROWSER_PATH_OBJECT_KEYS = ["path", "file", "files", "baseline", "output", "outputPath", "dir", "directory"];
 const BROWSER_FILE_URI_RE = /^file:\/\//i;
-const BROWSER_PATH_METHOD_RE = /file|state|shot|diff|trace|record|har|pdf|download|upload|save|load/i;
+const BROWSER_PATH_METHOD_RE = /file|shot|diff|trace|record|har|pdf|download|upload|save|load/i;
 
 /**
  * The browser eval documentation. Its Linux X11 notes follow the browser's host: they reach agents on Linux, and
@@ -116,15 +116,13 @@ export function createBrowserPreludeDefinition(
 				if (!trimmed || (URL_SCHEME.test(trimmed) && !BROWSER_FILE_URI_RE.test(trimmed))) return;
 				const candidates = BROWSER_FILE_URI_RE.test(trimmed) || trimmed === value ? [trimmed] : [value, trimmed];
 				for (const candidate of candidates) {
-					try {
-						const resolved = resolveToCwd(candidate, session.cwd);
-						if ((!requireExists || fs.existsSync(resolved)) && !paths.includes(resolved)) paths.push(resolved);
-					} catch {
-						// Ignore non-path strings / internal URLs.
-					}
+					// An internal URL is no filesystem path.
+					if (isInternalUrlPath(candidate)) continue;
+					const resolved = resolveToCwd(candidate, session.cwd);
+					if ((!requireExists || fs.existsSync(resolved)) && !paths.includes(resolved)) paths.push(resolved);
 				}
 			};
-			addCandidate(normalized.init_scripts ?? normalized.initScripts, true);
+			addCandidate(normalized.init_scripts, true);
 			addCandidate(normalized.downloads);
 			addCandidate(normalized.url);
 			if (typeof normalized.app === "string" && !APP_KEYWORDS.includes(normalized.app.trim())) {

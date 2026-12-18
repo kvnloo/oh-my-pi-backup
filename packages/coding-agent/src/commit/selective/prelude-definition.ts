@@ -195,22 +195,18 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
 		}
 	};
 
-	const resolveEnclosingRepoRoot = (startDir: string): string => {
-		const resolved = path.resolve(startDir);
-		try {
-			return vcs.gitInfo(resolved)?.repoRoot ?? resolved;
-		} catch {
-			return resolved;
-		}
-	};
-	const resolveCommitTargetRoot = (parameters: unknown): string => {
+	/** The repository root enclosing `startDir`; `undefined` outside a repository. */
+	const resolveEnclosingRepoRoot = (startDir: string): string | undefined =>
+		vcs.gitInfo(path.resolve(startDir))?.repoRoot;
+	/** The repository a call acts on; `undefined` for invalid arguments or an unknown draft, so no grant covers it. */
+	const resolveCommitTargetRoot = (parameters: unknown): string | undefined => {
 		const parsed = paramsSchema(parameters);
-		if (parsed instanceof type.errors) return resolveEnclosingRepoRoot(session.cwd);
+		if (parsed instanceof type.errors) return undefined;
 		if (parsed.action === "draft") {
 			const base = parsed.repo === undefined ? session.cwd : resolveToCwd(parsed.repo, session.cwd);
 			return resolveEnclosingRepoRoot(base);
 		}
-		return drafts.get(parsed.draft)?.draft.root ?? resolveEnclosingRepoRoot(session.cwd);
+		return drafts.get(parsed.draft)?.draft.root;
 	};
 	return {
 		name: "commit",
@@ -224,9 +220,10 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
 			const parsed = paramsSchema(parameters);
 			return parsed instanceof type.errors || parsed.action === "commit" ? "exec" : "read";
 		},
-		approvalCacheTargets: parameters => [
-			approvalTreeSearchKey(approvalDirectoryKey(resolveCommitTargetRoot(parameters))),
-		],
+		approvalCacheTargets: parameters => {
+			const root = resolveCommitTargetRoot(parameters);
+			return root ? [approvalTreeSearchKey(approvalDirectoryKey(root))] : undefined;
+		},
 		invoke: async (parameters, invocation) => {
 			const parsed = paramsSchema(parameters);
 			if (parsed instanceof type.errors) throw new ToolError(`commit received invalid arguments: ${parsed.summary}`);

@@ -90,7 +90,7 @@ export interface EvalPreludeDefinition {
 	approval?: ToolApproval;
 	/** Target paths keyed under `always-ask-cached` and checked against `tools.restrictedFolders`. */
 	approvalCacheTargets?: ApprovalSubject["approvalCacheTargets"];
-	/** Additional filesystem paths checked against `tools.restrictedFolders` when no cache targets apply. */
+	/** Additional filesystem paths checked against `tools.restrictedFolders`, in addition to any `approvalCacheTargets`. */
 	approvalRestrictionPaths?: ApprovalSubject["approvalRestrictionPaths"];
 	/** Whether this prelude touches the host filesystem (defaults to true for `restrictedFolders`). */
 	approvalTouchesFilesystem?: ApprovalSubject["approvalTouchesFilesystem"];
@@ -196,24 +196,12 @@ async function approvePreludeInvocation(
 	parameters: unknown,
 	context: EvalPreludeContext,
 ): Promise<void> {
-	const subject: ApprovalSubject = {
-		name: definition.name,
-		...(definition.approval !== undefined && { approval: definition.approval }),
-		...(definition.approvalCacheTargets !== undefined && { approvalCacheTargets: definition.approvalCacheTargets }),
-		...(definition.approvalRestrictionPaths !== undefined && {
-			approvalRestrictionPaths: definition.approvalRestrictionPaths,
-		}),
-		...(definition.approvalTouchesFilesystem !== undefined && {
-			approvalTouchesFilesystem: definition.approvalTouchesFilesystem,
-		}),
-	};
 	// Fourth execute-time site: same helper as wrapper/cursor/mcp so a missing
 	// context cannot silently yolo. Empty `context.context` fail-closes;
 	// omitting it inherits the live session settings (schema default yolo).
 	// Through the session's broker the approval is reported like a tool's (events and journal) and an extension
 	// may answer it; a context without one (no extension runner) shows the dialog alone.
-	const broker = context.context?.approvalBroker;
-	await authorizeDirectSubject(subject, parameters, {
+	await authorizeDirectSubject(definition, parameters, {
 		cwd: context.session.cwd,
 		settings: context.session.settings,
 		sessionId: context.session.getSessionId?.() ?? undefined,
@@ -221,13 +209,8 @@ async function approvePreludeInvocation(
 		signal: context.signal,
 		label: `Eval prelude "${definition.name}"`,
 		denyMessage: by => `Eval prelude call denied by ${by === "extension" ? "extension" : "user"}: ${definition.name}`,
-		...(broker && {
-			broker: {
-				broker,
-				toolCallId: context.toolCallId,
-				...(context.parentToolCallId !== undefined && { parentToolCallId: context.parentToolCallId }),
-			},
-		}),
+		toolCallId: context.toolCallId,
+		parentToolCallId: context.parentToolCallId,
 	});
 }
 

@@ -283,23 +283,29 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 			);
 			return secrets.transformResult(result, this.tool.name) as typeof result;
 		} catch (error) {
-			const original = toError(error);
-			const message = secrets.sanitizeText(original.message);
-			const name = secrets.sanitizeText(original.name);
-			const stack = original.stack === undefined ? undefined : secrets.sanitizeText(original.stack);
-			if (
-				message === original.message &&
-				name === original.name &&
-				stack === original.stack &&
-				original.cause === undefined
-			) {
-				throw error;
-			}
-			const safe = new Error(message);
-			safe.name = name;
-			safe.stack = stack;
-			throw safe;
+			throw this.#sanitizeThrownError(error, secrets);
 		}
+	}
+
+	/** The error to throw for `error` with secrets scrubbed: `error` itself when already clean, else a sanitized copy. */
+	#sanitizeThrownError(error: unknown, secrets: AgentToolContext["toolSecrets"]): unknown {
+		if (!secrets) return error;
+		const original = toError(error);
+		const message = secrets.sanitizeText(original.message);
+		const name = secrets.sanitizeText(original.name);
+		const stack = original.stack === undefined ? undefined : secrets.sanitizeText(original.stack);
+		if (
+			message === original.message &&
+			name === original.name &&
+			stack === original.stack &&
+			original.cause === undefined
+		) {
+			return error;
+		}
+		const safe = new Error(message);
+		safe.name = name;
+		safe.stack = stack;
+		return safe;
 	}
 
 	#observableArgs(params: unknown, context: AgentToolContext | undefined): Record<string, unknown> {
@@ -322,7 +328,11 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 		effectiveParams: Static<TParameters>;
 		pendingAdditionalContext?: string;
 	}> {
-		const result = await withToolApprovalScope(() => this.#authorize(toolCallId, params, signal, context));
+		const result = await withToolApprovalScope(() => this.#authorize(toolCallId, params, signal, context)).catch(
+			(error: unknown) => {
+				throw this.#sanitizeThrownError(error, context?.toolSecrets);
+			},
+		);
 		result.cancelPreflight();
 		return {
 			effectiveParams: result.effectiveParams,
@@ -765,6 +775,14 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 	}
 }
 
+/** Schema of the synthetic tool that stands in for a plain approval subject during bridge authorization. */
+const EMPTY_BRIDGE_PARAMETERS = type({});
+
+/**
+ * Authorize a bridge call (eval prelude, subagent fallback) against `subject`: through the extension
+ * runner's full gate when `wrapWithRunner` is set and a runner exists, else the direct approval helper.
+ * Returns the effective (possibly extension-revised) params.
+ */
 export async function authorizeBridgeSubject(
 	subject: AgentTool | ApprovalSubject,
 	params: unknown,
@@ -786,14 +804,22 @@ export async function authorizeBridgeSubject(
 	if (options.wrapWithRunner) {
 		const runner = options.session.getExtensionRunner?.();
 		if (runner) {
-			const syntheticTool: AgentTool = {
-				...subject,
-				label: options.label,
-				description: "",
-				parameters: type({}),
-				execute: async () => ({ content: [], details: undefined }),
-			};
-			const wrapper = new ExtensionToolWrapper(syntheticTool, runner);
+			// A real tool keeps its prototype, getters and metadata; only a bare subject needs a stand-in.
+			const wrapper: ExtensionToolWrapper =
+				"execute" in subject
+					? new ExtensionToolWrapper(subject, runner)
+					: new ExtensionToolWrapper(
+							{
+								...subject,
+								label: options.label,
+								description: "",
+								parameters: EMPTY_BRIDGE_PARAMETERS,
+								execute: async () => {
+									throw new Error("Bridge authorization wrapper does not execute tools");
+								},
+							} satisfies AgentTool,
+							runner,
+						);
 			const { effectiveParams } = await wrapper.authorize(
 				options.toolCallId,
 				params,
@@ -810,6 +836,7 @@ export async function authorizeBridgeSubject(
 		context: options.context,
 		signal: options.signal,
 		label: options.label,
+		toolCallId: options.toolCallId,
 	});
 	return params;
 }

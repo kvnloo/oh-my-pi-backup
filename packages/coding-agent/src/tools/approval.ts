@@ -572,7 +572,8 @@ function isWithinFolder(root: string, candidate: string): boolean {
  * Absolute filesystem paths a call touches, keyed like grants (symlinks resolved, case-folded on
  * Windows); `recursive` marks a search that reads the whole tree below its path. A call whose tool
  * reports no targets is matched by the directory it runs in — its own `cwd` argument when it names
- * one, else the session's — plus any `approvalRestrictionPaths`. Non-filesystem targets (internal
+ * one, else the session's. Any `approvalRestrictionPaths` are checked in addition to the
+ * `approvalCacheTargets`. Non-filesystem targets (internal
  * and web URLs) touch no folder.
  */
 function restrictionSubjects(
@@ -597,7 +598,7 @@ function restrictionSubjects(
 		subjects.push(...extraRestrictionSubjects);
 		return subjects;
 	}
-	const subjects = [...extraRestrictionSubjects];
+	const subjects = extraRestrictionSubjects;
 	if (tool.approvalTouchesFilesystem?.(args) === false) return subjects;
 	if (cwd === undefined) return subjects;
 	let workingDirectory = cwd;
@@ -1306,6 +1307,9 @@ export function approvalAnswerForChoice(
  * Resolve and interactively prompt approval for a non-wrapped bridge subject
  * (eval preludes and unwrapped subagent fallback). Shared across bridge sites
  * so missing-UI fail-closed behavior and `context` forwarding cannot drift.
+ * When the context carries an `approvalBroker` and a `toolCallId` is given, the broker reports and
+ * journals the approval like a tool's and lets extensions answer it while a UI is present; without
+ * a UI the call always fails closed.
  */
 export async function authorizeDirectSubject(
 	subject: ApprovalSubject,
@@ -1317,8 +1321,10 @@ export async function authorizeDirectSubject(
 		context?: AgentToolContext;
 		signal?: AbortSignal;
 		label: string;
-		/** Reports the approval through the session's broker, so extensions may answer it even without a UI. */
-		broker?: { broker: ApprovalBroker; toolCallId: string; parentToolCallId?: string };
+		/** The calling tool call's id; with `context.approvalBroker` it reports the approval through the broker. */
+		toolCallId?: string;
+		/** Parent tool call id; defaults to `context.parentToolCallId`. */
+		parentToolCallId?: string;
 		/** Error message for a denial; defaults to `<label> denied by user|extension.` */
 		denyMessage?: (by: ApprovalAnswerer) => string;
 	},
@@ -1345,12 +1351,16 @@ export async function authorizeDirectSubject(
 
 	const ui = options.context?.hasUI === false ? undefined : options.context?.ui;
 	const noUiMessage =
-		`${options.label} requires approval but no interactive UI is available.\n` +
-		`Set tools.approval.${subject.name}: allow or use an interactive UI to approve the call.`;
-	// Without a broker nobody but the dialog can answer, so no UI fails closed up front.
-	if (!ui && !options.broker) throw new Error(noUiMessage);
+		resolved.source === "restriction"
+			? `${options.label} requires approval but no interactive UI is available.\n` +
+				`Reason: ${resolved.reason}\n` +
+				`tools.restrictedFolders asks in every approval mode; use an interactive UI to approve the call.`
+			: `${options.label} requires approval but no interactive UI is available.\n` +
+				`Set tools.approval.${subject.name}: allow or use an interactive UI to approve the call.`;
 	const grantable = grants !== undefined && resolved.source === "mode" && hasApprovalCacheTargets(subject, args);
-	const { broker } = options;
+	const { toolCallId } = options;
+	const broker = toolCallId === undefined ? undefined : options.context?.approvalBroker;
+	const parentToolCallId = options.parentToolCallId ?? options.context?.parentToolCallId;
 	const { answer, by } = await untilAborted(options.signal, () =>
 		requestApproval(ui, subject, args, {
 			reason: resolved.reason,
@@ -1358,12 +1368,12 @@ export async function authorizeDirectSubject(
 			signal: options.signal,
 			broker: broker
 				? {
-						broker: broker.broker,
+						broker,
 						subject: {
 							sessionId: sessionId ?? "",
 							approvalId: crypto.randomUUID(),
-							toolCallId: broker.toolCallId,
-							...(broker.parentToolCallId !== undefined && { parentToolCallId: broker.parentToolCallId }),
+							toolCallId: toolCallId ?? "",
+							...(parentToolCallId !== undefined && { parentToolCallId }),
 							toolName: subject.name,
 							...(resolved.reason ? { reason: resolved.reason } : {}),
 							approvalMode: mode,
@@ -1374,7 +1384,16 @@ export async function authorizeDirectSubject(
 				: null,
 		}),
 	);
-	if (!ui) throw new Error(noUiMessage);
+	if (!ui) {
+		if (resolved.source === "restriction") {
+			throw new Error(
+				`${options.label} requires approval but no interactive UI is available.\n` +
+					`Reason: ${resolved.reason}\n` +
+					`A restricted folder (tools.restrictedFolders) asks in every approval mode.`,
+			);
+		}
+		throw new Error(noUiMessage);
+	}
 	if (answer === "deny") {
 		const denier = by === "extension" ? "extension" : "user";
 		throw new Error(options.denyMessage?.(by) ?? `${options.label} denied by ${denier}.`);

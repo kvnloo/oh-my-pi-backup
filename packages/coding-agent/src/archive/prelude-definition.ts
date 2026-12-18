@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import { type } from "@oh-my-pi/omptype";
 import { readerIncludesThinking } from "@oh-my-pi/snapcompact";
 import { PUBLIC_TRANSCRIPT_KINDS, withoutThinkingDetail } from "../session/transcript-view";
@@ -114,8 +115,13 @@ const PROJECT_SCOPED_ACTIONS: Partial<Record<ArchiveParams["action"], true>> = {
 	stats: true,
 };
 
-function isPathLikeId(id: string): boolean {
-	return id.includes("/") || id.endsWith(".jsonl") || id.startsWith("~");
+/**
+ * Whether a session `id` names a transcript file, as `archiveView` and `resolveSessionFile` read it: a
+ * `.jsonl` path (resolved against the cwd) or an absolute path. Any other id is a prefix searched under the
+ * sessions directory.
+ */
+function isSessionFileId(id: string): boolean {
+	return id.endsWith(".jsonl") || path.isAbsolute(id);
 }
 
 /**
@@ -264,36 +270,34 @@ export function createArchivePrelude(session: ToolSession): HostEvalPreludeDefin
 		python: archivePython,
 		exports: ["archive"],
 		approval: "read",
+		// One target per call, the narrowest the call reads: a single project's folder or a session file never
+		// satisfies a call across the whole sessions directory.
 		approvalCacheTargets: parameters => {
-			const targets = [approvalDirectoryKey(getSessionsDir())];
+			const sessionsTarget = approvalDirectoryKey(getSessionsDir());
 			const parsed = paramsSchema(parameters);
-			if (!(parsed instanceof type.errors)) {
-				if (Object.hasOwn(PROJECT_SCOPED_ACTIONS, parsed.action)) {
-					const project = "project" in parsed ? parsed.project : undefined;
-					if (project === undefined) {
-						targets.push(approvalDirectoryKey(session.cwd));
-					} else if (project !== "*") {
-						targets.push(approvalDirectoryKey(resolveToCwd(project, session.cwd)));
-					}
-				}
-				if ("id" in parsed && isPathLikeId(parsed.id)) {
-					const key = approvalTargetKey(session.cwd, parsed.id);
-					if (key) targets.push(key);
-				}
+			if (parsed instanceof type.errors) return [sessionsTarget];
+			if ("id" in parsed) {
+				const file = isSessionFileId(parsed.id) ? approvalTargetKey(session.cwd, parsed.id) : undefined;
+				return [file ?? sessionsTarget];
 			}
-			return targets;
+			if (Object.hasOwn(PROJECT_SCOPED_ACTIONS, parsed.action)) {
+				const project = "project" in parsed ? parsed.project : undefined;
+				if (project === undefined) return [approvalDirectoryKey(session.cwd)];
+				if (project !== "*") return [approvalDirectoryKey(resolveToCwd(project, session.cwd))];
+			}
+			return [sessionsTarget];
 		},
 		approvalRestrictionPaths: parameters => {
+			const sessionsDir = getSessionsDir();
 			const parsed = paramsSchema(parameters);
-			if (parsed instanceof type.errors) return undefined;
-			if (Object.hasOwn(PROJECT_SCOPED_ACTIONS, parsed.action) && "project" in parsed && parsed.project === "*") {
-				return [session.cwd, ...resolveRestrictedFolderPaths(session.settings, session.cwd)];
-			}
-			if (parsed.action === "projects" || ("id" in parsed && !isPathLikeId(parsed.id))) {
-				const restricted = resolveRestrictedFolderPaths(session.settings, session.cwd);
-				return restricted.length > 0 ? restricted : undefined;
-			}
-			return undefined;
+			if (parsed instanceof type.errors) return [sessionsDir];
+			const acrossProjects =
+				parsed.action === "projects" ||
+				("id" in parsed && !isSessionFileId(parsed.id)) ||
+				(Object.hasOwn(PROJECT_SCOPED_ACTIONS, parsed.action) && "project" in parsed && parsed.project === "*");
+			return acrossProjects
+				? [sessionsDir, ...resolveRestrictedFolderPaths(session.settings, session.cwd)]
+				: [sessionsDir];
 		},
 		enabled: () => cfgArchiveEnabled.get(session.settings) === true,
 		invoke: async (parameters, context) => {
