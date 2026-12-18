@@ -23,6 +23,10 @@
 - Fixed the omp pass DeepSeek V4.1 Flash context window: 1M tokens instead of 128K
 - Dynamically routed LiteLLM models now use the gateway’s reported cost for streaming Chat Completions, even when the routing alias has no catalog price ([#23254](https://github.com/can1357/oh-my-pi/issues/23254), [#23279](https://github.com/can1357/oh-my-pi/pull/23279) by [@callmejie6](https://github.com/callmejie6)).
 
+### Added
+
+- Added GigaAM v4 (`local/gigaam-v4-ru-en`), a local dictation model for Russian and English ([#22958](https://github.com/can1357/oh-my-pi/pull/22958) by [@mttzzz](https://github.com/mttzzz)).
+
 ## [19.8.0] - 2026-12-17
 
 ### Added
