@@ -22,6 +22,7 @@ import {
 	authorizeDirectSubject,
 	denyError,
 	extensionAnswerable,
+	hasApprovalCacheTargets,
 	recordApprovalGrant,
 	buildApprovalPrompt,
 	resolveApproval,
@@ -500,7 +501,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 			resolved.policy === "prompt" &&
 			resolved.source === "mode" &&
 			pendingSafetyChecks.length === 0;
-		const cacheTargets = grantable ? (this.tool.approvalCacheTargets?.(resolvedArgs)?.length ?? 0) > 0 : false;
+		const cacheTargets = grantable && hasApprovalCacheTargets(this.tool, resolvedArgs);
 		// A prompt the approval mode raised can be approved for the rest of the session — unless the call
 		// can be remembered by target instead, which keeps the grant to what it touches.
 		const sessionScope =
@@ -641,7 +642,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 				throw new Error(`Tool call denied by ${by === "extension" ? "extension" : "user"}: ${this.tool.name}`);
 			}
 			if (answer === "session" && sessionScope) this.runner.grantSessionApproval(sessionScope.key);
-			if (typeof answer === "object" && approvalGrants) {
+			if (cacheTargets && typeof answer === "object" && approvalGrants) {
 				recordApprovalGrant(this.tool, resolvedArgs, approvalGrants, resolved.tier, answer);
 			}
 			if (pendingSafetyChecks.length > 0) {

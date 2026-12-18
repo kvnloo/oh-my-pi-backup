@@ -221,6 +221,11 @@ function approvalCacheTargets(tool: ApprovalSubject, args: unknown): string[] {
 	return (tool.approvalCacheTargets?.(args) ?? []).filter(target => typeof target === "string" && target.length > 0);
 }
 
+/** Whether the tool reports at least one cache target for this call, so a grant can remember it. */
+export function hasApprovalCacheTargets(tool: ApprovalSubject, args: unknown): boolean {
+	return approvalCacheTargets(tool, args).length > 0;
+}
+
 /**
  * The folder key whose one-level grant covers `target`: a directory key is its own folder, an
  * absolute file key its parent's. `undefined` for anything else (internal or web URLs, tree keys).
@@ -608,6 +613,21 @@ function restrictionSubjects(
 	return subjects;
 }
 
+/** Configured restricted folders as absolute paths: blanks dropped, `~` expanded, relatives resolved against `base`. */
+function normalizeRestrictedFolders(restrictedFolders: readonly unknown[], base: string): string[] {
+	const folders: string[] = [];
+	for (const entry of restrictedFolders) {
+		if (typeof entry !== "string" || entry.trim().length === 0) continue;
+		folders.push(path.resolve(base, expandTilde(entry.trim())));
+	}
+	return folders;
+}
+
+/** `tools.restrictedFolders` of `settings` as absolute paths for calls running in `cwd`. */
+export function resolveRestrictedFolderPaths(settings: Settings | undefined, cwd: string): string[] {
+	return settings ? normalizeRestrictedFolders(cfgToolsRestrictedFolders.get(settings), cwd) : [];
+}
+
 /**
  * The prompt reason for a call that touches a restricted folder, or `undefined` when it touches
  * none. A restricted folder covers itself and everything below it; a recursive search rooted above
@@ -621,14 +641,10 @@ export function restrictedFolderReason(
 	restrictions: ApprovalRestrictions | undefined,
 ): string | undefined {
 	if (!restrictions || restrictions.restrictedFolders.length === 0) return undefined;
-	const base = restrictions.cwd ?? process.cwd();
 	// Compared by key, shown as configured: a Windows key is case-folded.
-	const folders: { key: string; label: string }[] = [];
-	for (const entry of restrictions.restrictedFolders) {
-		if (typeof entry !== "string" || entry.trim().length === 0) continue;
-		const label = path.resolve(base, expandTilde(entry.trim()));
-		folders.push({ key: approvalCacheKeyForPath(label), label });
-	}
+	const folders = normalizeRestrictedFolders(restrictions.restrictedFolders, restrictions.cwd ?? process.cwd()).map(
+		label => ({ key: approvalCacheKeyForPath(label), label }),
+	);
 	if (folders.length === 0) return undefined;
 	for (const subject of restrictionSubjects(tool, args, restrictions.cwd)) {
 		for (const { key, label } of folders) {
@@ -1301,6 +1317,10 @@ export async function authorizeDirectSubject(
 		context?: AgentToolContext;
 		signal?: AbortSignal;
 		label: string;
+		/** Reports the approval through the session's broker, so extensions may answer it even without a UI. */
+		broker?: { broker: ApprovalBroker; toolCallId: string; parentToolCallId?: string };
+		/** Error message for a denial; defaults to `<label> denied by user|extension.` */
+		denyMessage?: (by: ApprovalAnswerer) => string;
 	},
 ): Promise<void> {
 	options.signal?.throwIfAborted();
@@ -1308,10 +1328,9 @@ export async function authorizeDirectSubject(
 	const { approvalMode: mode, userPolicies: policies } = resolveApprovalFromContext(
 		options.context ?? (settings ? { settings } : undefined),
 	);
+	const sessionId = options.sessionId || options.context?.sessionManager?.getSessionId?.() || undefined;
 	const grants =
-		mode === "always-ask-cached" && options.sessionId
-			? getApprovalGrants(settings?.getAgentDir(), options.sessionId)
-			: undefined;
+		mode === "always-ask-cached" && sessionId ? getApprovalGrants(settings?.getAgentDir(), sessionId) : undefined;
 	const resolved = resolveApproval(
 		subject,
 		args,
@@ -1324,25 +1343,43 @@ export async function authorizeDirectSubject(
 	if (resolved.policy === "deny") throw denyError(resolved, subject.name);
 	if (resolved.policy !== "prompt") return;
 
-	const ui = options.context?.ui;
-	if (!ui || options.context?.hasUI === false) {
-		throw new Error(
-			`${options.label} requires approval but no interactive UI is available.\n` +
-				`Set tools.approval.${subject.name}: allow or use an interactive UI to approve the call.`,
-		);
-	}
-	const grantable =
-		grants !== undefined && resolved.source === "mode" && (subject.approvalCacheTargets?.(args)?.length ?? 0) > 0;
-	const { answer } = await untilAborted(options.signal, () =>
+	const ui = options.context?.hasUI === false ? undefined : options.context?.ui;
+	const noUiMessage =
+		`${options.label} requires approval but no interactive UI is available.\n` +
+		`Set tools.approval.${subject.name}: allow or use an interactive UI to approve the call.`;
+	// Without a broker nobody but the dialog can answer, so no UI fails closed up front.
+	if (!ui && !options.broker) throw new Error(noUiMessage);
+	const grantable = grants !== undefined && resolved.source === "mode" && hasApprovalCacheTargets(subject, args);
+	const { broker } = options;
+	const { answer, by } = await untilAborted(options.signal, () =>
 		requestApproval(ui, subject, args, {
 			reason: resolved.reason,
 			grants: grantable,
 			signal: options.signal,
-			broker: null,
+			broker: broker
+				? {
+						broker: broker.broker,
+						subject: {
+							sessionId: sessionId ?? "",
+							approvalId: crypto.randomUUID(),
+							toolCallId: broker.toolCallId,
+							...(broker.parentToolCallId !== undefined && { parentToolCallId: broker.parentToolCallId }),
+							toolName: subject.name,
+							...(resolved.reason ? { reason: resolved.reason } : {}),
+							approvalMode: mode,
+							safetyChecks: false,
+						},
+						answerable: extensionAnswerable(resolved, { hasUI: ui !== undefined, safetyChecks: false }),
+					}
+				: null,
 		}),
 	);
-	if (answer === "deny") throw new Error(`${options.label} denied by user.`);
-	if (grants && typeof answer === "object") {
+	if (!ui) throw new Error(noUiMessage);
+	if (answer === "deny") {
+		const denier = by === "extension" ? "extension" : "user";
+		throw new Error(options.denyMessage?.(by) ?? `${options.label} denied by ${denier}.`);
+	}
+	if (grantable && typeof answer === "object" && grants) {
 		recordApprovalGrant(subject, args, grants, resolved.tier, answer);
 	}
 }

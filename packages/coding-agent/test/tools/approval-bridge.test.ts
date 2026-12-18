@@ -162,7 +162,7 @@ describe("approvalTouchesFilesystem and bridge authorization", () => {
 
 	it("records always-ask-cached grants across invokeEvalPrelude calls via approvalCacheTargets", async () => {
 		const targetFile = path.join(cwd, "open", "notes.txt");
-		fs.writeFileSync(targetFile, "hello\n");
+		await Bun.write(targetFile, "hello\n");
 
 		const select = vi.fn(async (_title: string, options: string[]) => options[0]!);
 		const invoke = vi.fn(async () => ({ content: [{ type: "text" as const, text: "ok" }] }));

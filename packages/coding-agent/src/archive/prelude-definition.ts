@@ -2,6 +2,7 @@ import { type } from "@oh-my-pi/omptype";
 import { readerIncludesThinking } from "@oh-my-pi/snapcompact";
 import { PUBLIC_TRANSCRIPT_KINDS, withoutThinkingDetail } from "../session/transcript-view";
 import { getSessionsDir } from "@oh-my-pi/pi-utils/dirs";
+import { resolveRestrictedFolderPaths } from "../tools/approval";
 import { approvalDirectoryKey } from "../tools/approval-cache";
 import { shortenPath } from "../utils/render-utils";
 import { ToolError } from "../tools/tool-errors";
@@ -12,7 +13,7 @@ import type { ToolSession } from "../tools";
 import { resolveToCwd } from "../tools/path-utils";
 import type { TranscriptRegexFlags } from "@oh-my-pi/pi-natives";
 import { approvalTargetKey } from "../tools/approval-targets";
-import { cfgArchiveEnabled, cfgToolsRestrictedFolders } from "../tools/settings";
+import { cfgArchiveEnabled } from "../tools/settings";
 import { type ActivityScope, archiveCalls, archiveGrep, archiveMessages, archiveStats } from "./activity";
 import {
 	type ArchiveView,
@@ -256,15 +257,6 @@ function describeArchiveCall(parameters: unknown): string | undefined {
  * sessions, recaps, session search, and tool-call activity.
  */
 export function createArchivePrelude(session: ToolSession): HostEvalPreludeDefinition {
-	const configuredRestrictedFolders = (): string[] => {
-		const folders: string[] = [];
-		for (const folder of cfgToolsRestrictedFolders.get(session.settings)) {
-			if (typeof folder === "string" && folder.trim().length > 0) {
-				folders.push(resolveToCwd(folder.trim(), session.cwd));
-			}
-		}
-		return folders;
-	};
 	return {
 		name: "archive",
 		documentation: archiveDocumentation,
@@ -295,10 +287,10 @@ export function createArchivePrelude(session: ToolSession): HostEvalPreludeDefin
 			const parsed = paramsSchema(parameters);
 			if (parsed instanceof type.errors) return undefined;
 			if (Object.hasOwn(PROJECT_SCOPED_ACTIONS, parsed.action) && "project" in parsed && parsed.project === "*") {
-				return [session.cwd, ...configuredRestrictedFolders()];
+				return [session.cwd, ...resolveRestrictedFolderPaths(session.settings, session.cwd)];
 			}
 			if (parsed.action === "projects" || ("id" in parsed && !isPathLikeId(parsed.id))) {
-				const restricted = configuredRestrictedFolders();
+				const restricted = resolveRestrictedFolderPaths(session.settings, session.cwd);
 				return restricted.length > 0 ? restricted : undefined;
 			}
 			return undefined;
