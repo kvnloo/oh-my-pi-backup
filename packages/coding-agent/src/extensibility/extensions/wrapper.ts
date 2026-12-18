@@ -519,10 +519,16 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 				resolved.source === "mode" &&
 				pendingSafetyChecks.length === 0;
 			const cacheTargets = grantable && hasApprovalCacheTargets(this.tool, resolvedArgs);
+			// A target-cached tool that declines to cache this call (mixed tiers) must not widen to a tool-wide grant.
+			const declinedCacheTargets =
+				approvalMode === "always-ask-cached" &&
+				grantable &&
+				this.tool.approvalCacheTargets !== undefined &&
+				!cacheTargets;
 			// A prompt the approval mode raised can be approved for the rest of the session — unless the call
 			// can be remembered by target instead, which keeps the grant to what it touches.
 			const sessionScope =
-				!privateApproval && pendingSafetyChecks.length === 0 && !cacheTargets
+				!privateApproval && pendingSafetyChecks.length === 0 && !cacheTargets && !declinedCacheTargets
 					? sessionApprovalScope(resolved, toolName)
 					: undefined;
 			const sessionApproved = sessionScope !== undefined && this.runner.hasSessionApproval(sessionScope.key);

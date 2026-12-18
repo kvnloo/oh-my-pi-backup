@@ -349,6 +349,15 @@ export function createDsmPrelude(session: ToolSession): HostEvalPreludeDefinitio
 			const key = approvalTargetKey(session.cwd, splitSliceRef(ref).path);
 			return key ? [key] : undefined;
 		},
+		// An unowned bare ref is cached under an opaque `dsm:id:` key, but `get` may still open it as a file below the cwd.
+		approvalRestrictionPaths: parameters => {
+			const ref = resolveDsmTargetRef(parameters);
+			const parsed = paramsSchema(parameters);
+			if (!ref || parsed instanceof type.errors || parsed.action !== "get" || findOwnedRef(db => db.ref === ref)) {
+				return undefined;
+			}
+			return [resolveToCwd(splitSliceRef(ref).path, session.cwd)];
+		},
 		invoke: async (parameters, context) => {
 			const parsed = paramsSchema(parameters);
 			if (parsed instanceof type.errors) throw new ToolError(`dsm received invalid arguments: ${parsed.summary}`);

@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { type } from "@oh-my-pi/omptype";
 import { readerIncludesThinking } from "@oh-my-pi/snapcompact";
 import { PUBLIC_TRANSCRIPT_KINDS, withoutThinkingDetail } from "../session/transcript-view";
-import { getSessionsDir } from "@oh-my-pi/pi-utils/dirs";
+import { getHistoryDbPath, getSessionsDir } from "@oh-my-pi/pi-utils/dirs";
 import { resolveRestrictedFolderPaths } from "../tools/approval";
 import { sessionDirForCwd } from "../session/session-paths";
 import { approvalDirectoryKey } from "../tools/approval-cache";
@@ -285,7 +285,11 @@ export function createArchivePrelude(session: ToolSession): HostEvalPreludeDefin
 			const paths = [getSessionsDir()];
 			const project = "project" in parsed ? parsed.project : undefined;
 			if (project !== "*" && !("id" in parsed) && parsed.action !== "projects") {
-				paths.push(sessionDirForCwd(project === undefined ? session.cwd : resolveToCwd(project, session.cwd)));
+				const projectPath = project === undefined ? session.cwd : resolveToCwd(project, session.cwd);
+				paths.push(projectPath, sessionDirForCwd(projectPath));
+			}
+			if (parsed.action === "recaps") {
+				paths.push(session.sessionManager?.getRecapJournalPath?.() ?? getHistoryDbPath());
 			}
 			const acrossProjects =
 				parsed.action === "projects" || ("id" in parsed && !isSessionFileId(parsed.id)) || project === "*";

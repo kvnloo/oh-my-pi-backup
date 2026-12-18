@@ -1679,7 +1679,16 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		if (rawPath.length === 0) return undefined;
 		const parts = this.#approvalParts(rawPath);
 		if (!this.#hasMixedApprovalTiers(parts)) return undefined;
-		return this.#approvalKeysOfParts(parts).filter(key => path.isAbsolute(key));
+		const keys = this.#approvalKeysOfParts(parts);
+		// A PDF image member reads its backing PDF, so that file (possibly a symlink into a restricted folder) is checked too.
+		for (const part of parts) {
+			const readPath = splitImageQuestionTarget(part).path;
+			const pdfImageRead = splitPathAndSel(readPath).sel === undefined ? splitPdfImageReadPath(readPath) : null;
+			if (!pdfImageRead) continue;
+			const key = approvalTargetKey(this.session.cwd, pdfImageRead.pdfPath);
+			if (key !== undefined && !keys.includes(key)) keys.push(key);
+		}
+		return keys.filter(key => path.isAbsolute(key));
 	};
 	readonly formatApprovalDetails = (args: unknown): string[] => {
 		const rawPath = args && typeof args === "object" && "path" in args ? String(args.path ?? "") : "";

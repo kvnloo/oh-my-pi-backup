@@ -146,7 +146,12 @@ export function createBrowserPreludeDefinition(
 			addCandidate(normalized.downloads);
 			addCandidate(normalized.url);
 			if (Array.isArray(normalized.argv)) {
-				addCandidate(findUserDataDirInArgs(normalized.argv.filter(arg => typeof arg === "string")));
+				// Browser launch resolves `--user-data-dir` with `path.resolve` (attach.ts), not `resolveToCwd`.
+				const userDataDir = findUserDataDirInArgs(normalized.argv.filter(arg => typeof arg === "string"));
+				if (userDataDir) {
+					const resolved = path.resolve(session.cwd, userDataDir);
+					if (!paths.includes(resolved)) paths.push(resolved);
+				}
 			}
 			if (typeof normalized.app === "string" && !APP_KEYWORDS.includes(normalized.app.trim())) {
 				addCandidate(normalized.app);

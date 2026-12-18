@@ -4,7 +4,8 @@
 
 ### Added
 
-- In `always-ask-cached` mode, the `archive`, `commit`, `dsm`, `ratchet`, and `browser` eval preludes now record approvals per target (for example one project's sessions, one session file, or one flow) instead of per tool, and `tools.restrictedFolders` now applies to the files and folders they touch. Read-tier `archive` calls, `commit` `draft`, and `dsm` calls now prompt until you grant them.
+- In `always-ask-cached` mode, the `archive`, `commit`, `dsm`, and `ratchet` eval preludes now record approvals per target (for example one project's sessions, one session file, or one flow) instead of per tool. Targeted read-tier `archive` calls, `commit` `draft`, and `dsm` calls now prompt until you grant them.
+- `tools.restrictedFolders` now applies to the files and folders the `archive`, `commit`, `dsm`, `ratchet`, and `browser` eval preludes touch.
 
 ### Fixed
 

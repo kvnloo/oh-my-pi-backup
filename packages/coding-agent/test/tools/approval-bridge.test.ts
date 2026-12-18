@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import * as nodeUrl from "node:url";
 import { type } from "@oh-my-pi/omptype";
@@ -21,13 +22,14 @@ import {
 	authorizeBridgeSubject,
 	ExtensionToolWrapper,
 } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/wrapper";
+import { createReadToolDefinition } from "@oh-my-pi/pi-coding-agent/extensibility/legacy-pi-coding-agent-shim";
 import { createRatchetPrelude } from "@oh-my-pi/pi-coding-agent/ratchet/prelude-definition";
 import { SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets/obfuscator";
 import { obfuscateToolArguments, obfuscateToolResult } from "@oh-my-pi/pi-coding-agent/secrets/message-transform";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { sessionDirForCwd } from "@oh-my-pi/pi-coding-agent/session/session-paths";
-import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import type { Tool, ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import {
 	type ApprovalSubject,
 	approvalFolderCandidate,
@@ -41,6 +43,7 @@ import { createBrowserPreludeDefinition } from "@oh-my-pi/pi-coding-agent/tools/
 import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
 import { isRecord, TempDir } from "@oh-my-pi/pi-utils";
 import { __saveDirsForTests, getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
+import { noopContextActions, noopExtensionActions } from "../helpers/sdk-bare-session";
 
 let temp: TempDir;
 let cwd: string;
@@ -411,6 +414,8 @@ describe("approvalRestrictionPaths and cache targets", () => {
 		expect(tool.approval(mixed)).toBe("exec");
 		expect(tool.approvalCacheTargets(mixed)).toBeUndefined();
 		expect(tool.approvalRestrictionPaths(mixed)).toContain(approvalTargetKey(cwd, "restricted/doc.pdf:page-1.png"));
+		// The PDF behind the image member is checked too: it may be a symlink into a restricted folder.
+		expect(tool.approvalRestrictionPaths(mixed)).toContain(approvalTargetKey(cwd, pdf));
 
 		const restrictions = restrictionsOf([restricted]);
 		// An exec-tier grant is never remembered for the plain text file: the call has nothing to remember.
@@ -429,6 +434,43 @@ describe("approvalRestrictionPaths and cache targets", () => {
 		expect(tool.approvalCacheTargets(plain)).toHaveLength(2);
 		expect(tool.approvalRestrictionPaths(plain)).toBeUndefined();
 		expect(resolveApproval(tool, plain, "yolo", {}, undefined, restrictions).policy).toBe("allow");
+	});
+
+	it("applies the same mixed-tier handling through the legacy createReadToolDefinition", () => {
+		fs.writeFileSync(path.join(cwd, "open", "notes.txt"), "hello\n");
+		fs.writeFileSync(path.join(restricted, "doc.pdf"), "%PDF-1.4\n");
+		const definition = createReadToolDefinition(cwd);
+		const { approvalRestrictionPaths } = definition as {
+			approvalRestrictionPaths?: ApprovalSubject["approvalRestrictionPaths"];
+		};
+		const subject: ApprovalSubject = {
+			name: definition.name,
+			approval: definition.approval,
+			approvalCacheTargets: definition.approvalCacheTargets,
+			approvalRestrictionPaths,
+		};
+		const mixed = { path: "open/notes.txt;restricted/doc.pdf:page-1.png" };
+
+		expect(resolveApproval(subject, mixed, "yolo", {}, undefined, undefined)).toMatchObject({
+			policy: "allow",
+			tier: "exec",
+		});
+		expect(subject.approvalCacheTargets?.(mixed)).toBeUndefined();
+		expect(resolveApproval(subject, mixed, "yolo", {}, undefined, restrictionsOf([restricted]))).toMatchObject({
+			policy: "prompt",
+			source: "restriction",
+		});
+		// A list of plain files keeps its read tier and stays outside the restricted folder.
+		expect(
+			resolveApproval(
+				subject,
+				{ path: "open/notes.txt;open/other.txt" },
+				"yolo",
+				{},
+				undefined,
+				restrictionsOf([restricted]),
+			),
+		).toMatchObject({ policy: "allow", tier: "read" });
 	});
 });
 
@@ -469,6 +511,40 @@ describe("archive prelude approval keys", () => {
 		expect(select).toHaveBeenCalledTimes(2);
 		await authorize(prelude, { action: "sessions", project: "*" }, "arch-all");
 		expect(select).toHaveBeenCalledTimes(3);
+	});
+
+	it("enforces restrictedFolders on a single project, also when the call omits its project", () => {
+		const settings = Settings.isolated();
+		const restrictions = restrictionsOf([restricted]);
+		const prelude = createArchivePrelude(makeSession(settings));
+		const sessions = (args: Record<string, unknown>) =>
+			resolveApproval(prelude, { action: "sessions", ...args }, "yolo", {}, undefined, restrictions);
+
+		expect(sessions({ project: restricted })).toMatchObject({ policy: "prompt", source: "restriction" });
+		expect(sessions({ project: path.join(cwd, "open") }).policy).toBe("allow");
+		// An omitted project means the session's own cwd.
+		expect(sessions({}).policy).toBe("allow");
+		const insideRestricted = createArchivePrelude({ ...makeSession(settings), cwd: restricted });
+		expect(
+			resolveApproval(insideRestricted, { action: "sessions" }, "yolo", {}, undefined, restrictions),
+		).toMatchObject({ policy: "prompt", source: "restriction" });
+	});
+
+	it("keys all-project calls on archive:all and offers a plain Approve grant, never a file grant", async () => {
+		const prelude = createArchivePrelude(
+			makeSession(Settings.isolated({ "tools.approvalMode": "always-ask-cached" })),
+		);
+		expect(prelude.approvalCacheTargets?.({ action: "projects" })).toEqual(["archive:all"]);
+		expect(prelude.approvalCacheTargets?.({ action: "session", id: "abc123" })).toEqual(["archive:all"]);
+
+		const { select, authorize } = cachedDirectApprover(option => option === "Approve");
+		await authorize(prelude, { action: "session", id: "abc123" }, "all-1");
+		const offered = select.mock.calls[0]![1];
+		expect(offered).toContain("Approve");
+		expect(offered).toContain("Always Approve");
+		expect(offered).not.toContain("Approve File");
+		expect(offered).not.toContain("Always Approve File");
+		expect(offered.some(option => option.startsWith("Approve Directory"))).toBe(false);
 	});
 });
 
@@ -607,6 +683,40 @@ describe("authorizeDirectSubject with toolSecrets", () => {
 		expect((noUi as Error).message).not.toContain(secret);
 		expect((noUi as Error).message).toContain(token);
 	});
+
+	it("scrubs secrets from errors thrown while resolving approvalCacheTargets", async () => {
+		const { secret, token, toolSecrets } = namedSecret();
+		const settings = Settings.isolated({
+			"tools.approvalMode": "yolo",
+			"tools.restrictedFolders": [restricted],
+		});
+		const sessionMgr = SessionManager.inMemory(cwd);
+		const error = await authorizeDirectSubject(
+			{
+				name: "throwing_targets",
+				approval: "read",
+				approvalCacheTargets: () => {
+					throw new Error(`cannot resolve ${secret}`);
+				},
+			},
+			{ path: secret },
+			{
+				cwd,
+				settings,
+				sessionId: sessionMgr.getSessionId(),
+				context: makeToolContext({ hasUI: false, settings, sessionManager: sessionMgr, toolSecrets }),
+				label: "throwing_targets",
+				toolCallId: "targets-throw",
+			},
+		).then(
+			() => undefined,
+			(caught: unknown) => caught,
+		);
+		expect(error).toBeInstanceOf(Error);
+		expect((error as Error).message).toContain("cannot resolve");
+		expect((error as Error).message).not.toContain(secret);
+		expect((error as Error).message).toContain(token);
+	});
 });
 
 describe("prelude approvalRestrictionPaths", () => {
@@ -653,6 +763,53 @@ describe("prelude approvalRestrictionPaths", () => {
 				restrictions,
 			).policy,
 		).toBe("allow");
+	});
+
+	it.each(["saveState", "loadState"] as const)(
+		"restricts an argless browser %s to the default state folder",
+		method => {
+			const prelude = browserPrelude();
+			const stateDir = path.join(os.homedir(), ".omp", "browser-state");
+			const argless = { chain: [{ method, args: [] }] };
+
+			expect(prelude.approvalRestrictionPaths?.(argless)).toContain(stateDir);
+			expect(resolveApproval(prelude, argless, "yolo", {}, undefined, restrictionsOf([stateDir]))).toMatchObject({
+				policy: "prompt",
+				source: "restriction",
+			});
+			// An explicit path replaces the default folder.
+			const explicit = { chain: [{ method, args: [path.join(cwd, "open", "state.json")] }] };
+			expect(prelude.approvalRestrictionPaths?.(explicit)).not.toContain(stateDir);
+		},
+	);
+
+	it("keeps dsm open path-based and restricts an unowned get ref that resolves into a restricted folder", () => {
+		const session = makeSession(Settings.isolated());
+		const prelude = createDsmPrelude(session);
+		try {
+			const restrictions = restrictionsOf([restricted]);
+			const asksForRestriction = { policy: "prompt", source: "restriction" };
+
+			const open = { action: "open", path: "restricted/bin.elf" };
+			expect(prelude.approvalCacheTargets?.(open)).toEqual([approvalTargetKey(cwd, "restricted/bin.elf")!]);
+			expect(resolveApproval(prelude, open, "yolo", {}, undefined, restrictions)).toMatchObject(asksForRestriction);
+
+			// A path-like ref keeps path semantics.
+			const pathRef = { action: "get", ref: "restricted/bin.elf" };
+			expect(resolveApproval(prelude, pathRef, "yolo", {}, undefined, restrictions)).toMatchObject(
+				asksForRestriction,
+			);
+
+			// A bare unowned ref caches under an opaque key, yet `get` may open it as a file below the cwd.
+			const bare = { action: "get", ref: "secret.bin" };
+			expect(prelude.approvalCacheTargets?.(bare)).toEqual(["dsm:id:secret.bin"]);
+			expect(resolveApproval(prelude, bare, "yolo", {}, undefined, restrictions).policy).toBe("allow");
+			expect(resolveApproval(prelude, bare, "yolo", {}, undefined, restrictionsOf([cwd]))).toMatchObject(
+				asksForRestriction,
+			);
+		} finally {
+			void releaseDsmReferences(session);
+		}
 	});
 
 	it("keeps an unowned bare dsm id opaque and never offers the session cwd as a folder grant", () => {
@@ -725,6 +882,7 @@ describe("authorizeBridgeSubject through the extension runner", () => {
 	async function withRunner<T>(
 		extensions: Extension[],
 		run: (runner: ExtensionRunner, sessionMgr: SessionManager) => Promise<T>,
+		ui?: ExtensionUIContext,
 	): Promise<T> {
 		const authStorage = await AuthStorage.create(path.join(cwd, "auth.db"));
 		try {
@@ -736,6 +894,7 @@ describe("authorizeBridgeSubject through the extension runner", () => {
 				sessionMgr,
 				new ModelRegistry(authStorage),
 			);
+			if (ui) runner.initialize(noopExtensionActions(), noopContextActions(), undefined, ui);
 			return await run(runner, sessionMgr);
 		} finally {
 			authStorage.close();
@@ -856,6 +1015,124 @@ describe("authorizeBridgeSubject through the extension runner", () => {
 				),
 			).rejects.toThrow(/requires approval/i);
 		});
+	});
+
+	/**
+	 * Runs `authorize` on a probe tool whose preflight entry is registered by `before`, so any failure
+	 * afterwards must release it through `cancel`. `tool` sees whether the preflight has run yet.
+	 */
+	async function authorizeAfterPreflight(options: {
+		mode: "always-ask" | "always-ask-cached";
+		tool: (preflighted: () => boolean) => Partial<AgentTool>;
+		abortInPreflight?: boolean;
+	}) {
+		return withRunner([], async (runner, sessionMgr) => {
+			let preflighted = false;
+			const controller = new AbortController();
+			const before = vi.fn(() => {
+				preflighted = true;
+				if (options.abortInPreflight) controller.abort(new Error("stop"));
+				return undefined;
+			});
+			const cancel = vi.fn();
+			runner.setToolCallPreflight({ before, cancel });
+			const execute = vi.fn(async () => ({ content: [{ type: "text" as const, text: "ran" }] }));
+			const wrapper = new ExtensionToolWrapper(
+				probeTool(
+					execute,
+					options.tool(() => preflighted),
+				),
+				runner,
+			);
+			const settings = Settings.isolated({ "tools.approvalMode": options.mode });
+			const error = await wrapper
+				.authorize(
+					"preflight-1",
+					{},
+					controller.signal,
+					makeToolContext({ hasUI: false, settings, sessionManager: sessionMgr }),
+				)
+				.then(
+					() => undefined,
+					(caught: unknown) => caught,
+				);
+			return { error, before, cancel, execute };
+		});
+	}
+
+	it.each([
+		[
+			"approvalCacheTargets throws",
+			"always-ask-cached",
+			(preflighted: () => boolean): Partial<AgentTool> => ({
+				approval: "write",
+				approvalCacheTargets: () => {
+					if (preflighted()) throw new Error("cache targets exploded");
+					return undefined;
+				},
+			}),
+			false,
+			/cache targets exploded/,
+		],
+		[
+			"approval throws",
+			"always-ask",
+			(preflighted: () => boolean): Partial<AgentTool> => ({
+				approval: () => {
+					if (preflighted()) throw new Error("approval exploded");
+					return "read";
+				},
+			}),
+			false,
+			/approval exploded/,
+		],
+		[
+			"the call aborts while awaiting approval",
+			"always-ask",
+			(): Partial<AgentTool> => ({ approval: "exec" }),
+			true,
+			/Aborted/,
+		],
+	] as const)(
+		"authorize releases the preflight entry when %s",
+		async (_name, mode, tool, abortInPreflight, message) => {
+			const { error, before, cancel, execute } = await authorizeAfterPreflight({ mode, tool, abortInPreflight });
+			// The preflight ran, so the entry exists and the failure must release exactly that call's.
+			expect(before).toHaveBeenCalledTimes(1);
+			expect(error).toBeInstanceOf(Error);
+			expect((error as Error).message).toMatch(message);
+			expect(cancel).toHaveBeenCalledTimes(1);
+			expect(cancel).toHaveBeenCalledWith("preflight-1");
+			expect(execute).not.toHaveBeenCalled();
+		},
+	);
+
+	it("never offers a tool-wide session grant for a mixed-tier ReadTool in always-ask-cached", async () => {
+		fs.writeFileSync(path.join(cwd, "open", "notes.txt"), "hello\n");
+		fs.writeFileSync(path.join(restricted, "doc.pdf"), "%PDF-1.4\n");
+		const settings = Settings.isolated({ "tools.approvalMode": "always-ask-cached" });
+		const select = vi.fn(
+			async (_title: string, options: string[]) =>
+				options.find(option => option === "Approve" || option === "Approve Once") ?? "Deny",
+		);
+		await withRunner(
+			[],
+			async (runner, sessionMgr) => {
+				const wrapper = new ExtensionToolWrapper(new ReadTool(makeSession(settings, sessionMgr)) as Tool, runner);
+				const mixed = { path: "open/notes.txt;restricted/doc.pdf:page-1.png" };
+				const context = makeToolContext({ hasUI: true, settings, sessionManager: sessionMgr });
+
+				await wrapper.authorize("mixed-1", mixed, undefined, context);
+				// Nothing was remembered, neither by target nor tool-wide: the same call asks again.
+				await wrapper.authorize("mixed-2", mixed, undefined, context);
+				expect(select).toHaveBeenCalledTimes(2);
+				for (const [, options] of select.mock.calls) {
+					expect(options).not.toContain("Approve read for this session");
+					expect(options.some(option => option.includes("for this session"))).toBe(false);
+				}
+			},
+			{ select } as unknown as ExtensionUIContext,
+		);
 	});
 
 	it("ExtensionToolWrapper.authorize scrubs toolSecrets from thrown errors without executing", async () => {

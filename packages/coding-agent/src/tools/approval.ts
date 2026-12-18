@@ -931,7 +931,8 @@ function approvalGrantChoices(
 	}
 	const targets = approvalCacheTargets(tool, args);
 	if (targets.some(target => target !== folder?.key)) {
-		const files = targets.every(approvalTargetNamesFile);
+		// Opaque keys (`archive:all`, `dsm:id:…`) name no file: only absolute paths can.
+		const files = targets.every(target => path.isAbsolute(target) && approvalTargetNamesFile(target));
 		grants.push({
 			scope: "target",
 			label: files ? "Approve File" : "Approve",
@@ -1345,68 +1346,77 @@ export async function authorizeDirectSubject(
 	// consumes or creates a cached grant: the same handling as `ExtensionToolWrapper`.
 	const secrets = options.context?.toolSecrets;
 	const scrub = (text: string): string => secrets?.sanitizeText(text) ?? text;
-	const observableArgs =
-		secrets && typeof args === "object" && args !== null
-			? secrets.sanitizeArguments(args as Record<string, unknown>, subject.name)
-			: args;
-	const privateApproval = observableArgs !== args;
-	const resolved = resolveApproval(
-		subject,
-		args,
-		mode,
-		policies,
-		privateApproval ? undefined : grants,
-		approvalRestrictions(settings, options.cwd),
-		options.context,
-	);
-	if (resolved.policy === "deny") throw new Error(scrub(denyError(resolved, subject.name).message));
-	if (resolved.policy !== "prompt") return;
-	const reason = resolved.reason === undefined ? undefined : scrub(resolved.reason);
+	// Target resolution and the broker can echo raw argument values in their errors: scrub them on the way out.
+	try {
+		const observableArgs =
+			secrets && typeof args === "object" && args !== null
+				? secrets.sanitizeArguments(args as Record<string, unknown>, subject.name)
+				: args;
+		const privateApproval = observableArgs !== args;
+		const resolved = resolveApproval(
+			subject,
+			args,
+			mode,
+			policies,
+			privateApproval ? undefined : grants,
+			approvalRestrictions(settings, options.cwd),
+			options.context,
+		);
+		if (resolved.policy === "deny") throw new Error(scrub(denyError(resolved, subject.name).message));
+		if (resolved.policy !== "prompt") return;
+		const reason = resolved.reason === undefined ? undefined : scrub(resolved.reason);
 
-	const ui = options.context?.hasUI === false ? undefined : options.context?.ui;
-	const noUiMessage = scrub(
-		resolved.source === "restriction"
-			? `${options.label} requires approval but no interactive UI is available.\n` +
-					`Reason: ${resolved.reason}\n` +
-					`A restricted folder (tools.restrictedFolders) asks in every approval mode.`
-			: `${options.label} requires approval but no interactive UI is available.\n` +
-					`Set tools.approval.${subject.name}: allow or use an interactive UI to approve the call.`,
-	);
-	const grantable =
-		!privateApproval && grants !== undefined && resolved.source === "mode" && hasApprovalCacheTargets(subject, args);
-	const broker = options.context?.approvalBroker;
-	if (!ui && !broker) throw new Error(noUiMessage);
-	const parentToolCallId = options.parentToolCallId ?? options.context?.parentToolCallId;
-	const { answer, by } = await untilAborted(options.signal, () =>
-		requestApproval(ui, subject, privateApproval ? observableArgs : args, {
-			reason,
-			grants: grantable,
-			signal: options.signal,
-			sanitizeText: secrets?.sanitizeText,
-			broker: broker
-				? {
-						broker,
-						subject: {
-							sessionId: sessionId ?? "",
-							approvalId: crypto.randomUUID(),
-							toolCallId: options.toolCallId,
-							...(parentToolCallId !== undefined && { parentToolCallId }),
-							toolName: subject.name,
-							...(reason ? { reason } : {}),
-							approvalMode: mode,
-							safetyChecks: false,
-						},
-						answerable: extensionAnswerable(resolved, { hasUI: ui !== undefined, safetyChecks: false }),
-					}
-				: null,
-		}),
-	);
-	if (!ui) throw new Error(noUiMessage);
-	if (answer === "deny") {
-		const denier = by === "extension" ? "extension" : "user";
-		throw new Error(scrub(options.denyMessage?.(by) ?? `${options.label} denied by ${denier}.`));
-	}
-	if (grantable && typeof answer === "object" && grants) {
-		recordApprovalGrant(subject, args, grants, resolved.tier, answer);
+		const ui = options.context?.hasUI === false ? undefined : options.context?.ui;
+		const noUiMessage = scrub(
+			resolved.source === "restriction"
+				? `${options.label} requires approval but no interactive UI is available.\n` +
+						`Reason: ${resolved.reason}\n` +
+						`A restricted folder (tools.restrictedFolders) asks in every approval mode.`
+				: `${options.label} requires approval but no interactive UI is available.\n` +
+						`Set tools.approval.${subject.name}: allow or use an interactive UI to approve the call.`,
+		);
+		const grantable =
+			!privateApproval &&
+			grants !== undefined &&
+			resolved.source === "mode" &&
+			hasApprovalCacheTargets(subject, args);
+		const broker = options.context?.approvalBroker;
+		if (!ui && !broker) throw new Error(noUiMessage);
+		const parentToolCallId = options.parentToolCallId ?? options.context?.parentToolCallId;
+		const { answer, by } = await untilAborted(options.signal, () =>
+			requestApproval(ui, subject, privateApproval ? observableArgs : args, {
+				reason,
+				grants: grantable,
+				signal: options.signal,
+				sanitizeText: secrets?.sanitizeText,
+				broker: broker
+					? {
+							broker,
+							subject: {
+								sessionId: sessionId ?? "",
+								approvalId: crypto.randomUUID(),
+								toolCallId: options.toolCallId,
+								...(parentToolCallId !== undefined && { parentToolCallId }),
+								toolName: subject.name,
+								...(reason ? { reason } : {}),
+								approvalMode: mode,
+								safetyChecks: false,
+							},
+							answerable: extensionAnswerable(resolved, { hasUI: ui !== undefined, safetyChecks: false }),
+						}
+					: null,
+			}),
+		);
+		if (!ui) throw new Error(noUiMessage);
+		if (answer === "deny") {
+			const denier = by === "extension" ? "extension" : "user";
+			throw new Error(scrub(options.denyMessage?.(by) ?? `${options.label} denied by ${denier}.`));
+		}
+		if (grantable && typeof answer === "object" && grants) {
+			recordApprovalGrant(subject, args, grants, resolved.tier, answer);
+		}
+	} catch (err) {
+		if (secrets && err instanceof Error) err.message = scrub(err.message);
+		throw err;
 	}
 }
