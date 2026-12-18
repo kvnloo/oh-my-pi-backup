@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { type } from "@oh-my-pi/omptype";
 import type { AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
 import { createArchivePrelude } from "@oh-my-pi/pi-coding-agent/archive/prelude-definition";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
@@ -40,6 +41,16 @@ afterEach(() => {
 	temp.removeSync();
 });
 
+/** Builds a tool context with inert defaults; `overrides` supply the fields a case cares about. */
+function makeToolContext(overrides: Partial<AgentToolContext> & Pick<AgentToolContext, "settings" | "sessionManager">) {
+	return {
+		isIdle: () => true,
+		hasQueuedMessages: () => false,
+		abort: () => {},
+		...overrides,
+	} as AgentToolContext;
+}
+
 /** An always-ask-cached session with a UI whose menu answers with the first option `pick` accepts. */
 function cachedGrantHarness(
 	pick: (option: string) => boolean,
@@ -67,12 +78,12 @@ function cachedGrantHarness(
 		getEvalPreludes: () => [prelude],
 	};
 	const prelude = buildPrelude(session, invoke);
-	const ctx = {
+	const ctx = makeToolContext({
 		hasUI: true,
 		ui: { select } as unknown as ExtensionUIContext,
 		settings,
 		sessionManager: sessionMgr,
-	} as unknown as AgentToolContext;
+	});
 	return { session, ctx, select, invoke };
 }
 
@@ -106,7 +117,7 @@ describe("approvalTouchesFilesystem and bridge authorization", () => {
 			name: "probe",
 			label: "Probe",
 			description: "Probe tool",
-			parameters: {} as never,
+			parameters: type({}),
 			approval: "read",
 			approvalCacheTargets: args =>
 				isRecord(args) && typeof args.path === "string" ? [approvalTargetKey(cwd, args.path)!] : undefined,
@@ -137,11 +148,7 @@ describe("approvalTouchesFilesystem and bridge authorization", () => {
 						session,
 						toolCallId: "bridge-1",
 						label: "probe",
-						context: {
-							hasUI: false,
-							settings,
-							sessionManager: sessionMgr,
-						} as unknown as AgentToolContext,
+						context: makeToolContext({ hasUI: false, settings, sessionManager: sessionMgr }),
 					},
 				),
 			).rejects.toThrow(/requires approval/i);
@@ -159,11 +166,7 @@ describe("approvalTouchesFilesystem and bridge authorization", () => {
 						session,
 						toolCallId: "bridge-2",
 						label: "direct_probe",
-						context: {
-							hasUI: false,
-							settings,
-							sessionManager: sessionMgr,
-						} as unknown as AgentToolContext,
+						context: makeToolContext({ hasUI: false, settings, sessionManager: sessionMgr }),
 					},
 				),
 			).rejects.toThrow(/requires approval/i);
@@ -181,14 +184,14 @@ describe("approvalTouchesFilesystem and bridge authorization", () => {
 						session,
 						toolCallId: "bridge-3",
 						label: "direct_restricted",
-						context: {
+						context: makeToolContext({
 							hasUI: false,
 							settings: Settings.isolated({
 								"tools.approvalMode": "yolo",
 								"tools.restrictedFolders": [restricted],
 							}),
 							sessionManager: sessionMgr,
-						} as unknown as AgentToolContext,
+						}),
 					},
 				),
 			).rejects.toThrow(/requires approval/i);

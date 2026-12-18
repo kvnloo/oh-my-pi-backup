@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `always-ask-cached` grants are now recorded per target and `tools.restrictedFolders` is enforced across eval preludes (`archive`, `commit`, `dsm`, `ratchet`, `browser`), with approval checked before execution via `ExtensionToolWrapper.authorize` / `authorizeBridgeSubject`
+
 ### Fixed
 
 - `computer.run` now always requires `exec` approval, even with `read_only: true`, and `computer.call` chains reject callback markers

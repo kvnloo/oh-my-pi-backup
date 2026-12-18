@@ -69,6 +69,7 @@ export interface ResolvedExecuteTimeApproval {
 	userPolicies: Record<string, unknown>;
 }
 
+/** Minimal tool or prelude surface evaluated by approval resolution, grant caching, and restricted-folder checks. */
 export type ApprovalSubject = Pick<
 	AgentTool,
 	| "name"
@@ -334,6 +335,7 @@ function isToolTier(value: unknown): value is ToolTier {
 	return typeof value === "string" && TIER_VALUES.has(value as ToolTier);
 }
 
+/** Normalize a tool's raw approval tier or decision object into a structured decision, defaulting unknown values to `"exec"`. */
 export function normalizeApprovalDecision(
 	value: unknown,
 ): Omit<ResolvedApproval, "policy"> & { policy?: ApprovalPolicy } {
@@ -572,9 +574,9 @@ function isWithinFolder(root: string, candidate: string): boolean {
  * Absolute filesystem paths a call touches, keyed like grants (symlinks resolved, case-folded on
  * Windows); `recursive` marks a search that reads the whole tree below its path. A call whose tool
  * reports no targets is matched by the directory it runs in — its own `cwd` argument when it names
- * one, else the session's. Any `approvalRestrictionPaths` are checked in addition to the
- * `approvalCacheTargets`. Non-filesystem targets (internal
- * and web URLs) touch no folder.
+ * one, else the session's; that `cwd` fallback is skipped when `approvalTouchesFilesystem` returns
+ * `false`. Any `approvalRestrictionPaths` are checked in addition to the `approvalCacheTargets`.
+ * Non-filesystem targets (internal and web URLs) touch no folder.
  */
 function restrictionSubjects(
 	tool: ApprovalSubject,
@@ -1307,9 +1309,9 @@ export function approvalAnswerForChoice(
  * Resolve and interactively prompt approval for a non-wrapped bridge subject
  * (eval preludes and unwrapped subagent fallback). Shared across bridge sites
  * so missing-UI fail-closed behavior and `context` forwarding cannot drift.
- * When the context carries an `approvalBroker` and a `toolCallId` is given, the broker reports and
- * journals the approval like a tool's and lets extensions answer it while a UI is present; without
- * a UI the call always fails closed.
+ * When the context carries an `approvalBroker`, the broker reports and journals the approval like
+ * a tool's and lets extensions answer it while a UI is present; without a UI the call always
+ * fails closed.
  */
 export async function authorizeDirectSubject(
 	subject: ApprovalSubject,
