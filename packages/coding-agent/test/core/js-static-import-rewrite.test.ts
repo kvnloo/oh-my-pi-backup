@@ -2,7 +2,10 @@ import { describe, expect, it } from "bun:test";
 
 import { rewriteImports, wrapCode } from "@oh-my-pi/pi-coding-agent/eval/js/context-manager";
 import { indirectEval } from "@oh-my-pi/pi-coding-agent/eval/js/shared/indirect-eval";
-import { wrapSandboxedCellCode } from "@oh-my-pi/pi-coding-agent/eval/js/shared/rewrite-imports";
+import {
+	assertValidSandboxedModuleSyntax,
+	wrapSandboxedCellCode,
+} from "@oh-my-pi/pi-coding-agent/eval/js/shared/rewrite-imports";
 
 // Test fixtures embed user-supplied `import(...)` syntax that the rewriter must
 // transform. The strings are split so static-analysis heuristics don't read them
@@ -137,9 +140,24 @@ describe("rewriteImports", () => {
 
 describe("wrapSandboxedCellCode", () => {
 	it("fails closed on a recovered parse error instead of skipping import validation", async () => {
-		// `with` is a recovered (not thrown) Babel error in module mode; the disallowed import options must not slip past.
-		const cell = `with (o) {}; ${dyn('("x", { with: { type: "css" } })')}.then(() => 1)`;
-		await expect(wrapSandboxedCellCode(cell)).rejects.toBeInstanceOf(SyntaxError);
+		// `with` is a recovered (not thrown) Babel error in module mode; it alone must reject the cell.
+		await expect(wrapSandboxedCellCode("with (o) {}")).rejects.toBeInstanceOf(SyntaxError);
+	});
+
+	it("rejects dynamic import options other than json on otherwise valid syntax", async () => {
+		const cell = `${dyn('("x", { with: { type: "css" } })')}.then(() => 1)`;
+		await expect(wrapSandboxedCellCode(cell)).rejects.toThrow(/Dynamic import\(\) options/);
+	});
+
+	it("reports a TSX syntax error on its own line instead of misdiagnosing earlier valid JSX", async () => {
+		const error = await assertValidSandboxedModuleSyntax("const view = <Box />;\nconst broken = ;", {
+			jsx: true,
+		}).then(
+			() => undefined,
+			(e: unknown) => e,
+		);
+		expect(error).toBeInstanceOf(SyntaxError);
+		expect((error as SyntaxError).message).toContain("(line 2,");
 	});
 });
 

@@ -527,13 +527,17 @@ export class JsRuntime {
 				const signal = options?.signal instanceof AbortSignal ? options.signal : undefined;
 				// Every embedder of this runtime gets the pre-aborted guarantee, even those whose hooks drop `signal`.
 				signal?.throwIfAborted();
-				return surfaceBridgedToolImages(await hooks.callTool(name, args, signal), hooks.onDisplay);
+				return surfaceBridgedToolImages(await hooks.callTool(name, args, signal), output =>
+					hooks.onDisplay(output),
+				);
 			},
 			__omp_prelude__: async (name: string, parameters: unknown) => {
 				const hooks = this.#activeHooks("prelude");
 				if (!hooks) return undefined;
 				const payload = { name, parameters };
-				return surfaceBridgedToolImages(await hooks.callTool("__prelude__", payload), hooks.onDisplay);
+				return surfaceBridgedToolImages(await hooks.callTool("__prelude__", payload), output =>
+					hooks.onDisplay(output),
+				);
 			},
 			__omp_import__: async (source: string, options?: ImportCallOptions) => {
 				const filename = this.#activeFilename();

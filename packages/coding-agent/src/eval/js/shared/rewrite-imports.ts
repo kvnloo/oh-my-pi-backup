@@ -162,8 +162,11 @@ const WHITESPACE = /\s*/y;
  * Babel's first syntax error in `code`, without error recovery: its index and reason code.
  * Returns `undefined` when Babel accepts the cell.
  */
-async function firstSyntaxError(code: string): Promise<{ index: number; reasonCode: string } | undefined> {
-	const result = await tryParseProgram(code, { errorRecovery: false });
+async function firstSyntaxError(
+	code: string,
+	jsx: boolean | undefined,
+): Promise<{ index: number; reasonCode: string } | undefined> {
+	const result = await tryParseProgram(code, { errorRecovery: false, jsx });
 	if (!("error" in result)) return undefined;
 	const { error } = result;
 	if (!(error instanceof Error) || !("loc" in error) || !("reasonCode" in error)) return undefined;
@@ -181,8 +184,8 @@ async function firstSyntaxError(code: string): Promise<{ index: number; reasonCo
  * `instanceof`, `as` or `satisfies`, puts its error on the token after it, past any whitespace. When
  * escaping the backtick still leaves the cell failing on that token, the follower is the error: no hint.
  */
-async function earlyTemplateClose(code: string): Promise<number | undefined> {
-	const first = await firstSyntaxError(code);
+async function earlyTemplateClose(code: string, jsx: boolean | undefined): Promise<number | undefined> {
+	const first = await firstSyntaxError(code, jsx);
 	if (first === undefined) return undefined;
 	const at = code.lastIndexOf("`", first.index - 1);
 	if (at < 0 || at >= first.index) return undefined;
@@ -197,7 +200,7 @@ async function earlyTemplateClose(code: string): Promise<number | undefined> {
 	WHITESPACE.lastIndex = errorEnd;
 	const operandAt = ACCEPTED_FOLLOWERS.has(name) ? errorEnd + (WHITESPACE.exec(code)?.[0].length ?? 0) : errorEnd;
 	if (first.index > operandAt) return undefined;
-	const repaired = await firstSyntaxError(`${code.slice(0, at)}\\${code.slice(at)}`);
+	const repaired = await firstSyntaxError(`${code.slice(0, at)}\\${code.slice(at)}`, jsx);
 	if (repaired === undefined) return at;
 	// The inserted backslash moves every later position by one.
 	if (repaired.index - 1 <= first.index || repaired.reasonCode === UNTERMINATED_TEMPLATE) return undefined;
@@ -263,12 +266,15 @@ function buildCellSyntaxError(code: string, error: unknown, closeAt: number | un
  * reported errors. Returns `undefined` when Babel accepts the
  * cell (the engine error is then the better signal). Runs only on the failure path.
  */
-export async function diagnoseCellSyntaxError(code: string): Promise<SyntaxError | undefined> {
-	const parsed = await tryParseProgram(code);
+export async function diagnoseCellSyntaxError(
+	code: string,
+	options: { jsx?: boolean } = {},
+): Promise<SyntaxError | undefined> {
+	const parsed = await tryParseProgram(code, { jsx: options.jsx });
 	// Babel recovers from some errors (e.g. `break;` outside a loop) and reports them on the AST.
 	const error = "error" in parsed ? parsed.error : parsed.recovered[0];
 	if (error === undefined) return undefined;
-	return buildCellSyntaxError(code, error, await earlyTemplateClose(code));
+	return buildCellSyntaxError(code, error, await earlyTemplateClose(code, options.jsx));
 }
 
 // Callee substituted for dynamic `import(...)` calls. Functions handed to puppeteer
@@ -904,16 +910,13 @@ function instrumentBindingAssignments(
  */
 async function demoteTopLevelLexicals(
 	code: string,
-	options: { publishGlobals?: boolean; ast?: ParsedProgram | null } = {},
+	ast: ParsedProgram | null,
+	publishGlobals: boolean,
 ): Promise<string> {
-	const publishGlobals = options.publishGlobals === true;
 	const fastPath = publishGlobals ? /\b(?:const|let|class|var|function)\b/ : /\b(?:const|let|class)\b/;
 	if (!fastPath.test(code)) return code;
 
-	const ast = options.ast !== undefined ? options.ast : await parseProgram(code);
-	if (!ast) {
-		return code;
-	}
+	if (!ast) return code;
 
 	const targets: BabelPublishableDecl[] = [];
 	for (const node of ast.program.body) {
@@ -1147,34 +1150,33 @@ type WrappedCellCode = {
 	finalExpressionSuppressed?: boolean;
 };
 
+/**
+ * Shared cell pipeline. `sandboxed` validates module/macro syntax before and after
+ * TypeScript stripping, disables Bun macros, and rewrites static imports to native
+ * `import()` while leaving dynamic imports alone; the standard mode does none of that.
+ */
 async function wrapCellPipeline(
 	code: string,
-	options: {
-		initialAst?: ParsedProgram;
-		noMacros?: boolean;
-		afterStrip?: (stripped: string) => Promise<ParsedProgram | null>;
-		rewriteImports?: { callee?: "omp" | "native"; rewriteDynamic?: boolean };
-	} = {},
+	sandboxed: boolean,
+	initialAst?: ParsedProgram,
 ): Promise<WrappedCellCode> {
-	const finalExpression = await returnFinalExpression(code, options.initialAst);
+	const finalExpression = await returnFinalExpression(code, initialAst);
 	let currentAst = finalExpression.ast;
-	const stripped = stripTypeScriptSyntax(finalExpression.source, options.noMacros ? { noMacros: true } : undefined);
+	const stripped = stripTypeScriptSyntax(finalExpression.source, sandboxed ? { noMacros: true } : undefined);
 	if (stripped !== finalExpression.source) {
-		currentAst = options.afterStrip ? ((await options.afterStrip(stripped)) ?? undefined) : undefined;
+		currentAst = sandboxed ? await assertValidSandboxedModuleSyntax(stripped) : undefined;
 	}
+	const rewriteOptions = sandboxed ? { callee: "native" as const, rewriteDynamic: false } : {};
 	const importsRewritten = await rewriteImports(
 		stripped,
-		currentAst ? { ...options.rewriteImports, ast: currentAst } : options.rewriteImports,
+		currentAst ? { ...rewriteOptions, ast: currentAst } : rewriteOptions,
 	);
 	if (importsRewritten !== stripped) {
 		currentAst = undefined;
 	}
 	const postRewriteAst = currentAst ?? (await parseProgram(importsRewritten));
 	const needsAsyncWrapper = astRequiresAsyncWrapper(postRewriteAst);
-	const demoted = await demoteTopLevelLexicals(importsRewritten, {
-		publishGlobals: needsAsyncWrapper,
-		ast: postRewriteAst,
-	});
+	const demoted = await demoteTopLevelLexicals(importsRewritten, postRewriteAst, needsAsyncWrapper);
 	return {
 		source: needsAsyncWrapper ? `(async () => {\n${demoted}\n})()` : demoted,
 		asyncWrapped: needsAsyncWrapper,
@@ -1184,15 +1186,14 @@ async function wrapCellPipeline(
 }
 
 export async function wrapCode(code: string): Promise<WrappedCellCode> {
-	return wrapCellPipeline(code);
+	return wrapCellPipeline(code, false);
 }
 
 const MACRO_SPECIFIER_RE = /^\s*macro:/i;
 
 function checkDisallowedAttributes(node: unknown): string | undefined {
-	const record = node as { attributes?: BabelAttributeNode[]; assertions?: BabelAttributeNode[] };
-	const attrs = [...(record.attributes ?? []), ...(record.assertions ?? [])];
-	for (const attr of attrs) {
+	const { attributes } = node as { attributes?: BabelAttributeNode[] };
+	for (const attr of attributes ?? []) {
 		const key = attr.key.type === "Identifier" ? attr.key.name : attr.key.value;
 		if (key !== "type" || attr.value.value !== "json") {
 			return `Import attribute "${key}: ${attr.value.value}" is not supported in the sandbox.`;
@@ -1261,7 +1262,10 @@ export async function assertValidSandboxedModuleSyntax(
 	const parsed = await tryParseProgram(code, { jsx: options.jsx });
 	if (!("ast" in parsed) || parsed.recovered.length > 0) {
 		// Fail closed: unparsed or partially recovered source (e.g. sloppy-mode `with`) could hide disallowed imports.
-		throw (await diagnoseCellSyntaxError(code)) ?? new SyntaxError("Failed to parse module syntax in the sandbox.");
+		throw (
+			(await diagnoseCellSyntaxError(code, { jsx: options.jsx })) ??
+			new SyntaxError("Failed to parse module syntax in the sandbox.")
+		);
 	}
 	const ast = parsed.ast;
 	const topLevelNodes = new Set<unknown>(ast.program.body);
@@ -1313,10 +1317,5 @@ export async function assertValidSandboxedModuleSyntax(
 export async function wrapSandboxedCellCode(code: string): Promise<WrappedCellCode> {
 	// Validate module/macro syntax BEFORE TypeScript transpilation so Bun.Transpiler never executes macros.
 	const parsedAst = await assertValidSandboxedModuleSyntax(code);
-	return wrapCellPipeline(code, {
-		initialAst: parsedAst,
-		noMacros: true,
-		afterStrip: stripped => assertValidSandboxedModuleSyntax(stripped),
-		rewriteImports: { callee: "native", rewriteDynamic: false },
-	});
+	return wrapCellPipeline(code, true, parsedAst);
 }

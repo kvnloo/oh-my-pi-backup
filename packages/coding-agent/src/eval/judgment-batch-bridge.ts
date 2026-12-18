@@ -209,7 +209,6 @@ export class JudgmentBatch {
 	#eventTimer: NodeJS.Timeout | undefined;
 	#resultsRead = false;
 	#failuresRead = false;
-	#closed = false;
 
 	constructor(
 		session: ToolSession,
@@ -285,12 +284,11 @@ export class JudgmentBatch {
 	}
 
 	/**
-	 * Whether the batch may be evicted to make room: closed, or settled with every
+	 * Whether the batch may be evicted to make room: settled with every
 	 * non-empty bucket (successes, failures) already read by the caller. A
 	 * running batch, or one with unread results or failures, is never drained.
 	 */
 	isDrained(): boolean {
-		if (this.#closed) return true;
 		if (this.#running) return false;
 		const succeeded = this.#settled.length - this.#failed;
 		return (succeeded === 0 || this.#resultsRead) && (this.#failed === 0 || this.#failuresRead);
@@ -346,12 +344,6 @@ export class JudgmentBatch {
 		this.#controller.abort(new ToolError("judge_batch cancelled"));
 		this.#session.asyncJobManager?.cancel(this.id, { ownerId: this.ownerId });
 		return true;
-	}
-
-	/** Cancel the batch and mark it evictable; the caller forgets it afterwards. */
-	close(): void {
-		this.cancel();
-		this.#closed = true;
 	}
 
 	#markAllRead(): void {
@@ -563,7 +555,7 @@ export function releaseJudgmentBatches(ownerId: string, sessionScope?: string): 
 	for (const [id, batch] of batches) {
 		if (batch.ownerId !== ownerId) continue;
 		if (sessionScope !== undefined && batch.sessionScope !== sessionScope) continue;
-		batch.close();
+		batch.cancel();
 		batches.delete(id);
 	}
 }
@@ -643,7 +635,7 @@ export async function runEvalJudgmentBatch(
 		}
 		case "close": {
 			const batch = requireBatch(args, session);
-			batch.close();
+			batch.cancel();
 			batches.delete(batch.id);
 			return { closed: true };
 		}
