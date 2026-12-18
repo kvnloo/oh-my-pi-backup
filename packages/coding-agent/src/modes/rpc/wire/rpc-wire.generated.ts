@@ -853,6 +853,12 @@ export interface SubagentMessages {
 	messages: AgentMessage[];
 }
 
+/** An agent owning listed jobs, or an ancestor linking one to the session. */
+export interface AsyncJobAgent {
+	id: string;
+	parentId?: string;
+}
+
 /** A background job as `/jobs` lists it. */
 export interface AsyncJob {
 	id: string;
@@ -1905,6 +1911,7 @@ export interface SteerSubagentParams {
 
 export interface GetJobsResult {
 	jobs: AsyncJob[];
+	agents: AsyncJobAgent[];
 }
 
 export interface LiveStartParams {
