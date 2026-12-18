@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The Linux window matcher now accepts AT-SPI frame titles that append a ` - <suffix>` (Chromium multi-profile) to the native X11 title, pairing both frames to the same window instead of failing the match (#23202).
+
 ## [19.7.1] - 2026-12-17
 
 ### Fixed
