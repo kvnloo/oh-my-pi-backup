@@ -1538,12 +1538,13 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		const hasExistingQueryDirPrefix = (fullPath: string, queryIndex: number): boolean => {
 			if (queryIndex < 0) return false;
 			const rest = fullPath.slice(queryIndex);
-			const rel = rest.search(/[\\/]/);
+			const rel = rest.search(process.platform === "win32" ? /[\\/]/ : /\//);
 			if (rel === -1) return false;
 			return probeLiteralPathExistsSync(fullPath.slice(0, queryIndex + rel), this.session.cwd) !== "missing";
 		};
 		const imageQuestionSplit = splitImageQuestionTarget(rawPath);
 		let shouldPeelImageQuestion = isUrlOrInternal;
+		let extraTarget: string | undefined;
 		if (!isUrlOrInternal && imageQuestionSplit.path !== rawPath) {
 			const literalProbe = probeLiteralPathExistsSync(rawPath, this.session.cwd);
 			const peeledKey = approvalTargetKey(this.session.cwd, imageQuestionSplit.path);
@@ -1554,6 +1555,9 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				!peeledIsDirectory &&
 				!hasExistingQueryDirPrefix(rawPath, rawPath.indexOf("?"))
 			) {
+				// Peeling is suppressed, but execution may still read the peeled image file: cover both.
+				extraTarget = splitPathAndSelPreferringLiteralSync(imageQuestionSplit.path, this.session.cwd).path;
+			} else if (literalProbe === "missing" && !peeledIsDirectory) {
 				const candidatePath = splitPathAndSelPreferringLiteralSync(rawPath, this.session.cwd).path;
 				const candidateProbe =
 					candidatePath === rawPath ? literalProbe : probeLiteralPathExistsSync(candidatePath, this.session.cwd);
@@ -1608,6 +1612,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		) {
 			targets.push(selectorless);
 		}
+		if (extraTarget !== undefined) targets.push(extraTarget);
 		const keys: string[] = [];
 		for (const target of targets) {
 			const key = approvalTargetKey(this.session.cwd, target);

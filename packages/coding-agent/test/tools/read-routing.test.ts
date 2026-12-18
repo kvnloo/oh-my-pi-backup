@@ -506,13 +506,26 @@ describe("read approval over delimited lists and unsplittable entries", () => {
 		expect(targets).not.toContain(directoryGrant as string);
 	});
 
-	it("keeps the path inside an existing `data.json?q=` directory as a grant candidate", () => {
-		write("data.json", JSON.stringify({ name: "n" }));
-		fs.mkdirSync(path.join(dir, "data.json?q="));
+	it.skipIf(process.platform === "win32")("covers both `img.png` and `img.png?%71=/x` when both exist", () => {
+		write("img.png", "png");
+		fs.mkdirSync(path.join(dir, "img.png?%71="));
 		const tool = new ReadTool(session());
-		const targets = tool.approvalCacheTargets({ path: "data.json?q=/a.zip:m" }) ?? [];
-		expect(targets).toContain(path.join(fs.realpathSync(dir), "data.json?q=", "a.zip:m"));
+		const root = fs.realpathSync(dir);
+		const targets = tool.approvalCacheTargets({ path: "img.png?%71=/x" }) ?? [];
+		expect(targets).toContain(path.join(root, "img.png"));
+		expect(targets).toContain(path.join(root, "img.png?%71=", "x"));
 	});
+
+	it.skipIf(process.platform === "win32")(
+		"keeps the path inside an existing `data.json?q=` directory as a grant candidate",
+		() => {
+			write("data.json", JSON.stringify({ name: "n" }));
+			fs.mkdirSync(path.join(dir, "data.json?q="));
+			const tool = new ReadTool(session());
+			const targets = tool.approvalCacheTargets({ path: "data.json?q=/a.zip:m" }) ?? [];
+			expect(targets).toContain(path.join(fs.realpathSync(dir), "data.json?q=", "a.zip:m"));
+		},
+	);
 
 	it("keys `../<dir>/data.json?q=.name` the same as the plain file", () => {
 		const name = path.basename(dir);
