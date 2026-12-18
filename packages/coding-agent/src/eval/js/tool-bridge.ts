@@ -93,6 +93,7 @@ function toolResultHasError(result: AgentToolResult): boolean {
 	return isRecord(result.details) && result.details.isError === true;
 }
 
+/** Look up a session tool by name, throwing if absent. */
 export function getTool(session: ToolSession, name: string): AgentTool {
 	const tool = session.getToolForEvalBridge ? session.getToolForEvalBridge(name) : session.getToolByName?.(name);
 	if (tool) return tool;
@@ -279,16 +280,21 @@ async function withinCallBudget<T>(
 	}
 }
 
+/** Per-runtime gates applied to bridged tool dispatch. */
 export interface SessionToolDispatchPolicy {
 	/** When set, any synthetic `__*` bridge not in this set fails closed. */
 	allowedBridges?: ReadonlySet<string>;
 	/** Optional runtime-specific error message when a synthetic bridge is disallowed. */
 	disallowedBridgeMessage?: (name: string) => string | undefined;
+	/** Authorize an agent or workpool launch; resolves to the (possibly rewritten) args. */
 	authorizeSubagent?: (kind: "agent" | "workpool", args: unknown) => Promise<unknown>;
+	/** Sanitize `judge`/`judge_batch` args before dispatch. */
 	sanitizeJudgmentArgs?: (kind: "judge" | "judge_batch", args: unknown) => Promise<unknown>;
+	/** Throw to reject a prelude call before dispatch. */
 	validatePreludeCall?: (name: string, parameters: unknown) => void;
 }
 
+/** Build the tool context for bridged calls from the session context, or undefined if none. */
 export function buildBridgeToolContext(
 	options: Pick<ToolBridgeOptions, "session" | "parentToolCallId" | "maxRawBytes" | "singlePathOnly">,
 ): AgentToolContext | undefined {

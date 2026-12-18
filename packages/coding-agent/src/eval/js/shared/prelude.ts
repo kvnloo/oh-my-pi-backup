@@ -1,7 +1,9 @@
 import orchestrationPrelude from "./orchestration-prelude.txt" with { type: "text" };
 import javascriptPrelude from "./prelude.txt" with { type: "text" };
 
+/** Source text of the JavaScript orchestration prelude. */
 export const JAVASCRIPT_ORCHESTRATION_PRELUDE = orchestrationPrelude;
+/** Names the orchestration prelude exports into cell scope. */
 export const JAVASCRIPT_ORCHESTRATION_EXPORTS = [
 	"output",
 	"wait",

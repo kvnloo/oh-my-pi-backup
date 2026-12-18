@@ -113,6 +113,7 @@ export async function loadBabelParser(): Promise<typeof BabelParser> {
 	return babelParser;
 }
 
+/** Parsed program AST with its source text. */
 export type ParsedProgram = {
 	program: { body: ReadonlyArray<BabelProgramNode>; directives?: ReadonlyArray<{ start: number; end: number }> };
 };
@@ -466,6 +467,7 @@ export async function collectModuleSourceSpecifiers(code: string): Promise<strin
 	return ast ? extractModuleSourceNodes(ast).map(source => source.value) : [];
 }
 
+/** Rewrite import/export module specifiers in `source` via the given callback. */
 export async function transformModuleSourceSpecifiers(
 	code: string,
 	resolve: (specifiers: string[]) => Promise<ReadonlyMap<string, string>> | ReadonlyMap<string, string>,
@@ -1255,6 +1257,7 @@ function checkImportExpression(node: BabelNode): string | undefined {
 	return undefined;
 }
 
+/** Throw if `code` is not valid module syntax for the sandbox. */
 export async function assertValidSandboxedModuleSyntax(
 	code: string,
 	options: { allowExports?: boolean; jsx?: boolean } = {},
@@ -1314,6 +1317,7 @@ export async function assertValidSandboxedModuleSyntax(
 	return ast;
 }
 
+/** Wrap cell code for sandboxed execution, rewriting imports and hoisting declarations. */
 export async function wrapSandboxedCellCode(code: string): Promise<WrappedCellCode> {
 	// Validate module/macro syntax BEFORE TypeScript transpilation so Bun.Transpiler never executes macros.
 	const parsedAst = await assertValidSandboxedModuleSyntax(code);

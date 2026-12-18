@@ -121,6 +121,7 @@ function isBatchKey(value: unknown): value is BatchKey {
 }
 
 const MAX_BATCH_ITEMS = 10_000;
+/** Upper bound on per-item retries for a judgment batch. */
 export const MAX_BATCH_RETRIES = 5;
 const MAX_BATCHES_PER_SESSION = 32;
 
@@ -153,6 +154,7 @@ function parseCount(value: unknown, name: string, fallback: number, max = Number
 	return Math.min(value, max);
 }
 
+/** Validate and normalize a batch `retries` option. */
 export function parseJudgmentBatchRetries(value: unknown): number {
 	if (value === undefined) return DEFAULT_BATCH_RETRIES;
 	if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > MAX_BATCH_RETRIES) {

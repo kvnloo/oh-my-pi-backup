@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Eval completion handles, judgment batches, and workpools are now isolated per session scope (with per-session retention caps for delivered completion handles), and eval runtime lifecycle, bridge settlement, and sandboxed cell rewriting share backend-agnostic abstractions.
+
 ### Added
 
 - In `always-ask-cached` mode, the `archive`, `commit`, `dsm`, and `ratchet` eval preludes now record approvals per target (for example one project's sessions, one session file, or one flow) instead of per tool. Targeted read-tier `archive` calls, `commit` `draft`, and `dsm` calls now prompt until you grant them.

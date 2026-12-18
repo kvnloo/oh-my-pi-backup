@@ -1,6 +1,7 @@
 import type { ToolSession } from "../tools";
 
 export type EvalSessionSource = Pick<ToolSession, "cwd" | "getSessionFile">;
+/** Session accessors used to derive an isolated kernel identity. */
 export type IsolatedKernelIdentitySource = Pick<
 	ToolSession,
 	"getSessionFile" | "getEvalSessionId" | "getSessionId" | "getEvalKernelOwnerId"
@@ -8,6 +9,7 @@ export type IsolatedKernelIdentitySource = Pick<
 
 const ephemeralSessionIds = new WeakMap<object, string>();
 
+/** Stable per-object random session id for sessions with no persistent identity. */
 export function getEphemeralSessionId(session: object): string {
 	let generated = ephemeralSessionIds.get(session);
 	if (!generated) {
@@ -17,6 +19,7 @@ export function getEphemeralSessionId(session: object): string {
 	return generated;
 }
 
+/** Resolve the id that keys a session's isolated kernel. */
 export function resolveIsolatedSessionId(session: IsolatedKernelIdentitySource): string {
 	const sessionFile = session.getSessionFile?.() || undefined;
 	const evalId = session.getEvalSessionId?.() || undefined;
@@ -32,6 +35,7 @@ export function resolveIsolatedSessionId(session: IsolatedKernelIdentitySource):
 	return unique ?? getEphemeralSessionId(session);
 }
 
+/** Resolve the scope key isolating completion handles, batches, and workpools per session. */
 export function resolveSessionHandleScope(session: ToolSession): string {
 	const explicit = session.getEvalKernelOwnerId?.() ?? session.getSessionId?.() ?? session.getSessionFile?.();
 	return explicit || getEphemeralSessionId(session);

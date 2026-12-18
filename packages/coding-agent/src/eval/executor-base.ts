@@ -19,7 +19,7 @@ import type { JsStatusEvent } from "./js/shared/types";
 import { errorFromRunPayload, type RunErrorPayload } from "./js/worker-protocol";
 import { isTimeoutReason } from "./kernel-base";
 import { registerPyToolBridge } from "./py/tool-bridge";
-import { type EvalStateLanguage, updateEvalState } from "./state";
+import { type EvalStateUpdate, updateEvalState } from "./state";
 import type { CellTouchLog } from "./touch-log";
 import type { EvalDisplayOutput } from "./types";
 import type { FileChange } from "../tools/file-changes";
@@ -523,16 +523,19 @@ export interface DisposeByOwnerOptions {
 	keepSessionId?: string;
 }
 
+/** Identity and owner bookkeeping for a retained eval runtime. */
 export interface RetainedSessionRecord extends SessionOwners {
 	sessionKey: string;
 	sessionId: string;
 }
 
+/** A retained runtime still starting; `promise` resolves to the live session. */
 export interface StartingRetainedSession<TSession extends RetainedSessionRecord> extends SessionOwners {
 	sessionId: string;
 	promise: Promise<TSession>;
 }
 
+/** Maps of live, starting, and lost retained runtimes for one backend. */
 export interface RetainedSessionRegistry<
 	TSession extends RetainedSessionRecord,
 	TStarting extends StartingRetainedSession<TSession> = StartingRetainedSession<TSession>,
@@ -542,6 +545,7 @@ export interface RetainedSessionRegistry<
 	lostSessions: Map<string, Set<string>>;
 }
 
+/** Minimal retained-runtime view needed to publish eval state. */
 export interface RetainedStateSession {
 	state: string;
 	kernelId: string;
@@ -642,13 +646,8 @@ export async function killLostRetainedSession<TSession extends RetainedSessionRe
 export function markRetainedSessionAlive(
 	session: RetainedStateSession,
 	toolSession: ToolSession,
-	info: {
-		language: EvalStateLanguage;
+	info: Pick<EvalStateUpdate, "language" | "label" | "cwdIndependent" | "isolateFileless" | "environment"> & {
 		interpreter: string;
-		environment?: string;
-		label?: string;
-		cwdIndependent?: boolean;
-		isolateFileless?: boolean;
 	},
 ): void {
 	if (session.state !== "alive") return;
@@ -778,6 +777,7 @@ export function trackEvalDeferPhase(
 	pending.deferDrained = undefined;
 }
 
+/** Build an `Error` from a wire run-error payload. */
 export function evalErrorFromPayload(payload: RunErrorPayload): Error {
 	if (payload.isAbort || payload.name === "AbortError" || payload.name === "ToolAbortError") {
 		const err = new ToolAbortError(payload.message || "Execution aborted");

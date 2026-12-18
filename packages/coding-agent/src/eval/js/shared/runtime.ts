@@ -920,6 +920,7 @@ function logConsoleArgs(level: string, args: unknown[], hooks: RuntimeHooks, sit
 	}
 }
 
+/** Matches cell values that render as bare numeric literals (incl. bigint, Infinity, NaN). */
 export const NUMERIC_CELL_RE = /^[-+]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|\d+n|Infinity)$|^NaN$/;
 
 /** Splits a `│ a │ b │` box row into trimmed cells; `null` when the line is not a row. */

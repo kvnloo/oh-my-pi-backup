@@ -45,6 +45,7 @@ export interface HelperBundle {
 
 const utf8Encoder = new TextEncoder();
 
+/** Return the selected line range of `text` per the helper options. */
 export function sliceLines(text: string, options?: HelperOptions): string {
 	const offset = typeof options?.offset === "number" ? options.offset : 1;
 	const limit = typeof options?.limit === "number" ? options.limit : undefined;
