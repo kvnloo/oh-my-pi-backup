@@ -8,7 +8,7 @@ import {
 } from "../tools/streaming-output";
 import { statusEventKey } from "../tools/details/eval";
 import type { ToolSession } from "../tools";
-import { ToolAbortError, ToolError } from "../tools/tool-errors";
+import { ToolAbortError } from "../tools/tool-errors";
 import {
 	resolveOutputMaxColumns,
 	resolveOutputSinkArtifactMaxBytes,
@@ -16,7 +16,7 @@ import {
 } from "../tools/output-meta";
 import { EVAL_TIMEOUT_PAUSE_OP, EVAL_TIMEOUT_RESUME_OP, isEvalTimeoutControlEvent } from "./bridge-timeout";
 import type { JsStatusEvent } from "./js/shared/types";
-import type { RunErrorPayload } from "./js/worker-protocol";
+import { errorFromRunPayload, type RunErrorPayload } from "./js/worker-protocol";
 import { isTimeoutReason } from "./kernel-base";
 import { registerPyToolBridge } from "./py/tool-bridge";
 import { type EvalStateLanguage, updateEvalState } from "./state";
@@ -789,11 +789,7 @@ export function evalErrorFromPayload(payload: RunErrorPayload): Error {
 		if (payload.stack) err.stack = payload.stack;
 		return err;
 	}
-	const ctor = payload.isToolError || payload.name === "ToolError" ? ToolError : Error;
-	const error = new ctor(payload.message);
-	if (payload.name) error.name = payload.name;
-	if (payload.stack) error.stack = payload.stack;
-	return error;
+	return errorFromRunPayload(payload);
 }
 
 // ---------------------------------------------------------------------------

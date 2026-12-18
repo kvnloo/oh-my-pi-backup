@@ -290,10 +290,17 @@ export interface SessionToolDispatchPolicy {
 }
 
 export function buildBridgeToolContext(
-	options: Pick<ToolBridgeOptions, "session" | "parentToolCallId">,
+	options: Pick<ToolBridgeOptions, "session" | "parentToolCallId" | "maxRawBytes" | "singlePathOnly">,
 ): AgentToolContext | undefined {
 	const baseContext = options.session.getToolContext?.();
-	return baseContext ? { ...baseContext, programmatic: true, parentToolCallId: options.parentToolCallId } : undefined;
+	if (!baseContext) return undefined;
+	return {
+		...baseContext,
+		programmatic: true,
+		parentToolCallId: options.parentToolCallId,
+		...(options.maxRawBytes !== undefined ? { maxRawBytes: options.maxRawBytes } : {}),
+		...(options.singlePathOnly ? { singlePathOnly: true } : {}),
+	};
 }
 
 export function callSessionTool(
@@ -484,17 +491,7 @@ export async function runSessionTool(
 		const result = await withBridgeTimeoutPause(isMcpTool ? undefined : options.emitStatus, async () => {
 			try {
 				// The script parses the result, so it gets the whole result, not the model's display of it.
-				const baseBridgeContext = buildBridgeToolContext(options);
-				const bridgeContext: AgentToolContext | undefined =
-					!baseBridgeContext || (options.maxRawBytes === undefined && !options.singlePathOnly)
-						? baseBridgeContext
-						: {
-								...baseBridgeContext,
-								programmatic: true,
-								parentToolCallId: options.parentToolCallId,
-								...(options.maxRawBytes !== undefined ? { maxRawBytes: options.maxRawBytes } : {}),
-								...(options.singlePathOnly ? { singlePathOnly: true } : {}),
-							};
+				const bridgeContext = buildBridgeToolContext(options);
 				return await tool.execute(toolCallId, validatedArgs, options.signal, onUpdate, bridgeContext);
 			} finally {
 				settled = true;

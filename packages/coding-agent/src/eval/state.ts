@@ -86,13 +86,21 @@ function evalSessionId(session: ToolSession): string {
 	return explicit && explicit.length > 0 ? explicit : defaultEvalSessionId(session);
 }
 
-function evalOwnerId(session: ToolSession, isolateFileless = false, sessionId?: string): string {
-	if (
+function isIsolatedFilelessSession(session: ToolSession, isolateFileless: boolean, sessionId?: string): boolean {
+	return (
 		isolateFileless &&
 		sessionId !== undefined &&
 		!normalizeOptional(session.getSessionFile?.()) &&
 		sessionId.startsWith("cwd:")
-	) {
+	);
+}
+
+function defaultLanguageLabel(language: EvalStateLanguage): string {
+	return language === "python" ? "Python" : language === "js" ? "JavaScript" : language;
+}
+
+function evalOwnerId(session: ToolSession, isolateFileless = false, sessionId?: string): string {
+	if (isIsolatedFilelessSession(session, isolateFileless, sessionId)) {
 		return resolveIsolatedSessionId(session);
 	}
 	return normalizeOptional(session.getEvalKernelOwnerId?.()) ?? FALLBACK_OWNER;
@@ -202,9 +210,7 @@ export function updateEvalState(session: ToolSession, update: EvalStateUpdate): 
 	const sessionId = evalSessionId(session);
 	const cwdIndependent = update.cwdIndependent ?? update.language === "js";
 	const isolateFileless = update.isolateFileless ?? false;
-	const label =
-		normalizeOptional(update.label) ??
-		(update.language === "python" ? "Python" : update.language === "js" ? "JavaScript" : update.language);
+	const label = normalizeOptional(update.label) ?? defaultLanguageLabel(update.language);
 	const ownerId = evalOwnerId(session, isolateFileless, sessionId);
 	const cwd = normalizeCwd(session.cwd);
 	const interpreter = normalizeOptional(update.interpreter);
@@ -237,8 +243,7 @@ export function updateEvalState(session: ToolSession, update: EvalStateUpdate): 
 		const candidates = Array.from(bucket.runtimes.entries()).filter(
 			([, candidate]) => candidate.configKey === configKey,
 		);
-		const isolatedFileless =
-			isolateFileless && !normalizeOptional(session.getSessionFile?.()) && sessionId.startsWith("cwd:");
+		const isolatedFileless = isIsolatedFilelessSession(session, isolateFileless, sessionId);
 		const ownedPrivate = newestRuntime(candidates, candidate => !candidate.shared && candidate.ownerIds.has(ownerId));
 		const shared = isolatedFileless ? undefined : newestRuntime(candidates, candidate => candidate.shared);
 		const predecessor = ownedPrivate ?? shared;
@@ -355,9 +360,7 @@ function safeField(value: string): string {
 }
 
 function formatRuntime(runtime: EvalRuntimeState, index: number, languageCount: number): string[] {
-	const language =
-		runtime.label ??
-		(runtime.language === "python" ? "Python" : runtime.language === "js" ? "JavaScript" : runtime.language);
+	const language = runtime.label ?? defaultLanguageLabel(runtime.language);
 	const label = languageCount > 1 ? `${language} ${index + 1}` : language;
 	const status = runtime.alive ? "alive" : "dead; state is unavailable";
 	const metadata = [
