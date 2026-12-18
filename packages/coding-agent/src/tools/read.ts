@@ -83,7 +83,7 @@ import {
 } from "./conflict-detect";
 import { executeReadUrl, fetchReadUrl, parseReadUrlTarget, type ReadUrlEntry } from "./fetch";
 import { earlierCalls, type FileTouchingTool, fileOrder } from "./earlier-calls";
-import { approvalRestrictions, restrictedFolderReason, truncateForPrompt } from "./approval";
+import { type ApprovalRestrictions, approvalRestrictions, restrictedFolderReason, truncateForPrompt } from "./approval";
 import { approvalDirectoryKey } from "./approval-cache";
 import { approvalTargetKey, approvalTargetNamesFile, isApprovalPublicUrl } from "./approval-targets";
 import { resolveArtifactSpillThreshold, resolveInlineByteCapBudget, resolveOutputMaxColumns } from "./output-meta";
@@ -1186,6 +1186,11 @@ function buildRangeRefusalError(sent: readonly string[], readPath: string, fallb
 	return new ToolError(`read takes no ${names} argument. Put the line range in path instead: ${example}`);
 }
 
+/** Whether `value` is a `file://` URI. */
+function isFileUri(value: string): boolean {
+	return /^file:\/\//i.test(value);
+}
+
 /**
  * Attach a translated line selector and/or `:raw` to `readPath`, preserving existing `:raw` and URL/query structure.
  * Returns `undefined` when `readPath` already carries a conflicting or incompatible selector (e.g. a different line
@@ -1200,7 +1205,6 @@ function attachSelectorToReadPath(
 	// Never silently attach a range to a multi-path `;` list (which entry would it apply to?).
 	if (
 		readPath.includes(";") &&
-		!/^file:\/\//i.test(readPath) &&
 		(splitDelimitedPathEntrySync(readPath, cwd ?? ".", isReadUrlOrInternal)?.length ?? 0) > 1
 	) {
 		return undefined;
@@ -1488,10 +1492,23 @@ function isReadUrlOrInternal(part: string): boolean {
 export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, FileTouchingTool {
 	readonly name = "read";
 	readonly readsSkillUris = true;
+	/** Refuse a skill path whose real location falls inside a restricted folder. */
+	async #assertSkillPathNotRestricted(targetPath: string, restrictions?: ApprovalRestrictions): Promise<void> {
+		let realSkillPath = targetPath;
+		try {
+			realSkillPath = await fs.realpath(targetPath);
+		} catch {
+			// Keep targetPath so missing-file errors still surface cleanly.
+		}
+		const restricted = restrictedFolderReason(this, { path: realSkillPath }, restrictions);
+		if (restricted) {
+			throw new ToolError(`Refusing skill path into restricted path: ${restricted}`);
+		}
+	}
+
 	#approvalParts(rawPath: string): string[] {
 		const splitOne = (candidate: string): string[] => {
 			const recovered = recoverConflictUriPrefix(candidate).path;
-			if (/^file:\/\//i.test(recovered)) return [recovered];
 			const parts = splitDelimitedPathEntrySync(recovered, this.session.cwd, isReadUrlOrInternal);
 			return parts && parts.length > 0 ? parts : [recovered];
 		};
@@ -1523,7 +1540,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 	#singleApprovalCacheTarget(rawPath: string): string | undefined {
 		if (rawPath.length === 0) return undefined;
 		const router = InternalUrlRouter.instance();
-		const isUrlOrInternal = router.canHandle(rawPath) || isReadableUrlPath(rawPath) || /^file:\/\//i.test(rawPath);
+		const isUrlOrInternal = router.canHandle(rawPath) || isReadableUrlPath(rawPath) || isFileUri(rawPath);
 		let shouldPeelImageQuestion = isUrlOrInternal;
 		if (!isUrlOrInternal) {
 			const literalProbe = probeLiteralPathExistsSync(rawPath, this.session.cwd);
@@ -2443,7 +2460,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		const singlePathOnly = toolContext?.singlePathOnly === true;
 		// Treat file:// URIs as a single resource before delimiter splitting so %3B/%20 stay filename data,
 		// and apply recoverConflictUriPrefix identically to #approvalParts so approval and execution never diverge.
-		if (/^file:\/\//i.test(readPath)) {
+		if (isFileUri(readPath)) {
 			readPath = expandPath(readPath);
 		} else if (!singlePathOnly && !skipDelimitedSplit) {
 			const approvalParts = this.#approvalParts(readPath);
@@ -2676,13 +2693,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			assertNotRestricted(resolvedAbsolutePath, "suffix resolution");
 		};
 		if (located && extractUriScheme(located.url) === "skill") {
-			let realSkillPath = located.path;
-			try {
-				realSkillPath = await fs.realpath(located.path);
-			} catch {
-				// Keep located.path so missing-file errors still surface cleanly.
-			}
-			assertNotRestricted(realSkillPath, "skill path");
+			await this.#assertSkillPathNotRestricted(located.path, restrictions);
 		}
 
 		if (!rawPathIsLiteral) {
@@ -3868,20 +3879,10 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			},
 		});
 		if (extractUriScheme(url) === "skill" && resource.sourcePath) {
-			let realSkillPath = resource.sourcePath;
-			try {
-				realSkillPath = await fs.realpath(resource.sourcePath);
-			} catch {
-				// Keep resource.sourcePath if realpath fails.
-			}
-			const restricted = restrictedFolderReason(
-				this,
-				{ path: realSkillPath },
+			await this.#assertSkillPathNotRestricted(
+				resource.sourcePath,
 				approvalRestrictions(this.session.settings, this.session.cwd),
 			);
-			if (restricted) {
-				throw new ToolError(`Refusing skill path into restricted path: ${restricted}`);
-			}
 		}
 		if (typeof resource.content !== "string") {
 			// Bytes take the file pipeline under the URL's identity: images and documents by their

@@ -5,9 +5,11 @@
 //! preventing symlink/junction TOCTOU and FIFO/device hangs.
 
 use std::{
+	fmt,
 	fs::{self, OpenOptions},
-	io::{Read, Write},
+	io::{self, Read, Write},
 	path::Path,
+	result,
 };
 
 use napi::{
@@ -20,12 +22,12 @@ use crate::task;
 
 #[derive(Debug)]
 enum OpenNoFollowError {
-	Symlink(std::io::Error),
-	Io(std::io::Error),
+	Symlink(io::Error),
+	Io(io::Error),
 }
 
-impl std::fmt::Display for OpenNoFollowError {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for OpenNoFollowError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
 			Self::Symlink(e) | Self::Io(e) => e.fmt(f),
 		}
@@ -37,7 +39,7 @@ fn open_no_follow(
 	path: &Path,
 	opts: &mut OpenOptions,
 	_for_read: bool,
-) -> std::result::Result<(fs::File, fs::Metadata), OpenNoFollowError> {
+) -> result::Result<(fs::File, fs::Metadata), OpenNoFollowError> {
 	use std::os::unix::fs::OpenOptionsExt;
 	let file = opts
 		.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
@@ -58,7 +60,7 @@ fn open_no_follow(
 	path: &Path,
 	opts: &mut OpenOptions,
 	for_read: bool,
-) -> std::result::Result<(fs::File, fs::Metadata), OpenNoFollowError> {
+) -> result::Result<(fs::File, fs::Metadata), OpenNoFollowError> {
 	use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
 	use windows_sys::Win32::Storage::FileSystem::{
@@ -76,15 +78,15 @@ fn open_no_follow(
 		.map_err(OpenNoFollowError::Io)?;
 	let meta = file.metadata().map_err(OpenNoFollowError::Io)?;
 	if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-		return Err(OpenNoFollowError::Symlink(std::io::Error::new(
-			std::io::ErrorKind::InvalidInput,
+		return Err(OpenNoFollowError::Symlink(io::Error::new(
+			io::ErrorKind::InvalidInput,
 			"target is a symlink or reparse point",
 		)));
 	}
 	Ok((file, meta))
 }
 
-fn ensure_parent_dir(path: &Path) -> std::io::Result<()> {
+fn ensure_parent_dir(path: &Path) -> io::Result<()> {
 	if let Some(parent) = path.parent()
 		&& !parent.as_os_str().is_empty()
 	{

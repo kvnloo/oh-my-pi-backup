@@ -8,16 +8,17 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return prototype === Object.prototype || prototype === null;
 }
 
+/** Whether `value` is a `{ __omp_fn: source }` serialized function marker. */
+function isFnMarker(value: Record<string, unknown>): value is { __omp_fn: string } {
+	const keys = Reflect.ownKeys(value);
+	return keys.length === 1 && keys[0] === "__omp_fn" && typeof value.__omp_fn === "string";
+}
+
 /** Whether `value` contains any nested `{ __omp_fn }` serialized function marker. */
 export function containsFnMarker(value: unknown, seen = new Set<object>()): boolean {
 	if (value === null || typeof value !== "object") return false;
 	if (seen.has(value)) return false;
-	if (isPlainObject(value)) {
-		const keys = Reflect.ownKeys(value);
-		if (keys.length === 1 && keys[0] === "__omp_fn" && typeof value.__omp_fn === "string") {
-			return true;
-		}
-	}
+	if (isPlainObject(value) && isFnMarker(value)) return true;
 	seen.add(value);
 	try {
 		if (Array.isArray(value)) return value.some(item => containsFnMarker(item, seen));
@@ -63,9 +64,8 @@ function foldRunArg<T>(value: unknown, fold: RunArgFold<T>, seen: Set<object>): 
 	if (value === undefined) return fold.undefined;
 	const isObject = isPlainObject(value);
 	if (isObject) {
+		if (isFnMarker(value)) return fold.fn(value.__omp_fn);
 		const keys = Reflect.ownKeys(value);
-		if (keys.length === 1 && keys[0] === "__omp_fn" && typeof value.__omp_fn === "string")
-			return fold.fn(value.__omp_fn);
 		if (keys.length === 1 && keys[0] === "__omp_re") {
 			const re = value.__omp_re;
 			if (

@@ -1,7 +1,5 @@
 import type { BoxEdges, ImageContent } from "@oh-my-pi/pi-ai";
 
-const MAX_VERIFIED_GUEST_IMAGE_DIM = 8192;
-const MAX_VERIFIED_GUEST_IMAGE_PIXELS = 16_777_216;
 import { JUDGMENT_IMAGE_PATCH_SIDE, judgmentImagePatches } from "@oh-my-pi/pi-catalog/compat/judgment-images";
 import { parseImageMetadata } from "@oh-my-pi/pi-utils/mime";
 import { encodeRawPng } from "./png-encode";
@@ -47,6 +45,8 @@ export interface ImageBytesInput {
 // 500KB target — aggressive compression; Anthropic's 5MB per-image cap is rarely the
 // binding constraint once images are downsized to 1568px (Anthropic's internal threshold).
 const DEFAULT_MAX_BYTES = 500 * 1024;
+const MAX_VERIFIED_GUEST_IMAGE_DIM = 8192;
+const MAX_VERIFIED_GUEST_IMAGE_PIXELS = 16_777_216;
 
 /**
  * Smallest edge length (px) vision backends reliably accept. They tile images into

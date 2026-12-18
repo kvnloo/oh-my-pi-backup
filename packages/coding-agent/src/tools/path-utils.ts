@@ -656,13 +656,8 @@ async function delimitedPathPartResolves(entry: string, cwd: string, splitter: P
  */
 type DelimitedResolveRequirement = "all" | "some" | "none";
 
-async function tryDelimitedPathSplit(
-	entry: string,
-	cwd: string,
-	splitter: PathEntrySplitter,
-	mode: DelimitedPathSplitMode,
-	requirement: DelimitedResolveRequirement,
-): Promise<string[] | null> {
+/** Split `entry` into normalized candidate parts for `mode`, or null when it is not a plausible split. */
+function splitDelimitedCandidates(entry: string, mode: DelimitedPathSplitMode): string[] | null {
 	const rawParts = splitTopLevelDelimitedPath(entry, mode);
 	if (rawParts.length < 2) return null;
 
@@ -680,6 +675,18 @@ async function tryDelimitedPathSplit(
 	) {
 		return null;
 	}
+	return parts;
+}
+
+async function tryDelimitedPathSplit(
+	entry: string,
+	cwd: string,
+	splitter: PathEntrySplitter,
+	mode: DelimitedPathSplitMode,
+	requirement: DelimitedResolveRequirement,
+): Promise<string[] | null> {
+	const parts = splitDelimitedCandidates(entry, mode);
+	if (!parts) return null;
 
 	if (requirement !== "none") {
 		const resolved = await Promise.all(parts.map(part => delimitedPathPartResolves(part, cwd, splitter)));
@@ -888,9 +895,7 @@ export function splitDelimitedPathEntrySync(
 	const splitNonEmpty = (mode: DelimitedPathSplitMode): string[] =>
 		mode === "semicolon"
 			? splitTopLevelSemicolons(normalizedEntry)
-			: splitTopLevelDelimitedPath(normalizedEntry, mode)
-					.map(normalizePathLikeInput)
-					.filter(part => part.length > 0);
+			: (splitDelimitedCandidates(normalizedEntry, mode) ?? []);
 	const partResolvesSync = (part: string): boolean => {
 		if (isRoutedUrl(part)) return true;
 		const peeled = splitPathAndSel(stripQuerySuffix(part)).path;
