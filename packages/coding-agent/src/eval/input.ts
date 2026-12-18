@@ -9,7 +9,7 @@ import { normalizePackageRequirements } from "./package-requirements";
 
 /** Code-only eval input; standalone percent commands prepare files or dependencies. */
 export interface EvalSourceInput {
-	language: "py" | "js";
+	language: string;
 	code: string;
 }
 

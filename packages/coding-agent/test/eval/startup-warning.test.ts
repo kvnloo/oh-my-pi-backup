@@ -32,16 +32,22 @@ afterEach(() => {
 
 describe("resolvePythonEvalWarning", () => {
 	it.each([
-		[{}, "Python eval unavailable (Python executable not found on PATH); eval will run JavaScript only."],
+		[{}, undefined, "Python eval unavailable (Python executable not found on PATH); eval will run JavaScript only."],
 		[
 			{ "eval.js": false },
+			undefined,
 			"Eval tool unavailable: Python executable not found on PATH, and JavaScript eval is disabled.",
 		],
-	])("reports a missing Python with settings %j", async (settings, message) => {
+		[
+			{ "eval.js": false },
+			["Custom Runtime"],
+			"Python eval unavailable (Python executable not found on PATH); eval will run Custom Runtime only.",
+		],
+	])("reports a missing Python with settings %j and extra %j", async (settings, extraBackendLabels, message) => {
 		mockProbe();
-		expect(await resolvePythonEvalWarning({ cwd: CWD, settings: Settings.isolated(settings) })).toBe(
-			`${message} ${FIX_HINT}`,
-		);
+		expect(
+			await resolvePythonEvalWarning({ cwd: CWD, settings: Settings.isolated(settings), extraBackendLabels }),
+		).toBe(`${message} ${FIX_HINT}`);
 	});
 
 	it("stays silent without probing when Python eval is intentionally disabled", async () => {
