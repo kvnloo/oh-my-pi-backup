@@ -1,5 +1,4 @@
 import type { BoxEdges, ImageContent } from "@oh-my-pi/pi-ai";
-
 import { JUDGMENT_IMAGE_PATCH_SIDE, judgmentImagePatches } from "@oh-my-pi/pi-catalog/compat/judgment-images";
 import { parseImageMetadata } from "@oh-my-pi/pi-utils/mime";
 import { encodeRawPng } from "./png-encode";
@@ -152,6 +151,8 @@ export async function readRgba(image: Bun.Image): Promise<RgbaPixels | undefined
 		offset += 12 + size;
 	}
 	const stride = width * channels;
+	// This is our native encoder's zlib stream, not untrusted input. Skip its
+	// two-byte header and four-byte Adler-32 footer for one-shot raw inflate.
 	const raw = Bun.inflateSync(png.subarray(2, length - 4), { library: "libdeflate" });
 	if (raw.length !== (stride + 1) * height) return undefined;
 	if (channels === 4) {

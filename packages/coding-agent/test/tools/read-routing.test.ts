@@ -93,6 +93,18 @@ describe("archive routing", () => {
 		]);
 	});
 
+	it("splits a list of two archive members when the second carries a line selector", async () => {
+		await ar.writeArchive(path.join(dir, "a.zip"), "zip", [["first.txt", "first-body"]]);
+		await ar.writeArchive(path.join(dir, "b.zip"), "zip", [["second.txt", "alpha\nbeta\ngamma"]]);
+		const target = "a.zip:first.txt;b.zip:second.txt:2:raw";
+		expect(splitDelimitedPathEntrySync(target, dir)).toEqual(["a.zip:first.txt", "b.zip:second.txt:2:raw"]);
+		const text = await readText(target);
+		expect(text).toContain("interpreted as 2 paths");
+		expect(text).toContain("first-body");
+		expect(text).toContain("beta");
+		expect(text).not.toContain("alpha");
+	});
+
 	it("reads a text `.lib` as a file, not an ar archive", async () => {
 		write("model.lib", ".model diode D(Is=1e-14)\n.end\n");
 		expect(await readText("model.lib")).toContain(".model diode");
@@ -254,8 +266,8 @@ describe("read with a `;` list mixing URLs and local paths", () => {
 		["https://127.0.0.1:9/x;a.ts:1-1", true, ["export const a = 1;"], []],
 		["x.json?q={a,b};y.json?q=.b", true, ["x-a", "y-b"], ["y-a"]],
 		["x.json?q=[limit(1; .a)];y.json?q=.b", true, ["x-a", "y-b"], ["y-a"]],
-		// The quoted `;` stays inside the first query, which selects `x-a`; that value is not in the request.
-		['x.json?q=([.a, "a;b"] | .[0]);y.json?q=.b', true, ["x-a", "y-b"], ["y-a"]],
+		// A top-level quoted `;` stays inside the first query instead of splitting the list.
+		['x.json?q="a;b" | ascii_upcase;y.json?q=.b', true, ["A;B", "y-b"], ["y-a"]],
 		["a.ts;missing.txt", true, ["export const a = 1;", "Could not read missing.txt"], []],
 		["https://127.0.0.1:9/x;v=1", false, [], []],
 		["data.sqlite?q=SELECT * FROM t;", false, ["row-one"], []],

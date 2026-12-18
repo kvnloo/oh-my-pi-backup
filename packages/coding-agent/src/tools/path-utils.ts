@@ -869,15 +869,25 @@ function pathExistsSync(candidate: string, cwd: string): boolean {
 	}
 }
 
+/** ZIP-container documents followed by a `:member` part (`doc.docx:word/document.xml`); bare reads convert to text. */
+export const ZIP_DOCUMENT_MEMBER_RE = /\.(?:docx|docm|dotx|xlsx|xlsm|pptx|pptm|odt|ods|odp|epub)(?=:)/gi;
+
 /**
- * Whether `entry` is `archive.ext:member` for an archive file that exists on disk. The member part
- * must not be a line selector (`a.zip:1-5` is a selector read, not a member).
+ * Whether `entry` is `archive.ext:member` (or `doc.docx:member`) for a container file that exists on disk. The
+ * member segment must not be only a line selector (`a.zip:1-5` is a selector read, not a member; `a.zip:x.txt:2`
+ * is member `x.txt` with a selector).
  */
 function isExistingArchiveMemberSync(entry: string, cwd: string): boolean {
-	for (const { archivePath, subPath } of parseArchivePathCandidates(entry)) {
+	const candidates = parseArchivePathCandidates(entry);
+	const normalized = entry.replace(/\\/g, "/");
+	for (const match of normalized.matchAll(ZIP_DOCUMENT_MEMBER_RE)) {
+		const end = (match.index ?? 0) + match[0].length;
+		candidates.push({ archivePath: entry.slice(0, end), subPath: normalized.slice(end + 1) });
+	}
+	for (const { archivePath, subPath } of candidates) {
 		if (archivePath === entry || subPath.length === 0) continue;
 		const firstSegment = subPath.split(";", 1)[0];
-		if (splitPathAndSel(`x:${firstSegment}`).sel !== undefined) continue;
+		if (splitPathAndSel(`x:${firstSegment}`).path === "x") continue;
 		if (pathExistsSync(archivePath, cwd)) return true;
 	}
 	return false;

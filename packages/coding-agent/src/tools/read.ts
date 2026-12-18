@@ -1186,13 +1186,6 @@ function buildRangeRefusalError(sent: readonly string[], readPath: string, fallb
 	return new ToolError(`read takes no ${names} argument. Put the line range in path instead: ${example}`);
 }
 
-/** Suffix memo that always misses, so a `singlePathOnly` read never probes the workspace for a unique suffix. */
-class NoSuffixMatchCache extends Map<string, { absolutePath: string; displayPath: string } | null> {
-	override get(): null {
-		return null;
-	}
-}
-
 /**
  * Attach a translated line selector and/or `:raw` to `readPath`, preserving existing `:raw` and URL/query structure.
  * Returns `undefined` when `readPath` already carries a conflicting or incompatible selector (e.g. a different line
@@ -1536,12 +1529,13 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		const target = splitPathAndSel(readPath);
 		return target.sel === undefined && splitPdfImageReadPath(readPath) ? "exec" : "read";
 	}
-	#singleApprovalCacheTarget(rawPath: string): string | undefined {
-		if (rawPath.length === 0) return undefined;
+	#singleApprovalCacheTargets(rawPath: string): string[] {
+		if (rawPath.length === 0) return [];
 		const router = InternalUrlRouter.instance();
 		const isUrlOrInternal = router.canHandle(rawPath) || isReadableUrlPath(rawPath) || /^file:\/\//i.test(rawPath);
+		const imageQuestionSplit = splitImageQuestionTarget(rawPath);
 		let shouldPeelImageQuestion = isUrlOrInternal;
-		if (!isUrlOrInternal) {
+		if (!isUrlOrInternal && imageQuestionSplit.path !== rawPath) {
 			const literalProbe = probeLiteralPathExistsSync(rawPath, this.session.cwd);
 			if (literalProbe === "missing") {
 				const candidatePath = splitPathAndSelPreferringLiteralSync(rawPath, this.session.cwd).path;
@@ -1550,7 +1544,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				shouldPeelImageQuestion = candidateProbe === "missing";
 			}
 		}
-		const withoutImageQuestion = shouldPeelImageQuestion ? splitImageQuestionTarget(rawPath).path : rawPath;
+		const withoutImageQuestion = shouldPeelImageQuestion ? imageQuestionSplit.path : rawPath;
 		// Authorization must key what execution reads: an existing literal file like `notes:1` is
 		// read literally, so its grant belongs to `notes:1`, not to `notes`.
 		const { path: selectorless, sel } = router.canHandle(withoutImageQuestion)
@@ -1560,7 +1554,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			// Nobody needs permission to read a public page, so those stay ungated. A private host —
 			// loopback, a private or link-local address, a single-label intranet name — is reachable
 			// only from inside this machine or network, so it is gated like a file.
-			if (isApprovalPublicUrl(selectorless)) return undefined;
+			if (isApprovalPublicUrl(selectorless)) return [];
 		}
 		// Peel JSON query suffixes (`file.json?q=.`) only when the query is a valid
 		// JSON selector without parent-traversal segments and the literal path does not
@@ -1576,13 +1570,27 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			probeLiteralPathExistsSync(sel === undefined ? selectorless : withoutImageQuestion, this.session.cwd) ===
 				"missing" &&
 			parseJsonSelector(jsonQueryTarget.queryString) !== null;
-		const key = approvalTargetKey(this.session.cwd, useJsonQueryPath ? jsonQueryTarget.jsonPath : selectorless);
-		if (key === undefined) return undefined;
-		// A directory read lists that folder itself, so it keys as the folder grant: approving it
-		// covers the folder's own entries, and a parent folder's grant never authorizes reading a
-		// subfolder's contents.
-		if (path.isAbsolute(key) && !approvalTargetNamesFile(key)) return approvalDirectoryKey(key);
-		return key;
+		const targets = useJsonQueryPath ? [jsonQueryTarget.jsonPath] : [selectorless];
+		// `notes?compact=1:2` with a plain-text `notes` and a literal file `notes?compact=1` reads the
+		// literal when the JSON route rejects it, so the grant must cover both candidates.
+		if (
+			useJsonQueryPath &&
+			sel !== undefined &&
+			probeLiteralPathExistsSync(selectorless, this.session.cwd) !== "missing"
+		) {
+			targets.push(selectorless);
+		}
+		const keys: string[] = [];
+		for (const target of targets) {
+			const key = approvalTargetKey(this.session.cwd, target);
+			if (key === undefined) continue;
+			// A directory read lists that folder itself, so it keys as the folder grant: approving it
+			// covers the folder's own entries, and a parent folder's grant never authorizes reading a
+			// subfolder's contents.
+			const grantKey = path.isAbsolute(key) && !approvalTargetNamesFile(key) ? approvalDirectoryKey(key) : key;
+			if (!keys.includes(grantKey)) keys.push(grantKey);
+		}
+		return keys;
 	}
 	readonly approval = (args: unknown): ToolTier => {
 		let readPath = "";
@@ -1611,8 +1619,9 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		if (rawPath.length === 0) return undefined;
 		const targets: string[] = [];
 		for (const part of this.#approvalParts(rawPath)) {
-			const key = this.#singleApprovalCacheTarget(part);
-			if (key !== undefined && !targets.includes(key)) targets.push(key);
+			for (const key of this.#singleApprovalCacheTargets(part)) {
+				if (!targets.includes(key)) targets.push(key);
+			}
 		}
 		return targets.length > 0 ? targets : undefined;
 	};
@@ -1737,17 +1746,8 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 						plain: partDetails?.[kSpotlightWide] ? () => readPart(part, true) : undefined,
 					},
 				});
-				const nestedTargets = result.details?.displayReadTargets;
-				if (nestedTargets?.length) {
-					const nestedLinks = result.details?.displayReadTargetLinks;
-					for (const [index, target] of nestedTargets.entries()) {
-						displayReadTargets.push(target);
-						displayReadTargetLinks.push(nestedLinks?.[index] ?? null);
-					}
-				} else {
-					displayReadTargets.push(result.details?.suffixResolution?.to ?? part);
-					displayReadTargetLinks.push(readDetailsLinkPath(result.details));
-				}
+				displayReadTargets.push(result.details?.suffixResolution?.to ?? part);
+				displayReadTargetLinks.push(readDetailsLinkPath(result.details));
 			} catch (error) {
 				if (error instanceof ToolAbortError || signal?.aborted) throw error;
 				const message = error instanceof Error ? error.message : String(error);
@@ -2658,7 +2658,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 
 		// One suffix-glob memo per read call — archive, sqlite, and plain-path
 		// resolution share misses instead of re-globbing the workspace.
-		const suffixCache: SuffixMatchCache = singlePathOnly ? new NoSuffixMatchCache() : new Map();
+		const suffixCache: SuffixMatchCache | null = singlePathOnly ? null : new Map();
 
 		// Prefer a literal filesystem match over selector interpretation so real
 		// POSIX filenames containing selector-looking suffixes win over structured
@@ -2681,10 +2681,6 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				throw new ToolError(`Refusing ${label} into restricted path: ${restricted}`);
 			}
 		};
-		const assertSuffixAllowed = (resolvedAbsolutePath: string, hasSuffixResolution: boolean): void => {
-			if (!hasSuffixResolution) return;
-			assertNotRestricted(resolvedAbsolutePath, "suffix resolution");
-		};
 		if (located && extractUriScheme(located.url) === "skill") {
 			await this.#assertSkillPathNotRestricted(located.path, restrictions);
 		}
@@ -2692,7 +2688,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		if (!rawPathIsLiteral) {
 			const archivePath = await resolveArchiveReadPath(this.session, readPath, suffixCache, signal);
 			if (archivePath?.suffixResolution) {
-				assertSuffixAllowed(archivePath.absolutePath, true);
+				assertNotRestricted(archivePath.absolutePath, "suffix resolution");
 				markRawSuffixResolution(archivePath.suffixResolution, isRawSelector(parseSel(literalSplit.sel)));
 			}
 			if (archivePath) {
@@ -2721,7 +2717,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			// A disassembler database stored as SQLite (Binary Ninja `.bndb`) belongs to its backend:
 			// views take the disassembler route below and a bare read shows database metadata.
 			if (sqlitePath && !databaseOwner(sqlitePath.absolutePath)) {
-				assertSuffixAllowed(sqlitePath.absolutePath, Boolean(sqlitePath.suffixResolution));
+				if (sqlitePath.suffixResolution) assertNotRestricted(sqlitePath.absolutePath, "suffix resolution");
 				return readSqlite(sqlitePath, signal);
 			}
 			// local:// locates backing files without its URL query;
@@ -2738,7 +2734,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 					: await resolveJsonReadPath(this.session, jsonReadPath, suffixCache, signal);
 			if (jsonPath) {
 				if (jsonPath.suffixResolution) {
-					assertSuffixAllowed(jsonPath.absolutePath, true);
+					assertNotRestricted(jsonPath.absolutePath, "suffix resolution");
 					markRawSuffixResolution(jsonPath.suffixResolution, isRawSelector(parseSel(literalSplit.sel)));
 				}
 				return readJson(this.session, jsonPath, literalSplit.sel, signal, programmatic);
