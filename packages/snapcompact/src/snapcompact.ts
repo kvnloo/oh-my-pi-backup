@@ -73,7 +73,7 @@ import {
 } from "@oh-my-pi/pi-catalog/compat/image-tokenization";
 import { resolveImageCountBudget, resolveInlineImageByteBudget } from "@oh-my-pi/pi-catalog/compat/request-size";
 import { renderSnapcompactPng, resolveSnapcompactFont } from "@oh-my-pi/pi-natives";
-import { formatGroupedPaths, isRecord, prompt, withLoopPhase } from "@oh-my-pi/pi-utils";
+import { formatGroupedPaths, isRecord, prompt, VERSION, withLoopPhase } from "@oh-my-pi/pi-utils";
 import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
 import fileOperationsTemplate from "./prompts/file-operations.md" with { type: "text" };
 import snapcompactSummaryPrompt from "./prompts/snapcompact-summary.md" with { type: "text" };
@@ -645,6 +645,10 @@ export interface Archive {
 	 *  reasoning ({@link SerializeOptions.includeThinking} `false`), when this
 	 *  archive carries it. Read through {@link viewWithoutThinking}. */
 	withoutThinking?: ArchiveView;
+	/** omp version that wrote this archive. A newer runtime uses it to flag
+	 *  archived tool calls that may use outdated tool formats
+	 *  (see {@link withArchiveFormatStaleness}). Absent on legacy archives. */
+	runtimeVersion?: string;
 }
 
 /** What a reader gets for one compaction: the summary text and the archive it introduces. */
@@ -1842,6 +1846,9 @@ function validateArchive(candidate: unknown): Archive | undefined {
 		frames,
 		totalChars: typeof archive.totalChars === "number" ? archive.totalChars : 0,
 		truncatedChars: typeof archive.truncatedChars === "number" ? archive.truncatedChars : 0,
+		...(typeof archive.runtimeVersion === "string" && archive.runtimeVersion.length > 0
+			? { runtimeVersion: archive.runtimeVersion }
+			: {}),
 		...(text !== undefined ? { text } : {}),
 		...(textHead !== undefined ? { textHead } : {}),
 		...(textTail !== undefined ? { textTail } : {}),
@@ -2508,6 +2515,29 @@ function summaryFileSection(summary: string): string | undefined {
 	return files.length > 0 ? files : undefined;
 }
 
+/**
+ * Insert a format-staleness note into the archive lead-in when the archive was
+ * written by a different runtime version. Archived tool calls are stored
+ * verbatim; when a tool default changed between the compacting and the running
+ * version (e.g. `edit.mode` hashline → sloppy), replaying them verbatim is
+ * rejected until the agent re-issues the call in the current format. The note
+ * goes ahead of the FILES/HISTORY sections so the section parsing that reads
+ * this template's summaries back out is unaffected. Legacy archives predate
+ * the version stamp and are returned unchanged.
+ */
+export function withArchiveFormatStaleness(summary: string, archive: Archive | undefined): string {
+	if (!archive?.runtimeVersion || archive.runtimeVersion === VERSION) return summary;
+	const note =
+		`NOTE: This archive was written by omp ${archive.runtimeVersion}; the running omp is ${VERSION}. ` +
+		"Archived tool calls were recorded verbatim by that older version and may use tool formats that are no " +
+		"longer the default (for example, an older edit format). If replaying an archived call is rejected as " +
+		"malformed, re-issue it in the current format instead of copying it verbatim.";
+	const filesAt = summary.indexOf(FILES_SECTION_HEAD);
+	const at = filesAt >= 0 ? filesAt : summary.lastIndexOf(HISTORY_SECTION_HEAD);
+	if (at < 0) return `${summary}\n\n${note}`;
+	return `${summary.slice(0, at)}${note}\n\n${summary.slice(at)}`;
+}
+
 /** Options for {@link viewWithoutFrames}. */
 export interface ViewWithoutFramesOptions {
 	/** `false` for a reader that excludes assistant reasoning ({@link readerIncludesThinking}). */
@@ -2775,6 +2805,7 @@ export async function compact<TMessage = Message>(
 		...(persistedText.length > 0 ? { text: persistedText } : {}),
 		...(textHead ? { textHead } : {}),
 		...(textTail ? { textTail } : {}),
+		runtimeVersion: VERSION,
 	};
 
 	const textNote = textChars > 0 ? ` (+${textChars.toLocaleString()} chars as text)` : "";

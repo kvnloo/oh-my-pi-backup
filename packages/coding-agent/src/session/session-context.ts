@@ -732,7 +732,9 @@ export function buildBranchContext(
 				const snapcompactArchive = active ? snapcompact.getPreservedArchive(entry.preserveData) : undefined;
 				pushMessage(
 					createCompactionSummaryMessage(
-						active ? entry.summary : SUPERSEDED_COMPACTION_SUMMARY,
+						active
+							? snapcompact.withArchiveFormatStaleness(entry.summary, snapcompactArchive)
+							: SUPERSEDED_COMPACTION_SUMMARY,
 						entry.tokensBefore,
 						entry.timestamp,
 						{
@@ -835,7 +837,7 @@ export function buildBranchContext(
 					)
 				: undefined;
 		const compactionSummaryMsg = createCompactionSummaryMessage(
-			compaction.summary,
+			snapcompact.withArchiveFormatStaleness(compaction.summary, snapcompactArchive),
 			compaction.tokensBefore,
 			compaction.timestamp,
 			{

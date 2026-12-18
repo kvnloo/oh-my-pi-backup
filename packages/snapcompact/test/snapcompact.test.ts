@@ -4,6 +4,7 @@ import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { toModelSpec } from "@oh-my-pi/pi-catalog/provider-models/bundled-references";
 import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
+import { VERSION } from "@oh-my-pi/pi-utils";
 import {
 	type Archive,
 	type ArchiveView,
@@ -58,6 +59,7 @@ import {
 	upsertFileOperations,
 	viewWithoutFrames,
 	viewWithoutThinking,
+	withArchiveFormatStaleness,
 	wrap,
 } from "../src";
 
@@ -1504,4 +1506,39 @@ describe("data URL elision", () => {
 		const marker = "[…78008ch elided…]";
 		expect(out).toContain(`${DIM_ON}${"[".repeat(1200)} ${marker} ${"[".repeat(792)};base64,${DIM_OFF}`);
 	}, 2_000);
+});
+
+describe("withArchiveFormatStaleness", () => {
+	const summary = [
+		"Resume prior conversation. Earlier turns archived under HISTORY below.",
+		"",
+		"FILES",
+		"===================",
+		"src/a.ts",
+		"HISTORY",
+		"===================",
+		"¶user: hello",
+	].join("\n");
+
+	it("passes a summary through for archives without a version stamp", () => {
+		const archive: Archive = { frames: [], totalChars: 0, truncatedChars: 0 };
+		expect(withArchiveFormatStaleness(summary, archive)).toBe(summary);
+		expect(withArchiveFormatStaleness(summary, undefined)).toBe(summary);
+	});
+
+	it("passes a summary through when the writing version matches the runtime", () => {
+		const archive: Archive = { frames: [], totalChars: 0, truncatedChars: 0, runtimeVersion: VERSION };
+		expect(withArchiveFormatStaleness(summary, archive)).toBe(summary);
+	});
+
+	it("inserts the staleness note before the FILES section for a foreign version", () => {
+		const archive: Archive = { frames: [], totalChars: 0, truncatedChars: 0, runtimeVersion: "0.0.0-ancient" };
+		const out = withArchiveFormatStaleness(summary, archive);
+		expect(out).toContain("0.0.0-ancient");
+		const noteAt = out.indexOf("NOTE:");
+		expect(noteAt).toBeGreaterThanOrEqual(0);
+		expect(noteAt).toBeLessThan(out.indexOf("FILES\n"));
+		const files = out.slice(out.indexOf("FILES\n===================\n"), out.lastIndexOf("HISTORY\n==================="));
+		expect(files).toContain("src/a.ts");
+	});
 });
