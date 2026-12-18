@@ -1827,8 +1827,11 @@ export interface BlockRangeOptions {
   line: number
 }
 
+/** Result of a bounded, no-follow file read. */
 export interface BoundedFileReadOutcome {
+  /** Whether the read succeeded or why it was rejected. */
   status: BoundedFileReadStatus
+  /** File contents; present only when `status` is `ok`. */
   data?: Buffer
 }
 

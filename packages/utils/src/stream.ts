@@ -12,6 +12,14 @@ const CR = 0x0d;
 // so one oversized frame does not pin its peak buffer for the stream's life.
 const CONCAT_SINK_RETAIN_BYTES = 1024 * 1024;
 
+/** Options for {@link readLines}. */
+export interface ReadLinesOptions {
+	/** Drop an incomplete final line instead of yielding it. */
+	requireTerminator?: boolean;
+	/** Reject any line (excluding LF) larger than this many bytes. */
+	maxLineBytes?: number;
+}
+
 /**
  * Split a byte stream on LF boundaries.
  *
@@ -24,7 +32,7 @@ const CONCAT_SINK_RETAIN_BYTES = 1024 * 1024;
 export async function* readLines(
 	stream: ReadableStream<Uint8Array>,
 	signal?: AbortSignal,
-	options?: { requireTerminator?: boolean; maxLineBytes?: number },
+	options?: ReadLinesOptions,
 ): AsyncGenerator<Uint8Array> {
 	const buffer = new ConcatSink();
 	const source = abortableSource(stream, signal);
@@ -171,7 +179,8 @@ export class ConcatSink {
 	 * Append a chunk and yield each complete LF-delimited line.
 	 *
 	 * Yielded lines are owned snapshots. Unlike {@link flush}, they remain
-	 * valid after this sink or the input chunk is mutated.
+	 * valid after this sink or the input chunk is mutated. When `maxLineBytes`
+	 * is set and a line would exceed it, the sink is cleared and an error is thrown.
 	 */
 	*appendAndFlushLines(chunk: Uint8Array, maxLineBytes?: number): Generator<Uint8Array> {
 		let pos = 0;

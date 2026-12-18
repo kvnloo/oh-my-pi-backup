@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `readBoundedFileChecked` and `writeLocalFileNoFollow` bindings for bounded, no-follow file reads and writes
+
 ## [19.6.0] - 2026-12-12
 
 ### Changed

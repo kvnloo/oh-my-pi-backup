@@ -869,7 +869,7 @@ function pathExistsSync(candidate: string, cwd: string): boolean {
 	}
 }
 
-/** ZIP-container documents followed by a `:member` part (`doc.docx:word/document.xml`); bare reads convert to text. */
+/** ZIP-container documents followed by a `:member` part (`doc.docx:word/document.xml`); bare reads convert to text. Global (`/g`) regex: use with `matchAll` only, never `test`/`exec`, to avoid shared `lastIndex` state. */
 export const ZIP_DOCUMENT_MEMBER_RE = /\.(?:docx|docm|dotx|xlsx|xlsm|pptx|pptm|odt|ods|odp|epub)(?=:)/gi;
 
 /**

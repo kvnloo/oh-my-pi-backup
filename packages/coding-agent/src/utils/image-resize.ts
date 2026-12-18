@@ -14,6 +14,7 @@ export interface ImageResizeOptions {
 	maxBytes?: number;
 	jpegQuality?: number;
 	excludeWebP?: boolean;
+	/** Enforces verified dimension/pixel caps and decodes pixels even on the fast path; failures set `decodeFailed: true` instead of throwing. */
 	verifyDecode?: boolean;
 }
 

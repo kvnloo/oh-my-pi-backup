@@ -122,9 +122,12 @@ pub enum BoundedFileReadStatus {
 	NotRegular,
 }
 
+/// Result of a bounded, no-follow file read.
 #[napi(object)]
 pub struct BoundedFileReadOutcome {
+	/// Whether the read succeeded or why it was rejected.
 	pub status: BoundedFileReadStatus,
+	/// File contents; present only when `status` is `ok`.
 	pub data:   Option<Buffer>,
 }
 

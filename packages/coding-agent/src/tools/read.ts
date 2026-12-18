@@ -1733,7 +1733,10 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		const displayReadTargets: string[] = [];
 		const displayReadTargetLinks: Array<string | null> = [];
 		const readPart = (part: string, plainWindow?: boolean) =>
-			this.#executeInner("read-delimited-part", { path: part }, signal, undefined, toolContext, plainWindow, true);
+			this.#executeInner("read-delimited-part", { path: part }, signal, undefined, toolContext, {
+				plainWindow,
+				skipDelimitedSplit: true,
+			});
 
 		for (const part of parts) {
 			try {
@@ -2394,7 +2397,10 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 					signal,
 					{
 						plain: innerDetails?.[kSpotlightWide]
-							? () => this.#executeInner(toolCallId, effectiveParams, signal, undefined, toolContext, true)
+							? () =>
+									this.#executeInner(toolCallId, effectiveParams, signal, undefined, toolContext, {
+										plainWindow: true,
+									})
 							: undefined,
 					},
 				);
@@ -2447,9 +2453,10 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		signal?: AbortSignal,
 		_onUpdate?: AgentToolUpdateCallback<ReadToolDetails>,
 		toolContext?: AgentToolContext,
-		plainWindow?: boolean,
-		skipDelimitedSplit = false,
+		options?: { plainWindow?: boolean; skipDelimitedSplit?: boolean },
 	): Promise<AgentToolResult<ReadToolDetails>> {
+		const plainWindow = options?.plainWindow;
+		const skipDelimitedSplit = options?.skipDelimitedSplit ?? false;
 		const programmatic = toolContext?.programmatic === true;
 		let { path: readPath } = params;
 		readPath = recoverConflictUriPrefix(readPath).path;
