@@ -1,10 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+
 ### Added
 
-- `TextPredictor.close()` stops the engine thread and frees the engine (model weights included) without waiting for garbage collection.
-
+- `OMP_DISABLE_FILE_TRACKING` (alias `PI_DISABLE_FILE_TRACKING`) opts a spawned command's process tree out of the bash tool's Linux file-change tracking (`seccomp_unotify`), so processes meant to outlive the session (multiplexer servers, editor daemons) are not left holding a filter whose listener is gone — tracked calls in them would fail with `ENOSYS` after the session exits ([#23191](https://github.com/can1357/oh-my-pi/issues/23191)).
 
 ## [19.7.1] - 2026-12-17
 
