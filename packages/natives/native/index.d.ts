@@ -1828,8 +1828,17 @@ export interface BlockRangeOptions {
 }
 
 export interface BoundedFileReadOutcome {
-  status: string
+  status: BoundedFileReadStatus
   data?: Buffer
+}
+
+/** Classification of a bounded file read. */
+export declare enum BoundedFileReadStatus {
+  Ok = 'ok',
+  TooLarge = 'too-large',
+  Symlink = 'symlink',
+  Directory = 'directory',
+  NotRegular = 'not-regular',
 }
 
 export interface CaptureCaps {

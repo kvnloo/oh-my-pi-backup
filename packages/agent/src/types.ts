@@ -1102,10 +1102,6 @@ export interface AgentToolContext {
 	 * calls dispatched outside the loop); absent when the host has no sink.
 	 */
 	addAdditionalContext?(context: string): void;
-	/** Restrict read tools to a single path (disable multi-path/glob expansion). */
-	singlePathOnly?: boolean;
-	/** Cap raw bytes returned by programmatic read calls. */
-	maxRawBytes?: number;
 }
 
 export type AgentToolExecFn<TParameters extends TSchema = TSchema, TDetails = any, TTheme = unknown> = (

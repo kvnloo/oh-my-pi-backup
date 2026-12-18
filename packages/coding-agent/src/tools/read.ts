@@ -1186,9 +1186,11 @@ function buildRangeRefusalError(sent: readonly string[], readPath: string, fallb
 	return new ToolError(`read takes no ${names} argument. Put the line range in path instead: ${example}`);
 }
 
-/** Whether `value` is a `file://` URI. */
-function isFileUri(value: string): boolean {
-	return /^file:\/\//i.test(value);
+/** Suffix memo that always misses, so a `singlePathOnly` read never probes the workspace for a unique suffix. */
+class NoSuffixMatchCache extends Map<string, { absolutePath: string; displayPath: string } | null> {
+	override get(): null {
+		return null;
+	}
 }
 
 /**
@@ -1318,18 +1320,17 @@ interface ReadDetailsWithWindow extends ReadToolDetails {
 	[kReadList]?: ReadList;
 }
 
-/** A `;`/`,` path list as read: its note, then in order each part read, a nested list, or a part that failed. */
+/** A `;`/`,` path list as read: its note, then in order each part read or a part that failed. */
 interface ReadList {
 	notice: string;
-	entries: ({ part: ShapePart<ReadToolDetails> } | { list: ReadList } | { error: string })[];
+	entries: ({ part: ShapePart<ReadToolDetails> } | { error: string })[];
 }
 
 /**
  * The content of `list` with each part's result as `resultOf` gives it, and the layout of its joined text: the
  * list's notes, the blank lines between entries and each part's repeat-read hint (`hints`, after its text) are
  * literal text, each part with text is a slot (its index in `parts`). Entries' texts join with a blank line into one
- * text block until an image ends it; a nested list's entries join as the outer list's. A part's text is placed whole
- * where its first text block was, its images after it.
+ * text block until an image ends it. A part's text is placed whole where its first text block was, its images after it.
  */
 function joinReadList(
 	list: ReadList,
@@ -1361,32 +1362,29 @@ function joinReadList(
 		block = [];
 		pendingText = "";
 	};
-	const walk = (current: ReadList) => {
-		append(current.notice, current.notice);
-		for (const entry of current.entries) {
-			if ("error" in entry) append(`[${entry.error}]`, `[${entry.error}]`);
-			else if ("list" in entry) walk(entry.list);
-			else {
-				const result = resultOf(entry.part);
-				const texts = result.content.filter((item): item is TextContent => item.type === "text");
-				if (texts.length) {
-					parts.push(entry.part);
-					append(parts.length - 1, texts.map(item => item.text).join("\n"));
-					const hint = hints?.get(entry.part);
-					if (hint) {
-						pendingText += `\n\n${hint}`;
-						block.push(`\n\n${hint}`);
-					}
-				}
-				for (const item of result.content) {
-					if (item.type === "text") continue;
-					flush();
-					content.push(item);
-				}
+	append(list.notice, list.notice);
+	for (const entry of list.entries) {
+		if ("error" in entry) {
+			append(`[${entry.error}]`, `[${entry.error}]`);
+			continue;
+		}
+		const result = resultOf(entry.part);
+		const texts = result.content.filter((item): item is TextContent => item.type === "text");
+		if (texts.length) {
+			parts.push(entry.part);
+			append(parts.length - 1, texts.map(item => item.text).join("\n"));
+			const hint = hints?.get(entry.part);
+			if (hint) {
+				pendingText += `\n\n${hint}`;
+				block.push(`\n\n${hint}`);
 			}
 		}
-	};
-	walk(list);
+		for (const item of result.content) {
+			if (item.type === "text") continue;
+			flush();
+			content.push(item);
+		}
+	}
 	flush();
 	return { content, layout, parts };
 }
@@ -1494,6 +1492,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 	readonly readsSkillUris = true;
 	/** Refuse a skill path whose real location falls inside a restricted folder. */
 	async #assertSkillPathNotRestricted(targetPath: string, restrictions?: ApprovalRestrictions): Promise<void> {
+		if (!restrictions) return;
 		let realSkillPath = targetPath;
 		try {
 			realSkillPath = await fs.realpath(targetPath);
@@ -1540,7 +1539,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 	#singleApprovalCacheTarget(rawPath: string): string | undefined {
 		if (rawPath.length === 0) return undefined;
 		const router = InternalUrlRouter.instance();
-		const isUrlOrInternal = router.canHandle(rawPath) || isReadableUrlPath(rawPath) || isFileUri(rawPath);
+		const isUrlOrInternal = router.canHandle(rawPath) || isReadableUrlPath(rawPath) || /^file:\/\//i.test(rawPath);
 		let shouldPeelImageQuestion = isUrlOrInternal;
 		if (!isUrlOrInternal) {
 			const literalProbe = probeLiteralPathExistsSync(rawPath, this.session.cwd);
@@ -1566,14 +1565,16 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		// Peel JSON query suffixes (`file.json?q=.`) only when the query is a valid
 		// JSON selector without parent-traversal segments and the literal path does not
 		// exist on disk (mirroring `rawPathIsLiteral`), so `x?/../../../restricted/file`
-		// or a literal filename containing `?` cannot escape restricted-folder checks.
+		// or a literal filename containing `?` cannot escape restricted-folder checks. When a trailing line
+		// selector was stripped, the literal is the whole request: `items?q=.name:1` is not the file `items?q=.name`.
 		const jsonQueryTarget =
 			!router.canHandle(selectorless) && !isReadableUrlPath(selectorless)
 				? splitJsonQueryTarget(selectorless)
 				: null;
 		const useJsonQueryPath =
 			jsonQueryTarget !== null &&
-			probeLiteralPathExistsSync(selectorless, this.session.cwd) === "missing" &&
+			probeLiteralPathExistsSync(sel === undefined ? selectorless : withoutImageQuestion, this.session.cwd) ===
+				"missing" &&
 			parseJsonSelector(jsonQueryTarget.queryString) !== null;
 		const key = approvalTargetKey(this.session.cwd, useJsonQueryPath ? jsonQueryTarget.jsonPath : selectorless);
 		if (key === undefined) return undefined;
@@ -1729,18 +1730,13 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			try {
 				const result = await readPart(part);
 				const partDetails: ReadDetailsWithWindow | undefined = result.details;
-				const nested = partDetails?.[kReadList];
-				list.entries.push(
-					nested
-						? { list: nested }
-						: {
-								part: {
-									request: { path: part, raw: partDetails?.raw, read: partDetails?.[kSpotlightWindow] },
-									result,
-									plain: partDetails?.[kSpotlightWide] ? () => readPart(part, true) : undefined,
-								},
-							},
-				);
+				list.entries.push({
+					part: {
+						request: { path: part, raw: partDetails?.raw, read: partDetails?.[kSpotlightWindow] },
+						result,
+						plain: partDetails?.[kSpotlightWide] ? () => readPart(part, true) : undefined,
+					},
+				});
 				const nestedTargets = result.details?.displayReadTargets;
 				if (nestedTargets?.length) {
 					const nestedLinks = result.details?.displayReadTargetLinks;
@@ -2460,7 +2456,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		const singlePathOnly = toolContext?.singlePathOnly === true;
 		// Treat file:// URIs as a single resource before delimiter splitting so %3B/%20 stay filename data,
 		// and apply recoverConflictUriPrefix identically to #approvalParts so approval and execution never diverge.
-		if (isFileUri(readPath)) {
+		if (/^file:\/\//i.test(readPath)) {
 			readPath = expandPath(readPath);
 		} else if (!singlePathOnly && !skipDelimitedSplit) {
 			const approvalParts = this.#approvalParts(readPath);
@@ -2662,7 +2658,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 
 		// One suffix-glob memo per read call — archive, sqlite, and plain-path
 		// resolution share misses instead of re-globbing the workspace.
-		const suffixCache: SuffixMatchCache = new Map();
+		const suffixCache: SuffixMatchCache = singlePathOnly ? new NoSuffixMatchCache() : new Map();
 
 		// Prefer a literal filesystem match over selector interpretation so real
 		// POSIX filenames containing selector-looking suffixes win over structured
@@ -2687,9 +2683,6 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		};
 		const assertSuffixAllowed = (resolvedAbsolutePath: string, hasSuffixResolution: boolean): void => {
 			if (!hasSuffixResolution) return;
-			if (singlePathOnly) {
-				throw new ToolError(`Path '${readPath}' not found`);
-			}
 			assertNotRestricted(resolvedAbsolutePath, "suffix resolution");
 		};
 		if (located && extractUriScheme(located.url) === "skill") {

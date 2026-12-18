@@ -45,8 +45,8 @@ export interface ImageBytesInput {
 // 500KB target — aggressive compression; Anthropic's 5MB per-image cap is rarely the
 // binding constraint once images are downsized to 1568px (Anthropic's internal threshold).
 const DEFAULT_MAX_BYTES = 500 * 1024;
-const MAX_VERIFIED_GUEST_IMAGE_DIM = 8192;
-const MAX_VERIFIED_GUEST_IMAGE_PIXELS = 16_777_216;
+const MAX_VERIFIED_IMAGE_DIM = 8192;
+const MAX_VERIFIED_IMAGE_PIXELS = 16_777_216;
 
 /**
  * Smallest edge length (px) vision backends reliably accept. They tile images into
@@ -397,15 +397,29 @@ export async function resizeImage(
 		return originalData;
 	};
 
+	const decodeFailedResult = (headerDimensions: ImageHeaderDimensions | undefined): ResizedImage => ({
+		buffer: inputBuffer,
+		mimeType: callerMime ?? headerDimensions?.mimeType ?? "application/octet-stream",
+		originalWidth: headerDimensions?.width ?? 0,
+		originalHeight: headerDimensions?.height ?? 0,
+		width: headerDimensions?.width ?? 0,
+		height: headerDimensions?.height ?? 0,
+		wasResized: false,
+		decodeFailed: true,
+		get data() {
+			return getOriginalData();
+		},
+	});
+
 	try {
 		const { width: originalWidth, height: originalHeight, format } = await new Bun.Image(inputBuffer).metadata();
 		if (
 			options?.verifyDecode &&
-			(originalWidth > MAX_VERIFIED_GUEST_IMAGE_DIM ||
-				originalHeight > MAX_VERIFIED_GUEST_IMAGE_DIM ||
-				originalWidth * originalHeight > MAX_VERIFIED_GUEST_IMAGE_PIXELS)
+			(originalWidth > MAX_VERIFIED_IMAGE_DIM ||
+				originalHeight > MAX_VERIFIED_IMAGE_DIM ||
+				originalWidth * originalHeight > MAX_VERIFIED_IMAGE_PIXELS)
 		) {
-			throw new Error("Guest image dimensions exceed sandbox pixel limit");
+			return decodeFailedResult(readImageHeaderDimensions(inputBuffer));
 		}
 		// Trust decoded bytes over caller metadata. A mislabeled WebP must not take
 		// the fast path when the target decoder explicitly excludes WebP.
@@ -430,7 +444,7 @@ export async function resizeImage(
 		) {
 			if (options?.verifyDecode) {
 				const rgba = await readRgba(new Bun.Image(inputBuffer));
-				if (!rgba) throw new Error("Failed to decode guest image");
+				if (!rgba) return decodeFailedResult(readImageHeaderDimensions(inputBuffer));
 			}
 			return {
 				buffer: inputBuffer,
@@ -620,6 +634,7 @@ export async function resizeImage(
 		// When the caller demanded WebP exclusion AND the source might be WebP,
 		// returning the original buffer would silently violate that contract,
 		// so surface an explicit error instead.
+		// `verifyDecode` callers handle `decodeFailed: true` instead of throwing.
 		if (
 			!options?.verifyDecode &&
 			excludeWebP &&
@@ -627,19 +642,7 @@ export async function resizeImage(
 		) {
 			throw new Error("resizeImage: failed to decode image and cannot honor excludeWebP for a WebP source");
 		}
-		return {
-			buffer: inputBuffer,
-			mimeType: fallbackMimeType,
-			originalWidth: headerDimensions?.width ?? 0,
-			originalHeight: headerDimensions?.height ?? 0,
-			width: headerDimensions?.width ?? 0,
-			height: headerDimensions?.height ?? 0,
-			wasResized: false,
-			decodeFailed: true,
-			get data() {
-				return getOriginalData();
-			},
-		};
+		return decodeFailedResult(headerDimensions);
 	}
 }
 

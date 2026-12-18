@@ -14,6 +14,7 @@ import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { postProcessToolResult, wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
+import { splitDelimitedPathEntrySync } from "@oh-my-pi/pi-coding-agent/tools/path-utils";
 import { ReadTool, SNAPSHOT_MAX_BYTES } from "@oh-my-pi/pi-coding-agent/tools/read";
 import * as pdfRead from "@oh-my-pi/pi-coding-agent/tools/read-pdf";
 import { ternShowsMedia } from "@oh-my-pi/pi-coding-agent/tools/tern-media";
@@ -79,6 +80,17 @@ describe("archive routing", () => {
 		const image = await read("images.zip:pixel.png");
 		expect(image.content.some(block => block.type === "image")).toBe(true);
 		expect(textOf(image)).toContain("Read image file [image/png]");
+	});
+
+	it("keeps `;` inside an existing archive's member path", async () => {
+		await ar.writeArchive(path.join(dir, "bundle.zip"), "zip", [["reports/a;b.txt", "semicolon member"]]);
+		expect(splitDelimitedPathEntrySync("bundle.zip:reports/a;b.txt", dir)).toBeNull();
+		expect(await readText("bundle.zip:reports/a;b.txt")).toContain("semicolon member");
+		// Without the archive on disk the `;` is a list delimiter again.
+		expect(splitDelimitedPathEntrySync("missing.zip:reports/a;b.txt", dir)).toEqual([
+			"missing.zip:reports/a",
+			"b.txt",
+		]);
 	});
 
 	it("reads a text `.lib` as a file, not an ar archive", async () => {
@@ -242,7 +254,8 @@ describe("read with a `;` list mixing URLs and local paths", () => {
 		["https://127.0.0.1:9/x;a.ts:1-1", true, ["export const a = 1;"], []],
 		["x.json?q={a,b};y.json?q=.b", true, ["x-a", "y-b"], ["y-a"]],
 		["x.json?q=[limit(1; .a)];y.json?q=.b", true, ["x-a", "y-b"], ["y-a"]],
-		['x.json?q=("a;b");y.json?q=.b', true, ["a;b", "y-b"], []],
+		// The quoted `;` stays inside the first query, which selects `x-a`; that value is not in the request.
+		['x.json?q=([.a, "a;b"] | .[0]);y.json?q=.b', true, ["x-a", "y-b"], ["y-a"]],
 		["a.ts;missing.txt", true, ["export const a = 1;", "Could not read missing.txt"], []],
 		["https://127.0.0.1:9/x;v=1", false, [], []],
 		["data.sqlite?q=SELECT * FROM t;", false, ["row-one"], []],

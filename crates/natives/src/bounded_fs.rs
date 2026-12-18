@@ -106,43 +106,50 @@ fn ensure_parent_dir(path: &Path) -> io::Result<()> {
 	Ok(())
 }
 
-#[napi(object)]
-pub struct BoundedFileReadOutcome {
-	pub status: String,
-	pub data:   Option<Buffer>,
-}
-
-enum BoundedReadResult {
-	Ok(Vec<u8>),
+/// Classification of a bounded file read.
+#[napi(string_enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundedFileReadStatus {
+	#[napi(value = "ok")]
+	Ok,
+	#[napi(value = "too-large")]
 	TooLarge,
+	#[napi(value = "symlink")]
 	Symlink,
+	#[napi(value = "directory")]
 	Directory,
+	#[napi(value = "not-regular")]
 	NotRegular,
 }
 
-fn read_bounded_inner(
-	path: &str,
-	max_bytes: u32,
-	ct: &task::CancelToken,
-) -> Result<BoundedReadResult> {
-	let max = max_bytes as usize;
+#[napi(object)]
+pub struct BoundedFileReadOutcome {
+	pub status: BoundedFileReadStatus,
+	pub data:   Option<Buffer>,
+}
+
+const fn rejected(status: BoundedFileReadStatus) -> BoundedFileReadOutcome {
+	BoundedFileReadOutcome { status, data: None }
+}
+
+fn read_bounded_inner(path: &str, max_bytes: u32) -> Result<BoundedFileReadOutcome> {
 	let mut opts = OpenOptions::new();
 	opts.read(true);
-	let (mut file, meta) = match open_no_follow(Path::new(path), &mut opts, true) {
+	let (file, meta) = match open_no_follow(Path::new(path), &mut opts, true) {
 		Ok(res) => res,
-		Err(OpenNoFollowError::Symlink(_)) => return Ok(BoundedReadResult::Symlink),
+		Err(OpenNoFollowError::Symlink(_)) => return Ok(rejected(BoundedFileReadStatus::Symlink)),
 		Err(OpenNoFollowError::Io(e)) => {
 			return Err(Error::from_reason(format!("Cannot read {path}: {e}")));
 		},
 	};
 	if meta.is_dir() {
-		return Ok(BoundedReadResult::Directory);
+		return Ok(rejected(BoundedFileReadStatus::Directory));
 	}
 	if !meta.is_file() {
-		return Ok(BoundedReadResult::NotRegular);
+		return Ok(rejected(BoundedFileReadStatus::NotRegular));
 	}
-	if meta.len() > max as u64 {
-		return Ok(BoundedReadResult::TooLarge);
+	if meta.len() > u64::from(max_bytes) {
+		return Ok(rejected(BoundedFileReadStatus::TooLarge));
 	}
 	let cap = max.saturating_add(1);
 	let mut buf = Vec::with_capacity(cap.min((meta.len() as usize).saturating_add(1).max(4096)));
@@ -158,10 +165,7 @@ fn read_bounded_inner(
 		}
 		buf.extend_from_slice(&chunk[..n]);
 	}
-	if buf.len() > max {
-		return Ok(BoundedReadResult::TooLarge);
-	}
-	Ok(BoundedReadResult::Ok(buf))
+	Ok(BoundedFileReadOutcome { status: BoundedFileReadStatus::Ok, data: Some(Buffer::from(buf)) })
 }
 
 /// Single-pass no-follow open + stat + bounded read. Eliminates `lstat` TOCTOU
@@ -172,26 +176,7 @@ pub fn read_bounded_file_checked(
 	path: String,
 	max_bytes: u32,
 ) -> AsyncTask<task::Blocking<BoundedFileReadOutcome>> {
-	let ct = task::CancelToken::new(None, None);
-	task::blocking("bounded_fs.read_checked", ct, move |ct| -> Result<BoundedFileReadOutcome> {
-		match read_bounded_inner(&path, max_bytes, &ct)? {
-			BoundedReadResult::Ok(buf) => {
-				Ok(BoundedFileReadOutcome { status: "ok".to_string(), data: Some(Buffer::from(buf)) })
-			},
-			BoundedReadResult::TooLarge => {
-				Ok(BoundedFileReadOutcome { status: "too-large".to_string(), data: None })
-			},
-			BoundedReadResult::Symlink => {
-				Ok(BoundedFileReadOutcome { status: "symlink".to_string(), data: None })
-			},
-			BoundedReadResult::Directory => {
-				Ok(BoundedFileReadOutcome { status: "directory".to_string(), data: None })
-			},
-			BoundedReadResult::NotRegular => {
-				Ok(BoundedFileReadOutcome { status: "not-regular".to_string(), data: None })
-			},
-		}
-	})
+	task::blocking("bounded_fs.read_checked", (), move |_| read_bounded_inner(&path, max_bytes))
 }
 
 /// Safely write a regular file without following symlinks/reparse points,
@@ -199,8 +184,7 @@ pub fn read_bounded_file_checked(
 #[napi(js_name = "writeLocalFileNoFollow", ts_return_type = "Promise<void>")]
 pub fn write_local_file_no_follow(path: String, data: Uint8Array) -> AsyncTask<task::Blocking<()>> {
 	let payload = data.to_vec();
-	let ct = task::CancelToken::new(None, None);
-	task::blocking("bounded_fs.write", ct, move |_ct| -> Result<()> {
+	task::blocking("bounded_fs.write", (), move |_| -> Result<()> {
 		let target = Path::new(&path);
 		ensure_parent_dir(target)
 			.map_err(|e| Error::from_reason(format!("Cannot write {path}: {e}")))?;
@@ -254,11 +238,23 @@ mod tests {
 		assert_eq!(out, b"hello world");
 
 		// Directory opens for classification on read
-		let ct = task::CancelToken::new(None, None);
-		assert!(matches!(
-			read_bounded_inner(&dir.path().to_string_lossy(), 1024, &ct).unwrap(),
-			BoundedReadResult::Directory
-		));
+		assert_eq!(
+			read_bounded_inner(&dir.path().to_string_lossy(), 1024)
+				.unwrap()
+				.status,
+			BoundedFileReadStatus::Directory
+		);
+
+		// Bounded read returns data within the limit and rejects oversize files
+		let ok = read_bounded_inner(&file_path.to_string_lossy(), 11).unwrap();
+		assert_eq!(ok.status, BoundedFileReadStatus::Ok);
+		assert_eq!(ok.data.as_deref(), Some(b"hello world".as_slice()));
+		assert_eq!(
+			read_bounded_inner(&file_path.to_string_lossy(), 10)
+				.unwrap()
+				.status,
+			BoundedFileReadStatus::TooLarge
+		);
 
 		// Symlink must be rejected on both read and write
 		#[cfg(unix)]

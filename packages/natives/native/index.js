@@ -212,6 +212,13 @@ export const AstMatchStrictness = {
 	Signature: "signature",
 	Template: "template",
 };
+export const BoundedFileReadStatus = {
+	Ok: "ok",
+	TooLarge: "too-large",
+	Symlink: "symlink",
+	Directory: "directory",
+	NotRegular: "not-regular",
+};
 export const DesktopKeyboardReturn = {
 	HandedBack: "handedBack",
 	LeftAsChosen: "leftAsChosen",

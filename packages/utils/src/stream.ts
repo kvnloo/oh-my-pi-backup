@@ -177,25 +177,20 @@ export class ConcatSink {
 		let pos = 0;
 		while (pos < chunk.length) {
 			const nl = chunk.indexOf(LF, pos);
-			if (nl === -1) {
-				const rem = chunk.subarray(pos);
-				if (maxLineBytes !== undefined && this.#length + rem.length > maxLineBytes) {
-					this.clear();
-					throw new Error(`Line exceeded maximum length of ${maxLineBytes} bytes`);
-				}
-				this.append(rem);
-				return;
-			}
-			const suffix = chunk.subarray(pos, nl);
-			if (maxLineBytes !== undefined && this.#length + suffix.length > maxLineBytes) {
+			const part = nl === -1 ? chunk.subarray(pos) : chunk.subarray(pos, nl);
+			if (maxLineBytes !== undefined && this.#length + part.length > maxLineBytes) {
 				this.clear();
 				throw new Error(`Line exceeded maximum length of ${maxLineBytes} bytes`);
 			}
+			if (nl === -1) {
+				this.append(part);
+				return;
+			}
 			pos = nl + 1;
 			if (this.isEmpty) {
-				yield new Uint8Array(suffix);
+				yield new Uint8Array(part);
 			} else {
-				this.append(suffix);
+				this.append(part);
 				const payload = this.flush();
 				if (payload) {
 					yield new Uint8Array(payload);

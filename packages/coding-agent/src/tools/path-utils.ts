@@ -12,6 +12,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as url from "node:url";
 import { glob } from "@oh-my-pi/pi-natives";
+import { parseArchivePathCandidates } from "@oh-my-pi/pi-utils/ar";
 import {
 	expandTilde,
 	hasFsCode,
@@ -706,7 +707,7 @@ function isExclusionPart(part: string): boolean {
 	return part.length > 1 && part.startsWith("!") && !part.includes("://");
 }
 
-const MISSING_OR_INVALID_URL_CODES = new Set(["ENOENT", "ENOTDIR", "ENAMETOOLONG", "EINVAL"]);
+const MISSING_OR_INVALID_PATH_CODES = new Set(["ENOENT", "ENOTDIR", "ENAMETOOLONG", "EINVAL"]);
 
 async function probeInternalUrlTarget(
 	url: string,
@@ -720,7 +721,7 @@ async function probeInternalUrlTarget(
 		if (stat.absent === true) return false;
 		return !requireDirectory || stat.type === "directory";
 	} catch (err) {
-		return !(err instanceof UrlFsError && MISSING_OR_INVALID_URL_CODES.has(err.code));
+		return !(err instanceof UrlFsError && MISSING_OR_INVALID_PATH_CODES.has(err.code));
 	}
 }
 
@@ -857,6 +858,31 @@ function splitTopLevelSemicolons(text: string): string[] {
 	return parts.map(normalizePathLikeInput).filter(part => part.length > 0);
 }
 
+/** Whether `candidate` names an existing path; only missing/invalid-path errors count as absent, others throw. */
+function pathExistsSync(candidate: string, cwd: string): boolean {
+	try {
+		fs.statSync(resolveToCwd(candidate, cwd));
+		return true;
+	} catch (err) {
+		if (MISSING_OR_INVALID_PATH_CODES.has((err as NodeJS.ErrnoException).code ?? "")) return false;
+		throw err;
+	}
+}
+
+/**
+ * Whether `entry` is `archive.ext:member` for an archive file that exists on disk. The member part
+ * must not be a line selector (`a.zip:1-5` is a selector read, not a member).
+ */
+function isExistingArchiveMemberSync(entry: string, cwd: string): boolean {
+	for (const { archivePath, subPath } of parseArchivePathCandidates(entry)) {
+		if (archivePath === entry || subPath.length === 0) continue;
+		const firstSegment = subPath.split(";", 1)[0];
+		if (splitPathAndSel(`x:${firstSegment}`).sel !== undefined) continue;
+		if (pathExistsSync(archivePath, cwd)) return true;
+	}
+	return false;
+}
+
 /**
  * Synchronous counterpart to {@link splitDelimitedPathEntry} for upfront
  * approval tier and cache-target calculation. Evaluates every candidate part
@@ -873,44 +899,34 @@ export function splitDelimitedPathEntrySync(
 	if (nextPathSeparator(normalizedEntry, "mixed") < 0) return null;
 	if (/^file:\/\//i.test(normalizedEntry)) return null;
 	const isRoutedUrl = (s: string): boolean => isInternalUrlPath(s) || Boolean(isUrl?.(s));
-	const existsSyncSafe = (candidate: string): boolean => {
-		try {
-			fs.statSync(resolveToCwd(candidate, cwd));
-			return true;
-		} catch {
-			return false;
-		}
-	};
-	const literalProbeSafe = (candidate: string): "exists" | "missing" | "unknown" => {
-		try {
-			return probeLiteralPathExistsSync(candidate, cwd);
-		} catch {
-			return "missing";
-		}
-	};
 	const stripQuerySuffix = (part: string): string => {
 		const qIdx = part.indexOf("?");
 		return qIdx > 0 ? part.slice(0, qIdx) : part;
 	};
-	const splitNonEmpty = (mode: DelimitedPathSplitMode): string[] =>
-		mode === "semicolon"
-			? splitTopLevelSemicolons(normalizedEntry)
-			: (splitDelimitedCandidates(normalizedEntry, mode) ?? []);
 	const partResolvesSync = (part: string): boolean => {
 		if (isRoutedUrl(part)) return true;
 		const peeled = splitPathAndSel(stripQuerySuffix(part)).path;
-		return existsSyncSafe(parseSearchPath(peeled).basePath);
+		return pathExistsSync(parseSearchPath(peeled).basePath, cwd);
 	};
 	const routedEntry = isRoutedUrl(normalizedEntry);
 	const peeledEntry = splitPathAndSel(normalizedEntry).path;
 	if (!routedEntry) {
-		if (literalProbeSafe(normalizedEntry) !== "missing") return null;
-		if (peeledEntry !== normalizedEntry && literalProbeSafe(peeledEntry) !== "missing") return null;
+		if (probeLiteralPathExistsSync(normalizedEntry, cwd) !== "missing") return null;
+		if (peeledEntry !== normalizedEntry && probeLiteralPathExistsSync(peeledEntry, cwd) !== "missing") return null;
 		const unfoldedPath = splitPathAndSel(normalizedEntry, { foldListColons: false }).path;
-		if (unfoldedPath !== peeledEntry && literalProbeSafe(unfoldedPath) !== "missing") return null;
+		if (unfoldedPath !== peeledEntry && probeLiteralPathExistsSync(unfoldedPath, cwd) !== "missing") return null;
 	}
 	if (normalizedEntry.includes(";")) {
-		const parts = splitNonEmpty("semicolon");
+		const parts = splitTopLevelSemicolons(normalizedEntry);
+		// `bundle.zip:reports/a;b.txt` names one archive member: keep it whole unless every part is itself an archive member.
+		if (
+			!routedEntry &&
+			normalizedEntry.includes(":") &&
+			isExistingArchiveMemberSync(normalizedEntry, cwd) &&
+			!(parts.length >= 2 && parts.every(part => isExistingArchiveMemberSync(part, cwd)))
+		) {
+			return null;
+		}
 		if (parts.length >= 2) {
 			// Protect `;` inside URLs (`https://host/x;v=1`) and `?q=` queries unless every
 			// part resolves to a routed URL or an existing non-glob file. Non-URL `;` lists
@@ -920,21 +936,21 @@ export function splitDelimitedPathEntrySync(
 			const everyUrlOrExisting = parts.every(part => {
 				if (isRoutedUrl(part)) return true;
 				const partPath = splitPathAndSel(stripQuerySuffix(part)).path;
-				return !hasGlobPathChars(partPath) && literalProbeSafe(partPath) === "exists";
+				return !hasGlobPathChars(partPath) && probeLiteralPathExistsSync(partPath, cwd) === "exists";
 			});
 			return everyUrlOrExisting ? parts : null;
 		}
 	}
 	if (routedEntry) return null;
 	const queryBase = splitPathAndSel(stripQuerySuffix(normalizedEntry)).path;
-	if (queryBase !== normalizedEntry && literalProbeSafe(queryBase) !== "missing") return null;
-	if (!hasGlobPathChars(peeledEntry) && existsSyncSafe(parseSearchPath(peeledEntry).basePath)) return null;
+	if (queryBase !== normalizedEntry && probeLiteralPathExistsSync(queryBase, cwd) !== "missing") return null;
+	if (!hasGlobPathChars(peeledEntry) && pathExistsSync(parseSearchPath(peeledEntry).basePath, cwd)) return null;
 	for (const [mode, requirement] of [
 		["comma", normalizedEntry.includes("?") ? "all" : "some"],
 		["whitespace", "all"],
 		["mixed", "all"],
 	] as const) {
-		const parts = splitNonEmpty(mode);
+		const parts = splitDelimitedCandidates(normalizedEntry, mode) ?? [];
 		if (parts.length < 2) continue;
 		const valid = requirement === "all" ? parts.every(partResolvesSync) : parts.some(partResolvesSync);
 		if (valid) return parts;

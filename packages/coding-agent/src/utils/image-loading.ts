@@ -177,7 +177,7 @@ export interface LoadedImageInput {
 	bytes: number;
 }
 
-interface LoadInMemoryImageInputOptions {
+export interface LoadInMemoryImageInputOptions {
 	image: ImageContent;
 	/** Raw bytes of `image.data` when the caller already holds them; skips a base64 decode in resize. */
 	bytes?: Uint8Array;
