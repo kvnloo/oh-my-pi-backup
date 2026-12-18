@@ -1157,6 +1157,7 @@ export class SelectorController {
 			agentTargets: targets?.length,
 			currentContextTokens,
 			currentSelector,
+			preferred: viewed.preferredModel,
 			taskModeKeys: targets ? undefined : this.ctx.keybindings.keysFor("app.model.selectTemporary"),
 			taskSelector,
 			quickRoles: quickRoleCycle?.models,
