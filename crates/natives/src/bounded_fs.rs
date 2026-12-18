@@ -151,19 +151,16 @@ fn read_bounded_inner(path: &str, max_bytes: u32) -> Result<BoundedFileReadOutco
 	if meta.len() > u64::from(max_bytes) {
 		return Ok(rejected(BoundedFileReadStatus::TooLarge));
 	}
-	let cap = max.saturating_add(1);
-	let mut buf = Vec::with_capacity(cap.min((meta.len() as usize).saturating_add(1).max(4096)));
-	let mut chunk = [0u8; 16 * 1024];
-	while buf.len() < cap {
-		ct.heartbeat()?;
-		let to_read = (cap - buf.len()).min(chunk.len());
-		let n = file
-			.read(&mut chunk[..to_read])
-			.map_err(|e| Error::from_reason(format!("Cannot read {path}: {e}")))?;
-		if n == 0 {
-			break;
-		}
-		buf.extend_from_slice(&chunk[..n]);
+	// Read one byte past the limit so a file that grew after `stat` is still
+	// caught.
+	let cap = (max_bytes as usize).saturating_add(1);
+	let mut buf = Vec::with_capacity(cap.min((meta.len() as usize).saturating_add(1)));
+	file
+		.take(u64::from(max_bytes) + 1)
+		.read_to_end(&mut buf)
+		.map_err(|e| Error::from_reason(format!("Cannot read {path}: {e}")))?;
+	if buf.len() > max_bytes as usize {
+		return Ok(rejected(BoundedFileReadStatus::TooLarge));
 	}
 	Ok(BoundedFileReadOutcome { status: BoundedFileReadStatus::Ok, data: Some(Buffer::from(buf)) })
 }
