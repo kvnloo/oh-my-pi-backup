@@ -130,6 +130,42 @@ describe("runEvalWorkpool", () => {
 		expect(AgentRegistry.global().get("held-1")).toBe(foreign);
 	});
 
+	it("gives concurrent same-name pools in different sessions distinct worker ids before either launch registers", async () => {
+		vi.spyOn(discovery, "discoverAgents").mockResolvedValue({ agents: [SCOUT], projectAgentsDir: null });
+		// Both sessions allocate the same plain label; the second must still see the first's reservation.
+		vi.spyOn(structured, "reserveStructuredSubagentId").mockImplementation(async (_session, options) => {
+			await Promise.resolve();
+			return options?.label ?? "";
+		});
+		const launchedIds: string[] = [];
+		const bothLaunched = Promise.withResolvers<void>();
+		const gate = Promise.withResolvers<void>();
+		vi.spyOn(structured, "runStructuredSubagent").mockImplementation(async request => {
+			launchedIds.push(request.identity?.id ?? "");
+			if (launchedIds.length === 2) bothLaunched.resolve();
+			await gate.promise;
+			throw new Error("stop after dispatch");
+		});
+		const sessionA: ToolSession = { ...makeSession(), getEvalKernelOwnerId: () => "scope-a" };
+		const sessionB: ToolSession = { ...makeSession(), getEvalKernelOwnerId: () => "scope-b" };
+		await runEvalWorkpool({ op: "create", agent: "scout", name: "dup", freshAgents: false }, { session: sessionA });
+		await runEvalWorkpool({ op: "create", agent: "scout", name: "dup", freshAgents: false }, { session: sessionB });
+		await Promise.all([
+			runEvalWorkpool({ op: "push", name: "dup", items: ["one"] }, { session: sessionA }),
+			runEvalWorkpool({ op: "push", name: "dup", items: ["two"] }, { session: sessionB }),
+		]);
+		await bothLaunched.promise;
+		gate.resolve();
+		expect(new Set(launchedIds).size).toBe(2);
+		expect(launchedIds).toContain("dup-1");
+		const jobs = [sessionA, sessionB].flatMap(session => {
+			const pool = WorkPoolRegistry.global().getForSession(session, "dup");
+			const batchId = pool?.peek().batches[0]?.id ?? "";
+			return [session.asyncJobManager?.getJob(batchId)?.promise];
+		});
+		await Promise.allSettled(jobs);
+	});
+
 	it("drops a worker whose launch was refused instead of adopting the ref of the agent holding its id", async () => {
 		vi.spyOn(discovery, "discoverAgents").mockResolvedValue({ agents: [SCOUT], projectAgentsDir: null });
 		const takenId = "taken-worker";

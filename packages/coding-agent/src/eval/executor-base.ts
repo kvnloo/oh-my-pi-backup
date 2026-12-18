@@ -696,7 +696,17 @@ export function finishPendingRun<TValue>(
 			value = toValue(result);
 		} catch (err) {
 			// A throwing converter must still settle the run, or the awaiting cell hangs.
-			pending.reject(err instanceof Error ? err : new Error(String(err)));
+			if (err instanceof Error) {
+				pending.reject(err);
+			} else {
+				let message: string;
+				try {
+					message = String(err);
+				} catch {
+					message = "Bridge result conversion failed";
+				}
+				pending.reject(new Error(message, { cause: err }));
+			}
 			return;
 		}
 		pending.resolve(value);

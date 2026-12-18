@@ -112,6 +112,12 @@ interface TurnOutcome {
 const DELIVERY_OUTPUT_LIMIT = 6_000;
 /** Longest agent id `sanitizeAgentId` keeps; a longer allocation label loses its tail. */
 const AGENT_ID_MAX_CHARS = 48;
+/**
+ * Worker ids claimed by a pool whose first launch has not settled. `runStructuredSubagent` registers the id in
+ * `AgentRegistry.global()` only after it starts, so two same-name pools in different sessions would otherwise
+ * both pass the registry check for `<name>-1` and race for it.
+ */
+const inFlightWorkerIds = new Set<string>();
 
 /** Dispatches queued items across keep-alive subagents under one aggregate job. */
 export class WorkPool {
@@ -309,15 +315,22 @@ export class WorkPool {
 		const index = this.#nextAgentIndex++;
 		let id = await reserveStructuredSubagentId(this.session, { label: this.#workerLabel(index, false) });
 		// Another session's pool may already hold this id in the process-global registry: disambiguate.
-		if (AgentRegistry.global().get(id)) {
+		if (AgentRegistry.global().get(id) || inFlightWorkerIds.has(id)) {
 			id = await reserveStructuredSubagentId(this.session, { label: this.#workerLabel(index, true) });
 		}
 		if (this.closed || item.status !== "queued") return;
+		// No await between the check above and this reservation: a concurrent pool sees the id as taken.
+		inFlightWorkerIds.add(id);
 		const agent: WorkPoolAgent = { id, index, state: "running", queue: [item], turns: 0 };
 		item.agentId = id;
 		this.agents.push(agent);
 		this.#card("spawned", id, `[${item.id}] ${item.text}`);
-		this.#drain(agent);
+		try {
+			this.#drain(agent);
+		} catch (error) {
+			inFlightWorkerIds.delete(id);
+			throw error;
+		}
 	}
 
 	/**
@@ -412,25 +425,30 @@ export class WorkPool {
 				let result: SingleResult;
 				try {
 					if (agent.turns === 0) {
-						const execution = await runStructuredSubagent({
-							session: this.session,
-							invocationKind: "eval",
-							assignment: message,
-							...(this.context ? { context: this.context } : {}),
-							agent: this.policy.agentName,
-							...(this.#model !== undefined ? { perCallModel: this.#model } : {}),
-							identity: { id: agent.id },
-							customTools: this.customTools,
-							outputSchema,
-							schemaMode: "strict",
-							workPoolYieldItems,
-							keepAlive: true,
-							retainArtifacts: true,
-							enableIrc: isSessionIrcEnabled(this.session),
-							signal,
-							onProgress,
-						});
-						result = execution.result;
+						try {
+							const execution = await runStructuredSubagent({
+								session: this.session,
+								invocationKind: "eval",
+								assignment: message,
+								...(this.context ? { context: this.context } : {}),
+								agent: this.policy.agentName,
+								...(this.#model !== undefined ? { perCallModel: this.#model } : {}),
+								identity: { id: agent.id },
+								customTools: this.customTools,
+								outputSchema,
+								schemaMode: "strict",
+								workPoolYieldItems,
+								keepAlive: true,
+								retainArtifacts: true,
+								enableIrc: isSessionIrcEnabled(this.session),
+								signal,
+								onProgress,
+							});
+							result = execution.result;
+						} finally {
+							// The registry now holds the id (or the launch failed): the reservation has done its job.
+							inFlightWorkerIds.delete(agent.id);
+						}
 					} else {
 						result = await runSubagentFollowUpTurn({
 							id: agent.id,
@@ -644,6 +662,7 @@ export class WorkPool {
 			if (item.status !== "queued") continue;
 			item.status = "cancelled";
 			dropped.push(item.id);
+			inFlightWorkerIds.delete(item.id);
 		}
 		for (const agent of this.agents) agent.queue.splice(0);
 		this.#freshQueue.splice(0);

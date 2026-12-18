@@ -22,6 +22,8 @@ type BabelImportDeclaration = {
 		imported?: { type: "Identifier"; name: string } | { type: "StringLiteral"; value: string };
 	}>;
 	attributes?: ReadonlyArray<BabelAttributeNode>;
+	/** `"type"` for `import type …`, which TypeScript stripping removes outright. */
+	importKind?: string;
 };
 
 type BabelBindingPattern = {
@@ -333,18 +335,28 @@ function dynamicImportKeywordRange(node: BabelNode): { start: number; end: numbe
 	return { start: node.start, end: node.start + IMPORT_KEYWORD.length };
 }
 
-/** Import attributes of static imports, keyed by module specifier. */
-type ImportAttributesBySource = ReadonlyMap<string, ReadonlyArray<BabelAttributeNode>>;
+/**
+ * Import attributes of static imports, keyed by module specifier: one entry per surviving declaration of that
+ * specifier in source order, `undefined` for a declaration without attributes.
+ */
+type ImportAttributesBySource = ReadonlyMap<string, ReadonlyArray<ReadonlyArray<BabelAttributeNode> | undefined>>;
 
-/** Attributes of the top-level static imports in `ast`, keyed by specifier; `undefined` when none carry any. */
+/** Attributes of the top-level static imports in `ast` per declaration; `undefined` when none carry any. */
 function collectImportAttributes(ast: ParsedProgram | null): ImportAttributesBySource | undefined {
-	let attributes: Map<string, ReadonlyArray<BabelAttributeNode>> | undefined;
+	const attributes = new Map<string, Array<ReadonlyArray<BabelAttributeNode> | undefined>>();
+	let any = false;
 	for (const node of ast?.program.body ?? []) {
 		if (node.type !== "ImportDeclaration") continue;
-		const { source, attributes: declared } = node as unknown as BabelImportDeclaration;
-		if (declared?.length) (attributes ??= new Map()).set(source.value, declared);
+		const { source, attributes: declared, importKind } = node as unknown as BabelImportDeclaration;
+		// `import type` declarations vanish in the strip, so they take no slot among the surviving ones.
+		if (importKind === "type") continue;
+		const entry = declared?.length ? declared : undefined;
+		if (entry) any = true;
+		const list = attributes.get(source.value);
+		if (list) list.push(entry);
+		else attributes.set(source.value, [entry]);
 	}
-	return attributes;
+	return any ? attributes : undefined;
 }
 
 function buildOptionsLiteral(attrs: ReadonlyArray<BabelAttributeNode> | undefined): string | undefined {
@@ -361,12 +373,10 @@ function buildOptionsLiteral(attrs: ReadonlyArray<BabelAttributeNode> | undefine
 function rewriteImportNode(
 	node: BabelImportDeclaration,
 	callee: "omp" | "native" = "omp",
-	strippedAttributes?: ImportAttributesBySource,
+	strippedAttributes?: ReadonlyArray<BabelAttributeNode>,
 ): string {
 	const sourceLiteral = JSON.stringify(node.source.value);
-	const optionsLiteral = buildOptionsLiteral(
-		node.attributes?.length ? node.attributes : strippedAttributes?.get(node.source.value),
-	);
+	const optionsLiteral = buildOptionsLiteral(node.attributes?.length ? node.attributes : strippedAttributes);
 	const fn = callee === "native" ? "import" : "__omp_import__";
 	const importCall = optionsLiteral ? `${fn}(${sourceLiteral}, ${optionsLiteral})` : `${fn}(${sourceLiteral})`;
 
@@ -456,10 +466,15 @@ export async function rewriteImports(
 	const edits: SourceEdit[] = [];
 
 	// Top-level static `import` declarations become `await __omp_import__(...)` (or native `await import(...)`).
+	// Stripped attributes are restored per declaration, matched to the nth import of each specifier.
+	const occurrences = new Map<string, number>();
 	for (const node of ast.program.body) {
 		if (node.type !== "ImportDeclaration") continue;
 		const decl = node as unknown as BabelImportDeclaration;
-		edits.push({ start: decl.start, end: decl.end, text: rewriteImportNode(decl, callee, options.importAttributes) });
+		const occurrence = occurrences.get(decl.source.value) ?? 0;
+		occurrences.set(decl.source.value, occurrence + 1);
+		const restored = options.importAttributes?.get(decl.source.value)?.[occurrence];
+		edits.push({ start: decl.start, end: decl.end, text: rewriteImportNode(decl, callee, restored) });
 	}
 
 	// Dynamic `import(...)` expressions (anywhere) get their `import` keyword swapped for
@@ -518,7 +533,7 @@ export async function transformModuleSourceSpecifiers(
 	let ast = options.ast;
 	if (!ast) {
 		const parsed = await tryParseProgram(code, { jsx: options.jsx });
-		if (!("ast" in parsed)) throw await moduleSyntaxError(code, options.jsx);
+		if (!("ast" in parsed) || parsed.recovered.length > 0) throw await moduleSyntaxError(code, options.jsx);
 		ast = parsed.ast;
 	}
 	const sources = extractModuleSourceNodes(ast);

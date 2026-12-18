@@ -233,6 +233,23 @@ describe("wrapSandboxedCellCode", () => {
 		},
 	);
 
+	it.each([
+		["sandboxed", wrapSandboxedCellCode, "await import"],
+		["standard", wrapCode, "await __omp_import__"],
+	])(
+		"restores a stripped JSON attribute only on the import that declared it (%s cell)",
+		async (_mode, wrap, callee) => {
+			const wrapped = await wrap(
+				`${IMPORT} first from "./document.json" with { type: "json" };\n` +
+					`${IMPORT} second from "./document.json";\nconst n: number = 1;\n[first, second]`,
+			);
+			expect(wrapped.source).toContain(
+				`this["first"] = ((${callee}("./document.json", { with: { type: "json" } })).default);`,
+			);
+			expect(wrapped.source).toContain(`this["second"] = ((${callee}("./document.json")).default);`);
+		},
+	);
+
 	it("accepts a dynamic import carrying the JSON `with` attribute", async () => {
 		const wrapped = await wrapSandboxedCellCode(
 			`const m = await ${dyn('("./a.json", { with: { type: "json" } })')};\nm`,
@@ -323,6 +340,16 @@ describe("transformModuleSourceSpecifiers", () => {
 
 	it("throws on source that does not parse instead of returning its specifiers unresolved", async () => {
 		await expect(transformModuleSourceSpecifiers(tsx, resolve)).rejects.toBeInstanceOf(SyntaxError);
+	});
+
+	it("throws on a recovered parse error instead of resolving the specifiers around it", async () => {
+		let resolved = false;
+		const spy = (specifiers: string[]) => {
+			resolved = true;
+			return resolve(specifiers);
+		};
+		await expect(transformModuleSourceSpecifiers(`${IMPORT} "./a"; break;`, spy)).rejects.toBeInstanceOf(SyntaxError);
+		expect(resolved).toBe(false);
 	});
 });
 

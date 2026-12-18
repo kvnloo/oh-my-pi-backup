@@ -50,6 +50,19 @@ describe("resolvePythonEvalWarning", () => {
 		).toBe(`${message} ${FIX_HINT}`);
 	});
 
+	it("names only cleaned backend labels, dropping blank and control-only ones", async () => {
+		mockProbe();
+		const warning = await resolvePythonEvalWarning({
+			cwd: CWD,
+			settings: Settings.isolated({ "eval.js": false }),
+			extraBackendLabels: ["  Ruby\x1b[31m\n", "   ", "\u0000"],
+		});
+		expect(warning).toBe(
+			`Python eval unavailable (Python executable not found on PATH); eval will run Ruby only. ${FIX_HINT}`,
+		);
+		expect(warning).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f]/);
+	});
+
 	it("stays silent without probing when Python eval is intentionally disabled", async () => {
 		const probe = mockProbe();
 		expect(

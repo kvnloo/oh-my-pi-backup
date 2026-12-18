@@ -418,6 +418,62 @@ describe("judge_batch bridge", () => {
 		expect(await status(session, extra.id)).toMatchObject({ id: extra.id });
 	});
 
+	it("keeps a finished mixed batch at the session cap until both results() and failed() were read", async () => {
+		const gate = Promise.withResolvers<string>();
+		mockJudge({ "state-gated": gate.promise, "state-a": "tests: yes", "state-b": "I cannot decide." });
+		const { session, manager } = makeSession();
+		const read = (op: "results" | "failed", id: string) => runEvalJudgmentBatch({ op, id }, { session });
+		try {
+			const mixed = await create(session, ["state-a", "state-b"], { retries: 0 });
+			// Settle the batch without reading it: awaiting the job never marks a batch read.
+			await Promise.allSettled([manager?.getJob(mixed.id)?.promise]);
+			expect(await status(session, mixed.id)).toMatchObject({ done: 2, failed: 1, running: false });
+			for (let index = 1; index < SESSION_BATCH_CAP; index++) {
+				await create(session, ["state-gated"], { retries: 0 });
+			}
+			const full = `Too many judge_batch runs in session (limit ${SESSION_BATCH_CAP})`;
+
+			await expect(create(session, ["state-a"], { retries: 0 })).rejects.toThrow(full);
+			await read("results", mixed.id);
+			// Successes were read, but the failure was not: the batch is still unread and must survive.
+			await expect(create(session, ["state-a"], { retries: 0 })).rejects.toThrow(full);
+			expect(await status(session, mixed.id)).toMatchObject({ id: mixed.id });
+
+			await read("failed", mixed.id);
+			await create(session, ["state-gated"], { retries: 0 });
+			await expect(status(session, mixed.id)).rejects.toThrow(`unknown judge_batch "${mixed.id}"`);
+		} finally {
+			gate.resolve("tests: no");
+		}
+	});
+
+	it("returns a caller key of __proto__ as an own property of results() and failed()", async () => {
+		mockJudge({ "state-a": "tests: yes", "state-b": "I cannot decide." });
+		const { session } = makeSession({ jobs: false });
+		const created = await createItems(
+			session,
+			[
+				{ key: "__proto__", state: "state-a" },
+				{ key: "ok", state: "state-a" },
+			],
+			{ retries: 0 },
+		);
+		const failing = await createItems(session, [{ key: "__proto__", state: "state-b" }], { retries: 0 });
+		await drain(session, created.id, 5_000);
+		await drain(session, failing.id, 5_000);
+
+		const { results } = (await runEvalJudgmentBatch({ op: "results", id: created.id }, { session })) as {
+			results: Record<string, unknown>;
+		};
+		expect(Object.keys(results).sort()).toEqual(["__proto__", "ok"]);
+		expect(Object.getOwnPropertyDescriptor(results, "__proto__")?.value).toEqual(YES);
+		const { failed } = (await runEvalJudgmentBatch({ op: "failed", id: failing.id }, { session })) as {
+			failed: Record<string, string>;
+		};
+		expect(Object.keys(failed)).toEqual(["__proto__"]);
+		expect(Object.getOwnPropertyDescriptor(failed, "__proto__")?.value).toContain('judgment "tests"');
+	});
+
 	it("refuses a create at the session cap while no batch is finished and read; a rejected create evicts nothing", async () => {
 		const gate = Promise.withResolvers<string>();
 		mockJudge({ "state-gated": gate.promise, "state-a": "tests: yes" });

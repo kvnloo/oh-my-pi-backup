@@ -298,13 +298,6 @@ export interface SessionToolDispatchPolicy {
 	validatePreludeCall?: (name: string, parameters: unknown) => Promise<void> | void;
 }
 
-/** Awaits a policy verdict, then drops the call if the cell was aborted while the policy (an approval prompt) was deciding. */
-async function unlessAborted<T>(verdict: Promise<T> | T, signal: AbortSignal | undefined): Promise<T> {
-	const value = await verdict;
-	signal?.throwIfAborted();
-	return value;
-}
-
 /**
  * Build the tool context for bridged calls from the session context, or undefined if none. The read restrictions
  * (`maxRawBytes`, `singlePathOnly`) ride on that context, and a context cannot be made up without the session's
@@ -322,11 +315,16 @@ export function buildBridgeToolContext(
 		}
 		return undefined;
 	}
+	// A bridge may tighten the session's read restrictions, never loosen them.
+	const maxRawBytes =
+		baseContext.maxRawBytes !== undefined && options.maxRawBytes !== undefined
+			? Math.min(baseContext.maxRawBytes, options.maxRawBytes)
+			: options.maxRawBytes;
 	return {
 		...baseContext,
 		programmatic: true,
 		parentToolCallId: options.parentToolCallId,
-		...(options.maxRawBytes !== undefined ? { maxRawBytes: options.maxRawBytes } : {}),
+		...(maxRawBytes !== undefined ? { maxRawBytes } : {}),
 		...(options.singlePathOnly ? { singlePathOnly: true } : {}),
 	};
 }
@@ -350,8 +348,10 @@ async function runEvalPreludeCall(
 	try {
 		// The runtime's verdict comes before anything of the prelude runs, its `describeCall` included.
 		if (policy?.validatePreludeCall) {
-			await unlessAborted(policy.validatePreludeCall(request.name, request.parameters), options.signal);
+			await policy.validatePreludeCall(request.name, request.parameters);
 		}
+		// Drop the call if the cell was aborted while the policy (an approval prompt) was deciding.
+		options.signal?.throwIfAborted();
 		const info = describePreludeCall(options.session, request.name, request.parameters, options.cellTimeoutMs);
 		// Browser/computer operations own their deadlines. Charging their host
 		// wait to Eval as well can kill its kernel during a first-use browser
@@ -403,21 +403,20 @@ async function dispatchSessionTool(
 		return await runEvalCompletion(args, options);
 	}
 	if (name === EVAL_JUDGMENT_BRIDGE_NAME) {
-		const effectiveArgs = policy?.sanitizeJudgmentArgs
-			? await unlessAborted(policy.sanitizeJudgmentArgs("judge", args), options.signal)
-			: args;
+		const effectiveArgs = policy?.sanitizeJudgmentArgs ? await policy.sanitizeJudgmentArgs("judge", args) : args;
+		options.signal?.throwIfAborted();
 		return await runEvalJudgment(effectiveArgs, options);
 	}
 	if (name === EVAL_JUDGMENT_BATCH_BRIDGE_NAME) {
 		const effectiveArgs = policy?.sanitizeJudgmentArgs
-			? await unlessAborted(policy.sanitizeJudgmentArgs("judge_batch", args), options.signal)
+			? await policy.sanitizeJudgmentArgs("judge_batch", args)
 			: args;
+		options.signal?.throwIfAborted();
 		return await runEvalJudgmentBatch(effectiveArgs, options);
 	}
 	if (name === EVAL_AGENT_BRIDGE_NAME) {
-		const effectiveArgs = policy?.authorizeSubagent
-			? await unlessAborted(policy.authorizeSubagent("agent", args), options.signal)
-			: args;
+		const effectiveArgs = policy?.authorizeSubagent ? await policy.authorizeSubagent("agent", args) : args;
+		options.signal?.throwIfAborted();
 		return await runEvalAgent(effectiveArgs, options);
 	}
 	if (name === EVAL_BUDGET_BRIDGE_NAME) {
@@ -439,9 +438,8 @@ async function dispatchSessionTool(
 		return runEvalCancel(args, options);
 	}
 	if (name === EVAL_WORKPOOL_BRIDGE_NAME) {
-		const effectiveArgs = policy?.authorizeSubagent
-			? await unlessAborted(policy.authorizeSubagent("workpool", args), options.signal)
-			: args;
+		const effectiveArgs = policy?.authorizeSubagent ? await policy.authorizeSubagent("workpool", args) : args;
+		options.signal?.throwIfAborted();
 		return await runEvalWorkpool(effectiveArgs, options);
 	}
 	if (name === EVAL_MCP_BRIDGE_NAME) {
@@ -454,7 +452,8 @@ async function dispatchSessionTool(
 	// `tool.task(...)` launches subagents as `agent()` does, so the runtime's launch policy gates it too; the
 	// canonical name covers a wire alias. The verdict only allows or denies (see `authorizeSubagent`).
 	if (tool.name === "task" && policy?.authorizeSubagent) {
-		await unlessAborted(policy.authorizeSubagent("agent", args), options.signal);
+		await policy.authorizeSubagent("agent", args);
+		options.signal?.throwIfAborted();
 	}
 	const call = await runSessionTool(tool, args, options);
 	return bridgeValueFromToolResult(call.name, call.args, call.result, options.emitStatus);

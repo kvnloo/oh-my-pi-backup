@@ -296,8 +296,14 @@ export async function runEvalWait(
 			// A timed-out wait fails on its first still-running handle, so the caller's runtime caches only the
 			// handles ahead of it. Settled handles behind it must stay undelivered (never evicted) for their next wait.
 			if (outcome === "settled") {
+				// Failed/cancelled handles stay undelivered: the prelude throws on the first failure and never
+				// caches later ones, so evicting them would lose their error before the caller can read it.
 				markCompletionHandlesDelivered(
-					resolved.flatMap(handle => ("completion" in handle ? [handle.completion] : [])),
+					resolved.flatMap(handle =>
+						"completion" in handle && handle.completion.settled && !handle.completion.error
+							? [handle.completion]
+							: [],
+					),
 				);
 			}
 			const settledAgentIds = resolved

@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from "bun:test";
+import { afterAll, describe, expect, it, vi } from "bun:test";
 import * as vm from "node:vm";
 import { type } from "@oh-my-pi/omptype";
 import type { AgentTool, AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
+import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import {
 	EVAL_TIMEOUT_PAUSE_OP,
@@ -14,12 +15,14 @@ import {
 	type SessionToolDispatchPolicy,
 } from "@oh-my-pi/pi-coding-agent/eval/js/tool-bridge";
 import type { EvalPreludeDefinition } from "@oh-my-pi/pi-coding-agent/eval/preludes";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { type TodoPhase } from "@oh-my-pi/pi-coding-agent/tools/details/todo";
 import { TodoTool, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
 import { ToolError } from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
 import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
 import { JAVASCRIPT_ORCHESTRATION_PRELUDE } from "../../src/eval/js/shared/prelude";
+import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
 import { loadPrelude } from "../helpers/prelude-sandbox";
 
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
@@ -496,15 +499,22 @@ describe("callSessionTool", () => {
 	});
 });
 
+const contextAuthStorage = createInMemoryAuthStorage();
+const contextModelRegistry = new ModelRegistry(contextAuthStorage);
+const contextSessionManager = SessionManager.inMemory();
+afterAll(() => contextAuthStorage.close());
+
 /** A base session context: the bridge layers its own fields over it and reads none of the rest. */
 function sessionContext(overrides: Partial<AgentToolContext> = {}): AgentToolContext {
 	return {
+		sessionManager: contextSessionManager,
+		modelRegistry: contextModelRegistry,
 		model: undefined,
 		isIdle: () => true,
 		hasQueuedMessages: () => false,
 		abort: () => {},
 		...overrides,
-	} as AgentToolContext;
+	};
 }
 
 describe("SessionToolDispatchPolicy", () => {
@@ -745,10 +755,26 @@ describe("buildBridgeToolContext", () => {
 			maxRawBytes: 1024,
 			singlePathOnly: true,
 		});
+		expect(received[0]?.sessionManager).toBe(contextSessionManager);
+		expect(received[0]?.modelRegistry).toBe(contextModelRegistry);
 		expect(received[1]).toMatchObject({ hasUI: true, programmatic: true });
 		expect(received[1]).not.toHaveProperty("maxRawBytes");
 		expect(received[1]).not.toHaveProperty("singlePathOnly");
 		expect(base).not.toHaveProperty("programmatic");
+	});
+
+	it("never loosens a tighter session cap: the smaller maxRawBytes wins, and a session singlePathOnly stays", () => {
+		const build = (base: Partial<AgentToolContext>, maxRawBytes: number | undefined) =>
+			buildBridgeToolContext({
+				session: harness([], { getToolContext: () => sessionContext(base) }).session,
+				maxRawBytes,
+			});
+
+		expect(build({ maxRawBytes: 512 }, 1024)?.maxRawBytes).toBe(512);
+		expect(build({ maxRawBytes: 2048 }, 1024)?.maxRawBytes).toBe(1024);
+		expect(build({ maxRawBytes: 512 }, undefined)?.maxRawBytes).toBe(512);
+		expect(build({}, 1024)?.maxRawBytes).toBe(1024);
+		expect(build({ singlePathOnly: true }, 1024)?.singlePathOnly).toBe(true);
 	});
 
 	it.each<[string, ToolSession["getToolContext"]]>([

@@ -334,14 +334,14 @@ export class JudgmentBatch {
 	}
 
 	results(): Record<string, Record<string, CellAnswer>> {
-		const out: Record<string, Record<string, CellAnswer>> = {};
+		const out = Object.create(null) as Record<string, Record<string, CellAnswer>>;
 		for (const item of this.#settled) if (item.answers) out[String(item.key)] = item.answers;
 		if (!this.#running) this.#resultsRead = true;
 		return out;
 	}
 
 	failed(): Record<string, string> {
-		const out: Record<string, string> = {};
+		const out = Object.create(null) as Record<string, string>;
 		for (const item of this.#settled) if (item.error !== undefined) out[String(item.key)] = item.error;
 		if (!this.#running) this.#failuresRead = true;
 		return out;

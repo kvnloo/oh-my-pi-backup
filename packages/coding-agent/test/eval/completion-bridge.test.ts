@@ -1100,6 +1100,22 @@ describe("completion handle sessions and delivery", () => {
 		expect(runEvalStatus({ item: ref(undelivered) }, { session }).status).toBe("completed");
 	});
 
+	it("never evicts a failed handle through a settled multi-handle wait over the cap", async () => {
+		const session = makeSession();
+		const failed = retainCompletionHandle("t", { session }, async () => {
+			throw new Error("boom");
+		}).id;
+		const succeeded = Array.from({ length: DELIVERED_CAP + 1 }, () => retainSettled(session));
+		await allSettled([failed, ...succeeded]);
+
+		// The wait settles every handle; the failed one must stay retrievable for its own status/wait call.
+		await runEvalWait({ items: [ref(failed), ...succeeded.map(ref)] }, { session });
+
+		expect(getCompletionHandle(failed)).toBeDefined();
+		expect(runEvalStatus({ item: ref(failed) }, { session }).status).toBe("failed");
+		expect(getCompletionHandle(succeeded[0] ?? "")).toBeUndefined();
+	});
+
 	it("keeps a handle that settled behind a still-running one retrievable after a timed-out wait", async () => {
 		const session = makeSession();
 		const gate = Promise.withResolvers<EvalCompletionResult>();
