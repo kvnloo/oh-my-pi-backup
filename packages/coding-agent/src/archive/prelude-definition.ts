@@ -105,16 +105,6 @@ const paramsSchema = type({ action: "'projects'", "limit?": limit, ...windowed }
 
 type ArchiveParams = typeof paramsSchema.infer;
 
-const PROJECT_SCOPED_ACTIONS: Partial<Record<ArchiveParams["action"], true>> = {
-	sessions: true,
-	recaps: true,
-	prompts: true,
-	search: true,
-	calls: true,
-	grep: true,
-	stats: true,
-};
-
 /**
  * Whether a session `id` names a transcript file, as `archiveView` and `resolveSessionFile` read it: a
  * `.jsonl` path (resolved against the cwd) or an absolute path. Any other id is a prefix searched under the
@@ -273,19 +263,18 @@ export function createArchivePrelude(session: ToolSession): HostEvalPreludeDefin
 		// One target per call, the narrowest the call reads: a single project's folder or a session file never
 		// satisfies a call across the whole sessions directory.
 		approvalCacheTargets: parameters => {
-			const sessionsTarget = approvalDirectoryKey(getSessionsDir());
 			const parsed = paramsSchema(parameters);
-			if (parsed instanceof type.errors) return [sessionsTarget];
+			if (parsed instanceof type.errors || parsed.action === "projects") {
+				return [approvalDirectoryKey(getSessionsDir())];
+			}
 			if ("id" in parsed) {
 				const file = isSessionFileId(parsed.id) ? approvalTargetKey(session.cwd, parsed.id) : undefined;
-				return [file ?? sessionsTarget];
+				return [file ?? approvalDirectoryKey(getSessionsDir())];
 			}
-			if (Object.hasOwn(PROJECT_SCOPED_ACTIONS, parsed.action)) {
-				const project = "project" in parsed ? parsed.project : undefined;
-				if (project === undefined) return [approvalDirectoryKey(session.cwd)];
-				if (project !== "*") return [approvalDirectoryKey(resolveToCwd(project, session.cwd))];
-			}
-			return [sessionsTarget];
+			const project = "project" in parsed ? parsed.project : undefined;
+			if (project === undefined) return [approvalDirectoryKey(session.cwd)];
+			if (project !== "*") return [approvalDirectoryKey(resolveToCwd(project, session.cwd))];
+			return [approvalDirectoryKey(getSessionsDir())];
 		},
 		approvalRestrictionPaths: parameters => {
 			const sessionsDir = getSessionsDir();
@@ -294,7 +283,7 @@ export function createArchivePrelude(session: ToolSession): HostEvalPreludeDefin
 			const acrossProjects =
 				parsed.action === "projects" ||
 				("id" in parsed && !isSessionFileId(parsed.id)) ||
-				(Object.hasOwn(PROJECT_SCOPED_ACTIONS, parsed.action) && "project" in parsed && parsed.project === "*");
+				("project" in parsed && parsed.project === "*");
 			return acrossProjects
 				? [sessionsDir, ...resolveRestrictedFolderPaths(session.settings, session.cwd)]
 				: [sessionsDir];

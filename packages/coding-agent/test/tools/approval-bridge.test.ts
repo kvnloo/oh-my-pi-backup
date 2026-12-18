@@ -40,6 +40,42 @@ afterEach(() => {
 	temp.removeSync();
 });
 
+/** An always-ask-cached session with a UI whose menu answers with the first option `pick` accepts. */
+function cachedGrantHarness(
+	pick: (option: string) => boolean,
+	grantKind: string,
+	buildPrelude: (
+		session: ToolSession,
+		invoke: () => Promise<{ content: { type: "text"; text: string }[] }>,
+	) => HostEvalPreludeDefinition,
+) {
+	const select = vi.fn(async (_title: string, options: string[]) => {
+		const choice = options.find(pick);
+		if (!choice) throw new Error(`No ${grantKind} grant offered: ${options.join(" | ")}`);
+		return choice;
+	});
+	const invoke = vi.fn(async () => ({ content: [{ type: "text" as const, text: "ok" }] }));
+	const settings = Settings.isolated({ "tools.approvalMode": "always-ask-cached" });
+	const sessionMgr = SessionManager.inMemory(cwd);
+	const session: ToolSession = {
+		cwd,
+		hasUI: true,
+		settings,
+		getSessionFile: () => null,
+		getSessionId: () => sessionMgr.getSessionId(),
+		getSessionSpawns: () => "*",
+		getEvalPreludes: () => [prelude],
+	};
+	const prelude = buildPrelude(session, invoke);
+	const ctx = {
+		hasUI: true,
+		ui: { select } as unknown as ExtensionUIContext,
+		settings,
+		sessionManager: sessionMgr,
+	} as unknown as AgentToolContext;
+	return { session, ctx, select, invoke };
+}
+
 describe("approvalTouchesFilesystem and bridge authorization", () => {
 	it("skips implicit cwd restriction when approvalTouchesFilesystem returns false while keeping explicit restriction paths", () => {
 		const sandboxTool: ApprovalSubject = {
@@ -168,44 +204,24 @@ describe("approvalTouchesFilesystem and bridge authorization", () => {
 		await Bun.write(siblingFile, "world\n");
 
 		// Answer with the exact-file grant, not the directory grant the menu lists first.
-		const select = vi.fn(async (_title: string, options: string[]) => {
-			const choice = options.find(option => option === "Approve File");
-			if (!choice) throw new Error(`No exact-file grant offered: ${options.join(" | ")}`);
-			return choice;
-		});
-		const invoke = vi.fn(async () => ({ content: [{ type: "text" as const, text: "ok" }] }));
-		const prelude: HostEvalPreludeDefinition = {
-			name: "notes",
-			documentation: "Read notes.",
-			javascript: "",
-			python: "",
-			exports: ["notes"],
-			approval: "read",
-			approvalCacheTargets: args => {
-				const p = isRecord(args) && typeof args.path === "string" ? args.path : undefined;
-				const key = p ? approvalTargetKey(cwd, p) : undefined;
-				return key ? [key] : undefined;
-			},
-			invoke,
-		};
-		const settings = Settings.isolated({ "tools.approvalMode": "always-ask-cached" });
-		const sessionMgr = SessionManager.inMemory(cwd);
-		const session: ToolSession = {
-			cwd,
-			hasUI: true,
-			settings,
-			getSessionFile: () => null,
-			getSessionId: () => sessionMgr.getSessionId(),
-			getSessionSpawns: () => "*",
-			getEvalPreludes: () => [prelude],
-		};
-		const ui = { select } as unknown as ExtensionUIContext;
-		const ctx = {
-			hasUI: true,
-			ui,
-			settings,
-			sessionManager: sessionMgr,
-		} as unknown as AgentToolContext;
+		const { session, ctx, select, invoke } = cachedGrantHarness(
+			option => option === "Approve File",
+			"exact-file",
+			(_session, invoke) => ({
+				name: "notes",
+				documentation: "Read notes.",
+				javascript: "",
+				python: "",
+				exports: ["notes"],
+				approval: "read",
+				approvalCacheTargets: args => {
+					const p = isRecord(args) && typeof args.path === "string" ? args.path : undefined;
+					const key = p ? approvalTargetKey(cwd, p) : undefined;
+					return key ? [key] : undefined;
+				},
+				invoke,
+			}),
+		);
 
 		await invokeEvalPrelude("notes", { path: "open/notes.txt" }, { session, toolCallId: "p-1", context: ctx });
 		await invokeEvalPrelude("notes", { path: "open/notes.txt" }, { session, toolCallId: "p-2", context: ctx });
@@ -221,31 +237,12 @@ describe("approvalTouchesFilesystem and bridge authorization", () => {
 
 	it("does not let an approved single-project archive call satisfy a later all-projects call", async () => {
 		const openDir = path.join(cwd, "open");
-		const select = vi.fn(async (_title: string, options: string[]) => {
-			const choice = options.find(option => option.startsWith("Approve Directory"));
-			if (!choice) throw new Error(`No directory grant offered: ${options.join(" | ")}`);
-			return choice;
-		});
-		const settings = Settings.isolated({ "tools.approvalMode": "always-ask-cached" });
-		const sessionMgr = SessionManager.inMemory(cwd);
-		const session: ToolSession = {
-			cwd,
-			hasUI: true,
-			settings,
-			getSessionFile: () => null,
-			getSessionId: () => sessionMgr.getSessionId(),
-			getSessionSpawns: () => "*",
-			getEvalPreludes: () => [prelude],
-		};
 		// The real archive prelude decides the cache targets; only the host call itself is stubbed.
-		const invoke = vi.fn(async () => ({ content: [{ type: "text" as const, text: "ok" }] }));
-		const prelude: HostEvalPreludeDefinition = { ...createArchivePrelude(session), invoke };
-		const ctx = {
-			hasUI: true,
-			ui: { select } as unknown as ExtensionUIContext,
-			settings,
-			sessionManager: sessionMgr,
-		} as unknown as AgentToolContext;
+		const { session, ctx, select, invoke } = cachedGrantHarness(
+			option => option.startsWith("Approve Directory"),
+			"directory",
+			(session, invoke) => ({ ...createArchivePrelude(session), invoke }),
+		);
 
 		await invokeEvalPrelude(
 			"archive",

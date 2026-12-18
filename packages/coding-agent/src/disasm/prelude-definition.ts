@@ -278,17 +278,25 @@ export function createDsmPrelude(session: ToolSession): HostEvalPreludeDefinitio
 				return null;
 		}
 	};
-	/** Distinct connected databases this session holds under the active backend, as `invoke` looks them up. */
-	const ownedDatabases = (): DisasmDatabase[] => {
+	/** Ref of the first connected database this session holds under the active backend that `match` accepts. */
+	const findOwnedRef = (match: (db: DisasmDatabase) => boolean): string | undefined => {
 		const backend = cfgDisasmBackend.get(session.settings);
-		const databases = new Map<string, DisasmDatabase>();
 		for (const entry of owner.references.values()) {
-			if (entry.backend === backend && entry.db.connected) databases.set(entry.db.handle, entry.db);
+			if (entry.backend === backend && entry.db.connected && match(entry.db)) return entry.db.ref;
 		}
-		return [...databases.values()];
+		return undefined;
 	};
-	const findOwnedRef = (match: (db: DisasmDatabase) => boolean): string | undefined =>
-		ownedDatabases().find(match)?.ref;
+	/** Ref of the only distinct connected database this session holds, or undefined when none or several. */
+	const soleOwnedRef = (): string | undefined => {
+		const backend = cfgDisasmBackend.get(session.settings);
+		let sole: DisasmDatabase | undefined;
+		for (const entry of owner.references.values()) {
+			if (entry.backend !== backend || !entry.db.connected) continue;
+			if (!sole) sole = entry.db;
+			else if (sole.handle !== entry.db.handle) return undefined;
+		}
+		return sole?.ref;
+	};
 	const resolveDsmTargetRef = (parameters: unknown): string | undefined => {
 		const parsed = paramsSchema(parameters);
 		if (parsed instanceof type.errors) return undefined;
@@ -301,8 +309,7 @@ export function createDsmPrelude(session: ToolSession): HostEvalPreludeDefinitio
 				const ref = parsed.ref;
 				return findOwnedRef(db => db.id === ref || db.name === ref || db.ref === ref) ?? ref;
 			}
-			const owned = ownedDatabases();
-			return owned.length === 1 ? owned[0].ref : undefined;
+			return soleOwnedRef();
 		}
 		if (!("lease" in parsed)) return undefined;
 		const entry = owner.references.get(parsed.lease);

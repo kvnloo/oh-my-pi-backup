@@ -1322,7 +1322,7 @@ export async function authorizeDirectSubject(
 		signal?: AbortSignal;
 		label: string;
 		/** The calling tool call's id; with `context.approvalBroker` it reports the approval through the broker. */
-		toolCallId?: string;
+		toolCallId: string;
 		/** Parent tool call id; defaults to `context.parentToolCallId`. */
 		parentToolCallId?: string;
 		/** Error message for a denial; defaults to `<label> denied by user|extension.` */
@@ -1354,12 +1354,12 @@ export async function authorizeDirectSubject(
 		resolved.source === "restriction"
 			? `${options.label} requires approval but no interactive UI is available.\n` +
 				`Reason: ${resolved.reason}\n` +
-				`tools.restrictedFolders asks in every approval mode; use an interactive UI to approve the call.`
+				`A restricted folder (tools.restrictedFolders) asks in every approval mode.`
 			: `${options.label} requires approval but no interactive UI is available.\n` +
 				`Set tools.approval.${subject.name}: allow or use an interactive UI to approve the call.`;
 	const grantable = grants !== undefined && resolved.source === "mode" && hasApprovalCacheTargets(subject, args);
-	const { toolCallId } = options;
-	const broker = toolCallId === undefined ? undefined : options.context?.approvalBroker;
+	const broker = options.context?.approvalBroker;
+	if (!ui && !broker) throw new Error(noUiMessage);
 	const parentToolCallId = options.parentToolCallId ?? options.context?.parentToolCallId;
 	const { answer, by } = await untilAborted(options.signal, () =>
 		requestApproval(ui, subject, args, {
@@ -1372,7 +1372,7 @@ export async function authorizeDirectSubject(
 						subject: {
 							sessionId: sessionId ?? "",
 							approvalId: crypto.randomUUID(),
-							toolCallId: toolCallId ?? "",
+							toolCallId: options.toolCallId,
 							...(parentToolCallId !== undefined && { parentToolCallId }),
 							toolName: subject.name,
 							...(resolved.reason ? { reason: resolved.reason } : {}),
@@ -1384,16 +1384,7 @@ export async function authorizeDirectSubject(
 				: null,
 		}),
 	);
-	if (!ui) {
-		if (resolved.source === "restriction") {
-			throw new Error(
-				`${options.label} requires approval but no interactive UI is available.\n` +
-					`Reason: ${resolved.reason}\n` +
-					`A restricted folder (tools.restrictedFolders) asks in every approval mode.`,
-			);
-		}
-		throw new Error(noUiMessage);
-	}
+	if (!ui) throw new Error(noUiMessage);
 	if (answer === "deny") {
 		const denier = by === "extension" ? "extension" : "user";
 		throw new Error(options.denyMessage?.(by) ?? `${options.label} denied by ${denier}.`);
