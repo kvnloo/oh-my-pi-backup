@@ -1,0 +1,208 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import type { AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
+import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { type HostEvalPreludeDefinition, invokeEvalPrelude } from "@oh-my-pi/pi-coding-agent/eval/preludes";
+import { ExtensionRuntime } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
+import { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
+import type { ExtensionUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import {
+	authorizeBridgeSubject,
+	ExtensionToolWrapper,
+} from "@oh-my-pi/pi-coding-agent/extensibility/extensions/wrapper";
+import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { type ApprovalSubject, resolveApproval } from "@oh-my-pi/pi-coding-agent/tools/approval";
+import { approvalTargetKey } from "@oh-my-pi/pi-coding-agent/tools/approval-targets";
+import { getAgentDir, isRecord, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+
+let temp: TempDir;
+let cwd: string;
+let restricted: string;
+let originalAgentDir: string;
+
+beforeEach(() => {
+	temp = TempDir.createSync("omp-approval-bridge-");
+	cwd = temp.path();
+	restricted = path.join(cwd, "restricted");
+	fs.mkdirSync(restricted, { recursive: true });
+	fs.mkdirSync(path.join(cwd, "open"), { recursive: true });
+	originalAgentDir = getAgentDir();
+	setAgentDir(path.join(cwd, "agent"));
+});
+
+afterEach(() => {
+	setAgentDir(originalAgentDir);
+	temp.removeSync();
+});
+
+describe("approvalTouchesFilesystem and bridge authorization", () => {
+	it("skips implicit cwd restriction when approvalTouchesFilesystem returns false while keeping explicit restriction paths", () => {
+		const sandboxTool: ApprovalSubject = {
+			name: "eval",
+			approval: "read",
+			approvalTouchesFilesystem: () => false,
+			approvalRestrictionPaths: args =>
+				isRecord(args) && typeof args.extraPath === "string" ? [args.extraPath] : undefined,
+		};
+
+		const restrictions = { restrictedFolders: [cwd, restricted], cwd };
+		expect(resolveApproval(sandboxTool, {}, "yolo", {}, undefined, restrictions).policy).toBe("allow");
+		expect(
+			resolveApproval(
+				sandboxTool,
+				{ extraPath: path.join(restricted, "secret.txt") },
+				"yolo",
+				{},
+				undefined,
+				restrictions,
+			),
+		).toMatchObject({ policy: "prompt", source: "restriction" });
+	});
+
+	it("authorizeBridgeSubject fails closed without UI under always-ask and restrictedFolders before execution", async () => {
+		const execute = vi.fn(async () => ({ content: [{ type: "text" as const, text: "ran" }] }));
+		const tool: AgentTool = {
+			name: "probe",
+			label: "Probe",
+			description: "Probe tool",
+			parameters: {} as never,
+			approval: "read",
+			approvalCacheTargets: args =>
+				isRecord(args) && typeof args.path === "string" ? [approvalTargetKey(cwd, args.path)!] : undefined,
+			execute,
+		};
+		const authStorage = await AuthStorage.create(path.join(cwd, "auth.db"));
+		try {
+			const modelRegistry = new ModelRegistry(authStorage);
+			const sessionMgr = SessionManager.inMemory(cwd);
+			const runner = new ExtensionRunner([], new ExtensionRuntime(), getAgentDir(), sessionMgr, modelRegistry);
+			const wrapper = new ExtensionToolWrapper(tool, runner);
+			const settings = Settings.isolated({
+				"tools.approvalMode": "always-ask",
+				"tools.restrictedFolders": [restricted],
+			});
+			const session = {
+				cwd,
+				settings,
+				getSessionId: () => sessionMgr.getSessionId(),
+				getExtensionRunner: () => runner,
+			};
+
+			await expect(
+				authorizeBridgeSubject(
+					wrapper,
+					{ path: "restricted/secret.txt" },
+					{
+						session,
+						toolCallId: "bridge-1",
+						label: "probe",
+						context: {
+							hasUI: false,
+							settings,
+							sessionManager: sessionMgr,
+						} as unknown as AgentToolContext,
+					},
+				),
+			).rejects.toThrow(/requires approval/i);
+			expect(execute).not.toHaveBeenCalled();
+
+			const directExecSubject: ApprovalSubject = {
+				name: "direct_probe",
+				approval: "exec",
+			};
+			await expect(
+				authorizeBridgeSubject(
+					directExecSubject,
+					{},
+					{
+						session,
+						toolCallId: "bridge-2",
+						label: "direct_probe",
+						context: {
+							hasUI: false,
+							settings,
+							sessionManager: sessionMgr,
+						} as unknown as AgentToolContext,
+					},
+				),
+			).rejects.toThrow(/requires approval/i);
+
+			const restrictedDirectSubject: ApprovalSubject = {
+				name: "direct_restricted",
+				approval: "read",
+				approvalRestrictionPaths: () => [path.join(restricted, "secret.txt")],
+			};
+			await expect(
+				authorizeBridgeSubject(
+					restrictedDirectSubject,
+					{},
+					{
+						session,
+						toolCallId: "bridge-3",
+						label: "direct_restricted",
+						context: {
+							hasUI: false,
+							settings: Settings.isolated({
+								"tools.approvalMode": "yolo",
+								"tools.restrictedFolders": [restricted],
+							}),
+							sessionManager: sessionMgr,
+						} as unknown as AgentToolContext,
+					},
+				),
+			).rejects.toThrow(/requires approval/i);
+		} finally {
+			authStorage.close();
+		}
+	});
+
+	it("records always-ask-cached grants across invokeEvalPrelude calls via approvalCacheTargets", async () => {
+		const targetFile = path.join(cwd, "open", "notes.txt");
+		fs.writeFileSync(targetFile, "hello\n");
+
+		const select = vi.fn(async (_title: string, options: string[]) => options[0]!);
+		const invoke = vi.fn(async () => ({ content: [{ type: "text" as const, text: "ok" }] }));
+		const prelude: HostEvalPreludeDefinition = {
+			name: "notes",
+			documentation: "Read notes.",
+			javascript: "",
+			python: "",
+			exports: ["notes"],
+			approval: "read",
+			approvalCacheTargets: args => {
+				const p = isRecord(args) && typeof args.path === "string" ? args.path : undefined;
+				const key = p ? approvalTargetKey(cwd, p) : undefined;
+				return key ? [key] : undefined;
+			},
+			invoke,
+		};
+		const settings = Settings.isolated({ "tools.approvalMode": "always-ask-cached" });
+		const sessionMgr = SessionManager.inMemory(cwd);
+		const session: ToolSession = {
+			cwd,
+			hasUI: true,
+			settings,
+			getSessionFile: () => null,
+			getSessionId: () => sessionMgr.getSessionId(),
+			getSessionSpawns: () => "*",
+			getEvalPreludes: () => [prelude],
+		};
+		const ui = { select } as unknown as ExtensionUIContext;
+		const ctx = {
+			hasUI: true,
+			ui,
+			settings,
+			sessionManager: sessionMgr,
+		} as unknown as AgentToolContext;
+
+		await invokeEvalPrelude("notes", { path: "open/notes.txt" }, { session, toolCallId: "p-1", context: ctx });
+		await invokeEvalPrelude("notes", { path: "open/notes.txt" }, { session, toolCallId: "p-2", context: ctx });
+
+		expect(select).toHaveBeenCalledTimes(1);
+		expect(invoke).toHaveBeenCalledTimes(2);
+	});
+});
