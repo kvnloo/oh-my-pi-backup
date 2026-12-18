@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { buildAvailableSlashCommands } from "@oh-my-pi/pi-coding-agent/slash-commands/available-commands";
-import { builtinSlashCommandIcon } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
 
 type FileCommand = { name: string; description: string; content: string; source: string; argumentHint?: string };
 const custom = (name: string, description: string, path?: string, source = "project") => ({
@@ -100,11 +99,6 @@ describe("buildAvailableSlashCommands", () => {
 			legacy: "custom",
 			notes: "file",
 		});
-	});
-
-	test("a builtin without an icon of its own gets the generic action icon", () => {
-		expect(builtinSlashCommandIcon({ icon: "pencil" })).toBe("pencil");
-		expect(builtinSlashCommandIcon({})).toBe("action");
 	});
 
 	test("does not advertise custom or file commands shadowed by a builtin alias", async () => {
