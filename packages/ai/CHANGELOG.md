@@ -4,6 +4,7 @@
 
 ### Added
 
+- Mid-session reasoning-effort changes on chat-completions models with `compat.midTurnEffortFormat: "deepseek-system"` keep top-level `reasoning_effort` pinned and send mid-conversation `role: "system"` effort directives to preserve the cached prefix ([#23358](https://github.com/can1357/oh-my-pi/pull/23358) by [@STRML](https://github.com/STRML)).
 - `Tool.editPayload` marks a tool whose arguments are a sloppy edit payload: requests offering it show every model that payload's header rows defused, and copies the model makes stay defused in that tool's arguments for its parser ([@radkawar](https://github.com/radkawar) reported the copied-header edit).
 
 ### Fixed
