@@ -24,7 +24,8 @@ export interface PreparedEvalSource {
 
 /**
  * Resolve standalone percent commands without downloads, execution, or source
- * echo. Python only intercepts `%load` (for internal URL paths); its `%pip`
+ * echo. Only JavaScript intercepts `%pip`, `%bun`, and `%environment`; every other
+ * language intercepts `%load` alone (for internal URL paths), and Python's `%pip`
  * runs through the runner's own magic in the kernel's interpreter.
  */
 export async function prepareEvalSource(
@@ -34,7 +35,7 @@ export async function prepareEvalSource(
 ): Promise<PreparedEvalSource> {
 	throwIfAborted(signal);
 	const command = /^%(load|pip|bun|environment)(?:[ \t]+([\s\S]*))?$/.exec(input.code.trim());
-	if (!command || (input.language === "py" && command[1] !== "load")) return { code: input.code };
+	if (!command || (input.language !== "js" && command[1] !== "load")) return { code: input.code };
 	const rawArgs = command[2] ?? "";
 	if (/[\r\n]/.test(rawArgs)) {
 		throw new ToolError(

@@ -1,4 +1,4 @@
-import { isRecord, logger, prompt } from "@oh-my-pi/pi-utils";
+import { isRecord, logger, prompt, Snowflake } from "@oh-my-pi/pi-utils";
 import type { CustomTool } from "../extensibility/custom-tools/types";
 import workpoolBatchTemplate from "../prompts/tools/workpool-batch.md" with { type: "text" };
 import workpoolTurnResultTemplate from "../prompts/tools/workpool-turn-result.md" with { type: "text" };
@@ -10,6 +10,7 @@ import { isSessionIrcEnabled } from "../irc/messaging";
 import { ToolError } from "../tools/tool-errors";
 import { isCompletionProbeEnabled } from "./completion-probe";
 import { runSubagentFollowUpTurn, softRequestBudgetFor } from "./executor";
+import { sanitizeAgentId } from "./name-generator";
 import {
 	type EffectiveSubagentPolicy,
 	reserveStructuredSubagentId,
@@ -109,6 +110,8 @@ interface TurnOutcome {
 }
 
 const DELIVERY_OUTPUT_LIMIT = 6_000;
+/** Longest agent id `sanitizeAgentId` keeps; a longer allocation label loses its tail. */
+const AGENT_ID_MAX_CHARS = 48;
 
 /** Dispatches queued items across keep-alive subagents under one aggregate job. */
 export class WorkPool {
@@ -129,6 +132,8 @@ export class WorkPool {
 
 	#nextSeq = 1;
 	#nextAgentIndex = 1;
+	/** Tells this pool's worker ids apart from same-name pools of other sessions: all share one agent registry. */
+	readonly #workerTag = Snowflake.next().slice(-6);
 	#lastCardTs = 0;
 	#dispatchChain: Promise<void> = Promise.resolve();
 	#poolJobStarted = false;
@@ -302,13 +307,28 @@ export class WorkPool {
 
 	async #spawn(item: WorkPoolItem): Promise<void> {
 		const index = this.#nextAgentIndex++;
-		const id = await reserveStructuredSubagentId(this.session, { label: `${this.name}-${index}` });
+		let id = await reserveStructuredSubagentId(this.session, { label: this.#workerLabel(index, false) });
+		// Another session's pool may already hold this id in the process-global registry: disambiguate.
+		if (AgentRegistry.global().get(id)) {
+			id = await reserveStructuredSubagentId(this.session, { label: this.#workerLabel(index, true) });
+		}
 		if (this.closed || item.status !== "queued") return;
 		const agent: WorkPoolAgent = { id, index, state: "running", queue: [item], turns: 0 };
 		item.agentId = id;
 		this.agents.push(agent);
 		this.#card("spawned", id, `[${item.id}] ${item.text}`);
 		this.#drain(agent);
+	}
+
+	/**
+	 * Allocation label of worker `index`: `<name>-<n>`, or `<name>-<tag>-<n>` when `tagged`. Agent ids are
+	 * process-global but `AgentOutputManager` only dedupes within one session, so same-name pools in two
+	 * sessions could both allocate `<name>-1`. The name is cut so the id length cap never drops the tag.
+	 */
+	#workerLabel(index: number, tagged: boolean): string {
+		const tail = tagged ? `-${this.#workerTag}-${index}` : `-${index}`;
+		const stem = (sanitizeAgentId(this.name) ?? "pool").slice(0, Math.max(1, AGENT_ID_MAX_CHARS - tail.length));
+		return `${stem}${tail}`;
 	}
 
 	#nextBusy(): WorkPoolAgent | undefined {
@@ -374,6 +394,10 @@ export class WorkPool {
 			batch.id,
 			async ({ signal, reportProgress, markRunning }) => {
 				markRunning();
+				// The first turn launches the worker. An id another agent already holds refuses that launch,
+				// and the holder's registry ref is not this pool's to touch (see #finishTurn).
+				const registry = AgentRegistry.global();
+				const foreignGeneration = agent.turns === 0 ? registry.get(agent.id)?.generation : undefined;
 				const onProgress = (progress: AgentProgress): void => {
 					if (progress.contextTokens !== undefined) agent.contextTokens = progress.contextTokens;
 					if (progress.contextWindow !== undefined) agent.contextWindow = progress.contextWindow;
@@ -428,9 +452,9 @@ export class WorkPool {
 					}
 				} catch (error) {
 					const output = error instanceof Error ? error.message : String(error);
-					return this.#settleTurn(agent, batch, { exitCode: 1, output, error: output });
+					return this.#settleTurn(agent, batch, { exitCode: 1, output, error: output }, foreignGeneration);
 				}
-				return this.#settleTurn(agent, batch, result);
+				return this.#settleTurn(agent, batch, result, foreignGeneration);
 			},
 			{ id: batch.id, agentId: agent.id, ownerId: this.ownerId },
 		);
@@ -439,14 +463,28 @@ export class WorkPool {
 		manager.watchJobs([jobId]);
 	}
 
-	async #settleTurn(agent: WorkPoolAgent, batch: WorkPoolBatch, result: TurnOutcome): Promise<string> {
-		await this.#finishTurn(agent, batch, result);
+	async #settleTurn(
+		agent: WorkPoolAgent,
+		batch: WorkPoolBatch,
+		result: TurnOutcome,
+		foreignGeneration: number | undefined,
+	): Promise<string> {
+		await this.#finishTurn(agent, batch, result, foreignGeneration);
 		const delivery = this.#renderTurnResult(agent, batch, result);
 		if (batch.status !== "completed") throw new Error(delivery);
 		return delivery;
 	}
 
-	async #finishTurn(agent: WorkPoolAgent, batch: WorkPoolBatch, result: TurnOutcome): Promise<void> {
+	/**
+	 * `foreignGeneration`: registry generation of a ref that already held the worker's id before its first
+	 * launch, which that launch was refused. Such a ref belongs to another pool and is never cleared or released.
+	 */
+	async #finishTurn(
+		agent: WorkPoolAgent,
+		batch: WorkPoolBatch,
+		result: TurnOutcome,
+		foreignGeneration: number | undefined,
+	): Promise<void> {
 		batch.status = result.aborted ? "cancelled" : result.exitCode !== 0 || result.error ? "failed" : "completed";
 		batch.output = result.output;
 		const failedItems = new Set<string>();
@@ -460,7 +498,8 @@ export class WorkPool {
 			item.status = batch.status === "completed" && failedItems.has(item.id) ? "failed" : batch.status;
 		agent.turns++;
 		agent.jobId = undefined;
-		const ref = AgentRegistry.global().get(agent.id);
+		const held = AgentRegistry.global().get(agent.id);
+		const ref = held && held.generation !== foreignGeneration ? held : undefined;
 		// Retained idle workers can wake through IRC, so clear the runtime schema and cached inline declaration together.
 		// A refresh failure must not strand the pool in #waitForDrain(): items are
 		// already terminal, so keep the turn result, drop the worker instead of

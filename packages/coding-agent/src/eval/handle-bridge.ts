@@ -293,9 +293,13 @@ export async function runEvalWait(
 				throw new ToolAbortError(undefined, { cause: options.signal?.reason });
 			}
 			const snapshots = resolved.map(snapshot);
-			markCompletionHandlesDelivered(
-				resolved.flatMap(handle => ("completion" in handle ? [handle.completion] : [])),
-			);
+			// A timed-out wait fails on its first still-running handle, so the caller's runtime caches only the
+			// handles ahead of it. Settled handles behind it must stay undelivered (never evicted) for their next wait.
+			if (outcome === "settled") {
+				markCompletionHandlesDelivered(
+					resolved.flatMap(handle => ("completion" in handle ? [handle.completion] : [])),
+				);
+			}
 			const settledAgentIds = resolved
 				.filter(handle => "job" in handle && handle.job.status !== "running")
 				.map(handle => handle.ref.id);

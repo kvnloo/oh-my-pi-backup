@@ -113,7 +113,7 @@ export async function loadBabelParser(): Promise<typeof BabelParser> {
 	return babelParser;
 }
 
-/** Parsed program AST with its source text. */
+/** Parsed program AST in the shape the cell and module rewriters consume. */
 export type ParsedProgram = {
 	program: { body: ReadonlyArray<BabelProgramNode>; directives?: ReadonlyArray<{ start: number; end: number }> };
 };
@@ -333,8 +333,21 @@ function dynamicImportKeywordRange(node: BabelNode): { start: number; end: numbe
 	return { start: node.start, end: node.start + IMPORT_KEYWORD.length };
 }
 
-function buildOptionsLiteral(node: BabelImportDeclaration): string | undefined {
-	const attrs = node.attributes;
+/** Import attributes of static imports, keyed by module specifier. */
+type ImportAttributesBySource = ReadonlyMap<string, ReadonlyArray<BabelAttributeNode>>;
+
+/** Attributes of the top-level static imports in `ast`, keyed by specifier; `undefined` when none carry any. */
+function collectImportAttributes(ast: ParsedProgram | null): ImportAttributesBySource | undefined {
+	let attributes: Map<string, ReadonlyArray<BabelAttributeNode>> | undefined;
+	for (const node of ast?.program.body ?? []) {
+		if (node.type !== "ImportDeclaration") continue;
+		const { source, attributes: declared } = node as unknown as BabelImportDeclaration;
+		if (declared?.length) (attributes ??= new Map()).set(source.value, declared);
+	}
+	return attributes;
+}
+
+function buildOptionsLiteral(attrs: ReadonlyArray<BabelAttributeNode> | undefined): string | undefined {
 	if (!attrs || attrs.length === 0) return undefined;
 	const pairs = attrs.map(attr => {
 		const key = attr.key.type === "Identifier" ? attr.key.name : JSON.stringify(attr.key.value);
@@ -345,28 +358,40 @@ function buildOptionsLiteral(node: BabelImportDeclaration): string | undefined {
 	return `{ with: { ${pairs.join(", ")} } }`;
 }
 
-function rewriteImportNode(node: BabelImportDeclaration, callee: "omp" | "native" = "omp"): string {
+function rewriteImportNode(
+	node: BabelImportDeclaration,
+	callee: "omp" | "native" = "omp",
+	strippedAttributes?: ImportAttributesBySource,
+): string {
 	const sourceLiteral = JSON.stringify(node.source.value);
-	const optionsLiteral = buildOptionsLiteral(node);
+	const optionsLiteral = buildOptionsLiteral(
+		node.attributes?.length ? node.attributes : strippedAttributes?.get(node.source.value),
+	);
 	const fn = callee === "native" ? "import" : "__omp_import__";
 	const importCall = optionsLiteral ? `${fn}(${sourceLiteral}, ${optionsLiteral})` : `${fn}(${sourceLiteral})`;
 
 	let defaultName: string | undefined;
 	let namespaceName: string | undefined;
-	const namedPairs: Array<[string, string]> = [];
+	const namedProps: string[] = [];
 	for (const spec of node.specifiers) {
 		if (spec.type === "ImportDefaultSpecifier") {
 			defaultName = spec.local.name;
 		} else if (spec.type === "ImportNamespaceSpecifier") {
 			namespaceName = spec.local.name;
 		} else if (spec.type === "ImportSpecifier" && spec.imported) {
-			const imported = spec.imported.type === "Identifier" ? spec.imported.name : spec.imported.value;
-			namedPairs.push([imported, spec.local.name]);
+			const { imported } = spec;
+			// A string-literal name (`import { "a-b" as c }`) is arbitrary text, so it is only ever emitted as a quoted key:
+			// never raw or as shorthand, where it could end the pattern and inject code.
+			if (imported.type === "StringLiteral") {
+				namedProps.push(`${JSON.stringify(imported.value)}: ${spec.local.name}`);
+			} else {
+				namedProps.push(imported.name === spec.local.name ? imported.name : `${imported.name}: ${spec.local.name}`);
+			}
 		}
 	}
 
-	if (namedPairs.length > 0) {
-		const inner = namedPairs.map(([imp, loc]) => (imp === loc ? imp : `${imp}: ${loc}`)).join(", ");
+	if (namedProps.length > 0) {
+		const inner = namedProps.join(", ");
 		const props = defaultName ? `default: ${defaultName}, ${inner}` : inner;
 		return `const { ${props} } = await ${importCall};`;
 	}
@@ -410,7 +435,13 @@ function insertAfterDirectives(code: string, body: ReadonlyArray<BabelProgramNod
 
 export async function rewriteImports(
 	code: string,
-	options: { callee?: "omp" | "native"; rewriteDynamic?: boolean; ast?: ParsedProgram } = {},
+	options: {
+		callee?: "omp" | "native";
+		rewriteDynamic?: boolean;
+		ast?: ParsedProgram;
+		/** Attributes for static imports that lost theirs (Bun's TypeScript strip drops them), keyed by specifier. */
+		importAttributes?: ImportAttributesBySource;
+	} = {},
 ): Promise<string> {
 	if (!code.includes("import")) return code;
 
@@ -428,7 +459,7 @@ export async function rewriteImports(
 	for (const node of ast.program.body) {
 		if (node.type !== "ImportDeclaration") continue;
 		const decl = node as unknown as BabelImportDeclaration;
-		edits.push({ start: decl.start, end: decl.end, text: rewriteImportNode(decl, callee) });
+		edits.push({ start: decl.start, end: decl.end, text: rewriteImportNode(decl, callee, options.importAttributes) });
 	}
 
 	// Dynamic `import(...)` expressions (anywhere) get their `import` keyword swapped for
@@ -467,14 +498,29 @@ export async function collectModuleSourceSpecifiers(code: string): Promise<strin
 	return ast ? extractModuleSourceNodes(ast).map(source => source.value) : [];
 }
 
-/** Rewrite import/export module specifiers in `source` via the given callback. */
+/** The `SyntaxError` for module source Babel rejects: position-carrying when Babel locates the failure. */
+async function moduleSyntaxError(code: string, jsx: boolean | undefined): Promise<SyntaxError> {
+	return (
+		(await diagnoseCellSyntaxError(code, { jsx })) ?? new SyntaxError("Failed to parse module syntax in the sandbox.")
+	);
+}
+
+/**
+ * Rewrite import/export module specifiers in `code` via the given callback. Unless `ast` is given, `code` is
+ * parsed first (with JSX when `jsx` is set); source that does not parse throws a `SyntaxError` rather than
+ * coming back with its specifiers unresolved.
+ */
 export async function transformModuleSourceSpecifiers(
 	code: string,
 	resolve: (specifiers: string[]) => Promise<ReadonlyMap<string, string>> | ReadonlyMap<string, string>,
-	preParsedAst?: ParsedProgram,
+	options: { ast?: ParsedProgram; jsx?: boolean } = {},
 ): Promise<string> {
-	const ast = preParsedAst ?? (await parseProgram(code));
-	if (!ast) return code;
+	let ast = options.ast;
+	if (!ast) {
+		const parsed = await tryParseProgram(code, { jsx: options.jsx });
+		if (!("ast" in parsed)) throw await moduleSyntaxError(code, options.jsx);
+		ast = parsed.ast;
+	}
 	const sources = extractModuleSourceNodes(ast);
 	if (sources.length === 0) return code;
 	const replacements = await resolve(sources.map(source => source.value));
@@ -981,9 +1027,9 @@ async function demoteTopLevelLexicals(
 
 async function returnFinalExpression(
 	code: string,
-	preParsedAst?: ParsedProgram,
+	preParsedAst?: ParsedProgram | null,
 ): Promise<{ source: string; returned: boolean | null; suppressed?: boolean; ast?: ParsedProgram }> {
-	const ast = preParsedAst ?? (await parseProgram(code));
+	const ast = preParsedAst === undefined ? await parseProgram(code) : preParsedAst;
 	const program = ast?.program;
 	if (!program) return { source: code, returned: null };
 	const body = program.body;
@@ -1098,18 +1144,20 @@ const BUN_MACROS_DISABLED_RE = /Macros are disabled/;
 
 /**
  * Verify once per process that Bun's untyped `macro: false` transpiler option
- * still rejects `macro:` imports without executing them.
+ * still rejects `macro:` imports without executing them, for both the ts and tsx loaders.
  */
 export function ensureBunNoMacroSupported(): void {
 	if (bunNoMacroVerified) return;
-	let rejectedMacro = false;
-	try {
-		TS_NO_MACRO_TRANSPILER.transformSync('import { cwd } from "macro:node:process"; export const x = cwd();');
-	} catch (error) {
-		rejectedMacro = error instanceof Error && BUN_MACROS_DISABLED_RE.test(error.message);
-	}
-	if (!rejectedMacro) {
-		throw new Error("Bun.Transpiler macro:false guard failed self-check; refusing sandboxed transpilation.");
+	for (const transpiler of [TS_NO_MACRO_TRANSPILER, TSX_NO_MACRO_TRANSPILER]) {
+		let rejectedMacro = false;
+		try {
+			transpiler.transformSync('import { cwd } from "macro:node:process"; export const x = cwd();');
+		} catch (error) {
+			rejectedMacro = error instanceof Error && BUN_MACROS_DISABLED_RE.test(error.message);
+		}
+		if (!rejectedMacro) {
+			throw new Error("Bun.Transpiler macro:false guard failed self-check; refusing sandboxed transpilation.");
+		}
 	}
 	bunNoMacroVerified = true;
 }
@@ -1162,17 +1210,22 @@ async function wrapCellPipeline(
 	sandboxed: boolean,
 	initialAst?: ParsedProgram,
 ): Promise<WrappedCellCode> {
-	const finalExpression = await returnFinalExpression(code, initialAst);
+	const sourceAst = initialAst ?? (await parseProgram(code));
+	const finalExpression = await returnFinalExpression(code, sourceAst);
 	let currentAst = finalExpression.ast;
 	const stripped = stripTypeScriptSyntax(finalExpression.source, sandboxed ? { noMacros: true } : undefined);
+	// Bun's TypeScript strip drops `with { type: "json" }` from static imports; the rewrite puts it back on the calls.
+	let importAttributes: ImportAttributesBySource | undefined;
 	if (stripped !== finalExpression.source) {
+		importAttributes = collectImportAttributes(sourceAst);
 		currentAst = sandboxed ? await assertValidSandboxedModuleSyntax(stripped) : undefined;
 	}
 	const rewriteOptions = sandboxed ? { callee: "native" as const, rewriteDynamic: false } : {};
-	const importsRewritten = await rewriteImports(
-		stripped,
-		currentAst ? { ...rewriteOptions, ast: currentAst } : rewriteOptions,
-	);
+	const importsRewritten = await rewriteImports(stripped, {
+		...rewriteOptions,
+		...(currentAst ? { ast: currentAst } : {}),
+		importAttributes,
+	});
 	if (importsRewritten !== stripped) {
 		currentAst = undefined;
 	}
@@ -1240,7 +1293,7 @@ function soleObjectProperty(node: unknown): { key: string; value: unknown } | nu
 
 function isAllowedJsonImportOptions(optionsNode: unknown): boolean {
 	const outer = soleObjectProperty(optionsNode);
-	if (!outer || (outer.key !== "with" && outer.key !== "assert")) return false;
+	if (!outer || outer.key !== "with") return false;
 	const inner = soleObjectProperty(outer.value);
 	if (!inner || inner.key !== "type") return false;
 	const val = inner.value as { type?: string; value?: unknown } | undefined;
@@ -1265,16 +1318,19 @@ export async function assertValidSandboxedModuleSyntax(
 	const parsed = await tryParseProgram(code, { jsx: options.jsx });
 	if (!("ast" in parsed) || parsed.recovered.length > 0) {
 		// Fail closed: unparsed or partially recovered source (e.g. sloppy-mode `with`) could hide disallowed imports.
-		throw (
-			(await diagnoseCellSyntaxError(code, { jsx: options.jsx })) ??
-			new SyntaxError("Failed to parse module syntax in the sandbox.")
-		);
+		throw await moduleSyntaxError(code, options.jsx);
 	}
 	const ast = parsed.ast;
 	const topLevelNodes = new Set<unknown>(ast.program.body);
+	// `export` inside a TypeScript namespace marks a namespace member, not a module export.
+	const namespaceMembers = new Set<unknown>();
 	let disallowedReason: string | undefined;
 	walkNodes(ast, node => {
 		if (disallowedReason) return;
+		if (node.type === "TSModuleBlock") {
+			if (Array.isArray(node.body)) for (const member of node.body) namespaceMembers.add(member);
+			return;
+		}
 		if (node.type === "ImportDeclaration") {
 			if (!topLevelNodes.has(node)) {
 				disallowedReason = "Nested import declarations are not supported in the sandbox.";
@@ -1283,6 +1339,17 @@ export async function assertValidSandboxedModuleSyntax(
 			disallowedReason =
 				checkDisallowedModuleSource((node as BabelModuleSourceDeclaration).source) ??
 				checkDisallowedAttributes(node);
+			return;
+		}
+		// A nested export is never a module export: module specifier rewriting skips it, so it would load unresolved.
+		if (
+			(node.type === "ExportNamedDeclaration" ||
+				node.type === "ExportAllDeclaration" ||
+				node.type === "ExportDefaultDeclaration") &&
+			!topLevelNodes.has(node) &&
+			!namespaceMembers.has(node)
+		) {
+			disallowedReason = "Nested export declarations are not supported in the sandbox.";
 			return;
 		}
 		if (node.type === "ExportNamedDeclaration" || node.type === "ExportAllDeclaration") {
@@ -1317,9 +1384,32 @@ export async function assertValidSandboxedModuleSyntax(
 	return ast;
 }
 
+/**
+ * Throw if the emitted cell code is not a valid classic script or breaks the sandbox import policy. The engine
+ * compiles it as a script, where Annex B `<!--` and `-->` open line comments that the module-mode validation
+ * reads as operators and string or template text, so an `import()` can hide from that validation.
+ */
+async function assertValidSandboxedScriptSyntax(code: string): Promise<void> {
+	const { parse } = await loadBabelParser();
+	let program: unknown;
+	try {
+		program = parse(code, { sourceType: "script" });
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		throw new SyntaxError(`Rewritten cell code is not valid script syntax in the sandbox: ${detail}`);
+	}
+	let disallowedReason: string | undefined;
+	walkNodes(program, node => {
+		if (!disallowedReason && isDynamicImportNode(node)) disallowedReason = checkImportExpression(node);
+	});
+	if (disallowedReason) throw new SyntaxError(disallowedReason);
+}
+
 /** Wrap cell code for sandboxed execution, rewriting imports and hoisting declarations. */
 export async function wrapSandboxedCellCode(code: string): Promise<WrappedCellCode> {
 	// Validate module/macro syntax BEFORE TypeScript transpilation so Bun.Transpiler never executes macros.
 	const parsedAst = await assertValidSandboxedModuleSyntax(code);
-	return wrapCellPipeline(code, true, parsedAst);
+	const wrapped = await wrapCellPipeline(code, true, parsedAst);
+	await assertValidSandboxedScriptSyntax(wrapped.source);
+	return wrapped;
 }

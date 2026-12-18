@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Eval completion handles, judgment batches, and workpools are now isolated per session scope (with per-session retention caps for delivered completion handles), and eval runtime lifecycle, bridge settlement, and sandboxed cell rewriting share backend-agnostic abstractions.
+- Eval completion handles, judgment batches, and workpools are now isolated per session: two sessions that share an agent id no longer see each other's handles, batches, or pools, and `WorkPoolRegistry.getForSession` replaces `WorkPoolRegistry.get`. A session keeps at most 256 delivered completion handles (oldest delivered go first; undelivered results are never dropped). `judge_batch()` now takes `retries` of 0–5, at most 10,000 items per batch, and at most 32 active or unread batches per session (reading `results()`, `failed()`, or `drain()` to the end, or calling `close()`, frees a slot), and rejects item keys that match once converted to strings, such as `1` and `"1"`. Eval runtime lifecycle, bridge settlement, and sandboxed cell rewriting share backend-agnostic abstractions.
 
 ### Added
 

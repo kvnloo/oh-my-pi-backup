@@ -691,7 +691,15 @@ export function finishPendingRun<TValue>(
 	pending.settled = true;
 	pending.heldResult = undefined;
 	if (result.ok) {
-		pending.resolve(toValue(result));
+		let value: TValue;
+		try {
+			value = toValue(result);
+		} catch (err) {
+			// A throwing converter must still settle the run, or the awaiting cell hangs.
+			pending.reject(err instanceof Error ? err : new Error(String(err)));
+			return;
+		}
+		pending.resolve(value);
 		return;
 	}
 	pending.reject(evalErrorFromPayload(result.error));

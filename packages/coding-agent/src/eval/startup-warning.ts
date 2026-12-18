@@ -29,7 +29,10 @@ export async function resolvePythonEvalWarning({
 	if (availability.ok || signal?.aborted) return undefined;
 	// The reason embeds interpreter paths and spawn errors: shorten home, strip controls, bound length.
 	const [reason] = sanitizeDisplayWarnings([availability.reason ?? "no working Python interpreter"]);
-	const availableBackends = [...(cfgEvalJs.get(settings) ? ["JavaScript"] : []), ...(extraBackendLabels ?? [])];
+	// Backend labels come from registrations: bound and strip them like the probe reason; empty ones name nothing.
+	const namedLabels = (extraBackendLabels ?? []).filter(label => label.trim().length > 0);
+	const extraLabels = sanitizeDisplayWarnings(namedLabels).filter(label => label.length > 0);
+	const availableBackends = [...(cfgEvalJs.get(settings) ? ["JavaScript"] : []), ...extraLabels];
 	return availableBackends.length > 0
 		? `Python eval unavailable (${reason}); eval will run ${availableBackends.join(" / ")} only. ${PYTHON_FIX_HINT}`
 		: `Eval tool unavailable: ${reason}, and JavaScript eval is disabled. ${PYTHON_FIX_HINT}`;

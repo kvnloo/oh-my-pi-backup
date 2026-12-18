@@ -37,8 +37,12 @@ export function resolveIsolatedSessionId(session: IsolatedKernelIdentitySource):
 
 /** Resolve the scope key isolating completion handles, batches, and workpools per session. */
 export function resolveSessionHandleScope(session: ToolSession): string {
-	const explicit = session.getEvalKernelOwnerId?.() ?? session.getSessionId?.() ?? session.getSessionFile?.();
-	return explicit || getEphemeralSessionId(session);
+	return (
+		(session.getEvalKernelOwnerId?.() || undefined) ??
+		(session.getSessionId?.() || undefined) ??
+		(session.getSessionFile?.() || undefined) ??
+		getEphemeralSessionId(session)
+	);
 }
 
 export function defaultEvalSessionId(session: EvalSessionSource): string {

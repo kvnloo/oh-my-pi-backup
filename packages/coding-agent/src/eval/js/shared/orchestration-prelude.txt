@@ -3,7 +3,43 @@ if (!globalThis.__omp_orchestration_loaded__) {
 
 	const isNil = value => value === undefined || value === null;
 	const isPlainObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
-	const optionsArg = globalThis.__omp_options_arg__;
+	// `prelude.txt` shares its option parser as `__omp_options_arg__`; a runtime that loads this prelude alone parses
+	// options with the same rules from the copy below.
+	const positionalOptions = (name, args, keys, example) => {
+		for (let index = keys.length; index < args.length; index++) {
+			if (!isNil(args[index])) {
+				throw new TypeError(
+					`${name}() accepts at most ${keys.length} positional optional args; got ${args.length}. Pass ${name}(..., ${example}) for named options.`,
+				);
+			}
+		}
+		const options = {};
+		for (let index = 0; index < keys.length && index < args.length; index++) {
+			const value = args[index];
+			if (!isNil(value)) options[keys[index]] = value;
+		}
+		return options;
+	};
+	const standaloneOptionsArg = (name, value, rest, keys, example) => {
+		if (isNil(value)) return positionalOptions(name, [value, ...rest], keys, example);
+		if (isPlainObject(value)) {
+			if (rest.some(arg => !isNil(arg))) {
+				throw new TypeError(
+					`${name}() takes either a single trailing options object like ${example} or positional optional args; do not mix both forms.`,
+				);
+			}
+			return value;
+		}
+		if (typeof value === "object") {
+			const kind = Array.isArray(value) ? "an array" : value.constructor?.name ?? "object";
+			throw new TypeError(
+				`${name}() options must be a plain object like ${example}, null/undefined, or positional optional args, not ${kind}.`,
+			);
+		}
+		return positionalOptions(name, [value, ...rest], keys, example);
+	};
+	const optionsArg =
+		typeof globalThis.__omp_options_arg__ === "function" ? globalThis.__omp_options_arg__ : standaloneOptionsArg;
 
 	// `.key`, `[index]`, `["key"]` chains, as Python `output(query=)`: a missing key or index yields null.
 	const queryTokens = query => {
@@ -178,16 +214,12 @@ if (!globalThis.__omp_orchestration_loaded__) {
 		}
 
 		async send(message) {
+			const content = String(message);
+			// The write tool's own result is the delivery receipt (queued or delivered), returned as is, as base JS and Python do.
 			if (typeof globalThis.__omp_call_tool__ === "function") {
-				const res = await globalThis.__omp_call_tool__("write", { path: this.handle, content: String(message) });
-				if (res?.hasError === true) {
-					throw new Error(
-						typeof res.text === "string" && res.text ? res.text : `Failed to send message to ${this.handle}`,
-					);
-				}
-				return this.handle;
+				return await globalThis.__omp_call_tool__("write", { path: this.handle, content, i: "Messaging agent" });
 			}
-			return await globalThis.write(this.handle, String(message));
+			return await globalThis.write(this.handle, content);
 		}
 
 		async output(opts = {}) {

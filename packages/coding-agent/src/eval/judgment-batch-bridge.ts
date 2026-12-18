@@ -129,11 +129,18 @@ function parseItems(value: unknown): BatchInput[] {
 	if (!Array.isArray(value)) throw invalid("items must be an array of { key, state }");
 	if (value.length === 0) throw invalid("items must not be empty");
 	if (value.length > MAX_BATCH_ITEMS) throw invalid(`items must not exceed ${MAX_BATCH_ITEMS}`);
-	const seen = new Set<BatchKey>();
+	// Results and failures are keyed by `String(key)`, so `1` and "1" would silently overwrite each other there.
+	const seen = new Map<string, BatchKey>();
 	return value.map((entry, index) => {
 		if (!isRecord(entry) || !isBatchKey(entry.key)) throw invalid(`item ${index} needs a string or number key`);
-		if (seen.has(entry.key)) throw invalid(`duplicate item key ${JSON.stringify(entry.key)}`);
-		seen.add(entry.key);
+		const label = String(entry.key);
+		const previous = seen.get(label);
+		if (previous !== undefined) {
+			if (previous === entry.key) throw invalid(`duplicate item key ${JSON.stringify(entry.key)}`);
+			const pair = `${JSON.stringify(previous)} and ${JSON.stringify(entry.key)}`;
+			throw invalid(`item keys ${pair} collide (keys are compared as strings)`);
+		}
+		seen.set(label, entry.key);
 		const input: BatchInput = { key: entry.key, state: parseState(entry.state) };
 		if (Object.hasOwn(entry, "images")) {
 			if (Array.isArray(entry.images)) {

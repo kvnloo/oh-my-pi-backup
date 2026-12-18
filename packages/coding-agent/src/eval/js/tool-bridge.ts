@@ -286,20 +286,42 @@ export interface SessionToolDispatchPolicy {
 	allowedBridges?: ReadonlySet<string>;
 	/** Optional runtime-specific error message when a synthetic bridge is disallowed. */
 	disallowedBridgeMessage?: (name: string) => string | undefined;
-	/** Authorize an agent or workpool launch; resolves to the (possibly rewritten) args. */
+	/**
+	 * Authorize an agent or workpool launch; resolves to the (possibly rewritten) args. It also gates the session's
+	 * `task` tool as an `"agent"` launch, where the verdict only allows or denies: `task` takes its own argument
+	 * shape, so a rewrite meant for `agent()` args is not applied.
+	 */
 	authorizeSubagent?: (kind: "agent" | "workpool", args: unknown) => Promise<unknown>;
 	/** Sanitize `judge`/`judge_batch` args before dispatch. */
 	sanitizeJudgmentArgs?: (kind: "judge" | "judge_batch", args: unknown) => Promise<unknown>;
-	/** Throw to reject a prelude call before dispatch. */
-	validatePreludeCall?: (name: string, parameters: unknown) => void;
+	/** Throw or reject to stop a prelude call before anything of it runs. */
+	validatePreludeCall?: (name: string, parameters: unknown) => Promise<void> | void;
 }
 
-/** Build the tool context for bridged calls from the session context, or undefined if none. */
+/** Awaits a policy verdict, then drops the call if the cell was aborted while the policy (an approval prompt) was deciding. */
+async function unlessAborted<T>(verdict: Promise<T> | T, signal: AbortSignal | undefined): Promise<T> {
+	const value = await verdict;
+	signal?.throwIfAborted();
+	return value;
+}
+
+/**
+ * Build the tool context for bridged calls from the session context, or undefined if none. The read restrictions
+ * (`maxRawBytes`, `singlePathOnly`) ride on that context, and a context cannot be made up without the session's
+ * own, so a call that asks for them without one fails closed instead of running unrestricted.
+ */
 export function buildBridgeToolContext(
 	options: Pick<ToolBridgeOptions, "session" | "parentToolCallId" | "maxRawBytes" | "singlePathOnly">,
 ): AgentToolContext | undefined {
 	const baseContext = options.session.getToolContext?.();
-	if (!baseContext) return undefined;
+	if (!baseContext) {
+		if (options.maxRawBytes !== undefined || options.singlePathOnly) {
+			throw new ToolError(
+				"Cannot apply the requested read restrictions (maxRawBytes, singlePathOnly): the session exposes no tool context to carry them.",
+			);
+		}
+		return undefined;
+	}
 	return {
 		...baseContext,
 		programmatic: true,
@@ -325,9 +347,12 @@ async function runEvalPreludeCall(
 ): Promise<ToolValue> {
 	const request = parsePreludeRequest(args);
 	const toolCallId = `prelude-${request.name}-${crypto.randomUUID()}`;
-	const info = describePreludeCall(options.session, request.name, request.parameters, options.cellTimeoutMs);
 	try {
-		policy?.validatePreludeCall?.(request.name, request.parameters);
+		// The runtime's verdict comes before anything of the prelude runs, its `describeCall` included.
+		if (policy?.validatePreludeCall) {
+			await unlessAborted(policy.validatePreludeCall(request.name, request.parameters), options.signal);
+		}
+		const info = describePreludeCall(options.session, request.name, request.parameters, options.cellTimeoutMs);
 		// Browser/computer operations own their deadlines. Charging their host
 		// wait to Eval as well can kill its kernel during a first-use browser
 		// install or an explicitly longer navigation. Caller abort still flows
@@ -378,17 +403,21 @@ async function dispatchSessionTool(
 		return await runEvalCompletion(args, options);
 	}
 	if (name === EVAL_JUDGMENT_BRIDGE_NAME) {
-		const effectiveArgs = policy?.sanitizeJudgmentArgs ? await policy.sanitizeJudgmentArgs("judge", args) : args;
+		const effectiveArgs = policy?.sanitizeJudgmentArgs
+			? await unlessAborted(policy.sanitizeJudgmentArgs("judge", args), options.signal)
+			: args;
 		return await runEvalJudgment(effectiveArgs, options);
 	}
 	if (name === EVAL_JUDGMENT_BATCH_BRIDGE_NAME) {
 		const effectiveArgs = policy?.sanitizeJudgmentArgs
-			? await policy.sanitizeJudgmentArgs("judge_batch", args)
+			? await unlessAborted(policy.sanitizeJudgmentArgs("judge_batch", args), options.signal)
 			: args;
 		return await runEvalJudgmentBatch(effectiveArgs, options);
 	}
 	if (name === EVAL_AGENT_BRIDGE_NAME) {
-		const effectiveArgs = policy?.authorizeSubagent ? await policy.authorizeSubagent("agent", args) : args;
+		const effectiveArgs = policy?.authorizeSubagent
+			? await unlessAborted(policy.authorizeSubagent("agent", args), options.signal)
+			: args;
 		return await runEvalAgent(effectiveArgs, options);
 	}
 	if (name === EVAL_BUDGET_BRIDGE_NAME) {
@@ -410,7 +439,9 @@ async function dispatchSessionTool(
 		return runEvalCancel(args, options);
 	}
 	if (name === EVAL_WORKPOOL_BRIDGE_NAME) {
-		const effectiveArgs = policy?.authorizeSubagent ? await policy.authorizeSubagent("workpool", args) : args;
+		const effectiveArgs = policy?.authorizeSubagent
+			? await unlessAborted(policy.authorizeSubagent("workpool", args), options.signal)
+			: args;
 		return await runEvalWorkpool(effectiveArgs, options);
 	}
 	if (name === EVAL_MCP_BRIDGE_NAME) {
@@ -419,7 +450,13 @@ async function dispatchSessionTool(
 	if (name.startsWith("__")) {
 		throw new ToolError(`Unknown eval bridge operation: ${name}`);
 	}
-	const call = await runSessionTool(getTool(options.session, name), args, options);
+	const tool = getTool(options.session, name);
+	// `tool.task(...)` launches subagents as `agent()` does, so the runtime's launch policy gates it too; the
+	// canonical name covers a wire alias. The verdict only allows or denies (see `authorizeSubagent`).
+	if (tool.name === "task" && policy?.authorizeSubagent) {
+		await unlessAborted(policy.authorizeSubagent("agent", args), options.signal);
+	}
+	const call = await runSessionTool(tool, args, options);
 	return bridgeValueFromToolResult(call.name, call.args, call.result, options.emitStatus);
 }
 

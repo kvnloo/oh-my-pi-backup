@@ -105,6 +105,65 @@ describe("runEvalWorkpool", () => {
 		expect(poolA?.closed).toBe(true);
 		expect(poolB?.closed).toBe(false);
 	});
+
+	it("allocates a tagged id when the plain worker id is held in the global registry, leaving the holder untouched", async () => {
+		vi.spyOn(discovery, "discoverAgents").mockResolvedValue({ agents: [SCOUT], projectAgentsDir: null });
+		const foreign = AgentRegistry.global().register({
+			id: "held-1",
+			displayName: "foreign",
+			kind: "sub",
+			parentId: "Main",
+			session: null,
+			status: "idle",
+		});
+		const launched = Promise.withResolvers<string>();
+		vi.spyOn(structured, "runStructuredSubagent").mockImplementation(async request => {
+			launched.resolve(request.identity?.id ?? "");
+			throw new Error("stop after dispatch");
+		});
+		const session = makeSession();
+		await runEvalWorkpool({ op: "create", agent: "scout", name: "held" }, { session });
+		await runEvalWorkpool({ op: "push", name: "held", items: ["one"] }, { session });
+		const id = await launched.promise;
+		expect(id).toMatch(/^held-.+-1$/);
+		expect(id).not.toBe("held-1");
+		expect(AgentRegistry.global().get("held-1")).toBe(foreign);
+	});
+
+	it("drops a worker whose launch was refused instead of adopting the ref of the agent holding its id", async () => {
+		vi.spyOn(discovery, "discoverAgents").mockResolvedValue({ agents: [SCOUT], projectAgentsDir: null });
+		const takenId = "taken-worker";
+		const foreign = AgentRegistry.global().register({
+			id: takenId,
+			displayName: "foreign",
+			kind: "sub",
+			parentId: "Main",
+			session: null,
+			status: "idle",
+		});
+		vi.spyOn(structured, "reserveStructuredSubagentId").mockResolvedValue(takenId);
+		const launched = Promise.withResolvers<void>();
+		const refuse = Promise.withResolvers<void>();
+		vi.spyOn(structured, "runStructuredSubagent").mockImplementation(async () => {
+			launched.resolve();
+			await refuse.promise;
+			throw new Error(`Agent "${takenId}" is already owned by another session generation.`);
+		});
+		const session = makeSession();
+		await runEvalWorkpool({ op: "create", name: "late", agent: "scout", freshAgents: false }, { session });
+		await runEvalWorkpool({ op: "push", name: "late", items: ["one"] }, { session });
+		await launched.promise;
+		const pool = WorkPoolRegistry.global().getForSession(session, "late");
+		const batchId = pool?.peek().batches[0]?.id ?? "";
+		const job = session.asyncJobManager?.getJob(batchId);
+		expect(job).toBeDefined();
+		refuse.resolve();
+		await Promise.allSettled([job?.promise]);
+
+		// The idle ref under the id belongs to another agent: the pool must not keep a worker bound to it.
+		expect(pool?.status().agents).toEqual([]);
+		expect(AgentRegistry.global().get(takenId)).toBe(foreign);
+	});
 });
 
 describe("workpool model validation", () => {
