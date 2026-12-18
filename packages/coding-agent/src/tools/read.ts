@@ -1553,7 +1553,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			if (
 				literalProbe === "missing" &&
 				!peeledIsDirectory &&
-				!hasExistingQueryDirPrefix(rawPath, rawPath.indexOf("?"))
+				hasExistingQueryDirPrefix(rawPath, rawPath.indexOf("?"))
 			) {
 				// Peeling is suppressed, but execution may still read the peeled image file: cover both.
 				extraTarget = splitPathAndSelPreferringLiteralSync(imageQuestionSplit.path, this.session.cwd).path;
