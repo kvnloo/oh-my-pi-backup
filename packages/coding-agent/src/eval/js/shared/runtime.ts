@@ -52,7 +52,7 @@ export interface RuntimeHooks {
  * the payload with a note so echoing the result cannot flood the transcript
  * with base64.
  */
-export function surfaceBridgedToolImages(value: unknown, onDisplay?: (output: EvalDisplayOutput) => void): unknown {
+export function surfaceBridgedToolImages(value: unknown, onDisplay: (output: EvalDisplayOutput) => void): unknown {
 	if (!isRecord(value)) return value;
 	const { images, ...rest } = value;
 	if (!Array.isArray(images) || images.length === 0) return value;
@@ -61,7 +61,7 @@ export function surfaceBridgedToolImages(value: unknown, onDisplay?: (output: Ev
 		if (!isRecord(image)) continue;
 		const { data, mimeType } = image;
 		if (typeof data !== "string" || typeof mimeType !== "string") continue;
-		onDisplay?.({ type: "image", data, mimeType, ...evalImageMetadata(image) });
+		onDisplay({ type: "image", data, mimeType, ...evalImageMetadata(image) });
 		displayed++;
 	}
 	if (displayed === 0) return value;
@@ -108,8 +108,6 @@ const BASE64_STRICT_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 const DECIMAL_CSV_RE = /^\d{1,3}(?:,\d{1,3})*$/;
 
 const PRELUDE_GLOBAL_KEYS = [
-	"__omp_js_prelude_loaded__",
-	"__omp_orchestration_loaded__",
 	"__omp_options_arg__",
 	"__omp_tools__",
 	"console",

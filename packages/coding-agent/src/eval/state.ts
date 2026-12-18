@@ -86,20 +86,15 @@ function evalSessionId(session: ToolSession): string {
 	return explicit && explicit.length > 0 ? explicit : defaultEvalSessionId(session);
 }
 
-function isIsolatedFilelessSession(session: ToolSession, isolateFileless: boolean, sessionId?: string): boolean {
-	return (
-		isolateFileless &&
-		sessionId !== undefined &&
-		!normalizeOptional(session.getSessionFile?.()) &&
-		sessionId.startsWith("cwd:")
-	);
+function isIsolatedFilelessSession(session: ToolSession, isolateFileless: boolean, sessionId: string): boolean {
+	return isolateFileless && !normalizeOptional(session.getSessionFile?.()) && sessionId.startsWith("cwd:");
 }
 
 function defaultLanguageLabel(language: EvalStateLanguage): string {
 	return language === "python" ? "Python" : language === "js" ? "JavaScript" : language;
 }
 
-function evalOwnerId(session: ToolSession, isolateFileless = false, sessionId?: string): string {
+function evalOwnerId(session: ToolSession, isolateFileless: boolean, sessionId: string): string {
 	if (isIsolatedFilelessSession(session, isolateFileless, sessionId)) {
 		return resolveIsolatedSessionId(session);
 	}
@@ -119,7 +114,7 @@ function runtimeConfigKey(
 	language: EvalStateLanguage,
 	cwd: string,
 	interpreter: string | undefined,
-	cwdIndependent = language === "js",
+	cwdIndependent: boolean,
 ): string {
 	if (cwdIndependent) return language;
 	return `${language}\0${cwd}\0${interpreter ?? ""}`;
@@ -208,18 +203,18 @@ function newestRuntimeValue(
  */
 export function updateEvalState(session: ToolSession, update: EvalStateUpdate): void {
 	const sessionId = evalSessionId(session);
-	const cwdIndependent = update.cwdIndependent ?? update.language === "js";
-	const isolateFileless = update.isolateFileless ?? false;
-	const label = normalizeOptional(update.label) ?? defaultLanguageLabel(update.language);
+	const bucket = touchBucket(sessionId);
+	const kernelId = normalizeOptional(update.kernelId);
+	const exact = kernelId ? runtimeEntryByKernel(bucket, update.language, kernelId) : undefined;
+	let runtime = exact?.[1];
+	const cwdIndependent = update.cwdIndependent ?? runtime?.cwdIndependent ?? update.language === "js";
+	const isolateFileless = update.isolateFileless ?? runtime?.isolateFileless ?? false;
+	const label = normalizeOptional(update.label) ?? runtime?.label ?? defaultLanguageLabel(update.language);
 	const ownerId = evalOwnerId(session, isolateFileless, sessionId);
 	const cwd = normalizeCwd(session.cwd);
 	const interpreter = normalizeOptional(update.interpreter);
 	const environment = normalizeOptional(update.environment);
-	const kernelId = normalizeOptional(update.kernelId);
 	const configKey = runtimeConfigKey(update.language, cwd, interpreter, cwdIndependent);
-	const bucket = touchBucket(sessionId);
-	const exact = kernelId ? runtimeEntryByKernel(bucket, update.language, kernelId) : undefined;
-	let runtime = exact?.[1];
 
 	if (!update.alive) {
 		if (!runtime && !kernelId) {
@@ -360,7 +355,7 @@ function safeField(value: string): string {
 }
 
 function formatRuntime(runtime: EvalRuntimeState, index: number, languageCount: number): string[] {
-	const language = runtime.label ?? defaultLanguageLabel(runtime.language);
+	const language = safeField(runtime.label ?? defaultLanguageLabel(runtime.language));
 	const label = languageCount > 1 ? `${language} ${index + 1}` : language;
 	const status = runtime.alive ? "alive" : "dead; state is unavailable";
 	const metadata = [

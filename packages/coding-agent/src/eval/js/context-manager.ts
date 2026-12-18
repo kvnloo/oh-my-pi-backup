@@ -27,6 +27,7 @@ import { javascriptPreludeSources } from "../preludes";
 import {
 	abortReasonError,
 	attachSessionOwner,
+	type BridgeRunResult,
 	createBridgeStatusEmitter,
 	type DisposeByOwnerOptions,
 	disposeRetainedSessionsByOwner,
@@ -124,7 +125,9 @@ export interface JsEvalWorkerFactories {
 	spawnWorker(): JsEvalWorkerHandle;
 }
 
-interface PendingRun extends PendingBridgeRun<{ value: unknown }, Extract<WorkerOutbound, { type: "result" }>> {
+const toRunValue = (result: Extract<BridgeRunResult, { ok: true }>) => ({ value: result.value });
+
+interface PendingRun extends PendingBridgeRun<{ value: unknown }> {
 	runState: VmRunState;
 	toolSession: ToolSession;
 	/** The cell's `timeout` in ms, handed to prelude calls as their default budget. */
@@ -433,7 +436,7 @@ function smokeRun(session: JsSession, run: { runId: string; code: string }): Pro
 		filename: `${run.runId}.ts`,
 		snapshot: { cwd: session.cwd, sessionId: session.sessionId },
 	});
-	return withTimeout(promise, WORKER_INIT_TIMEOUT_MS, "JS eval worker smoke cell timed out");
+	return withTimeout(promise, WORKER_INIT_TIMEOUT_MS, new ToolError("JS eval worker smoke cell timed out"));
 }
 
 async function runOnce(
@@ -534,6 +537,12 @@ async function acquireSession(
 	timeoutMs?: number,
 	ownerId?: string,
 ): Promise<JsSession> {
+	const markAlive = (s: JsSession) =>
+		markRetainedSessionAlive(s, toolSession, {
+			language: "js",
+			interpreter: JS_INTERPRETER,
+			environment: snapshot.packageEnvironment,
+		});
 	const existing = sessions.get(sessionKey);
 	if (existing && existing.state === "alive") {
 		existing.sessionId = snapshot.sessionId;
@@ -541,22 +550,14 @@ async function acquireSession(
 		existing.packageRoot = snapshot.packageRoot;
 		existing.packageEnvironment = snapshot.packageEnvironment;
 		attachSessionOwner(existing, snapshot.sessionId, ownerId);
-		markRetainedSessionAlive(existing, toolSession, {
-			language: "js",
-			interpreter: JS_INTERPRETER,
-			environment: snapshot.packageEnvironment,
-		});
+		markAlive(existing);
 		return existing;
 	}
 	const starting = startingSessions.get(sessionKey);
 	if (starting) {
 		attachSessionOwner(starting, snapshot.sessionId, ownerId);
 		const session = await starting.promise;
-		markRetainedSessionAlive(session, toolSession, {
-			language: "js",
-			interpreter: JS_INTERPRETER,
-			environment: snapshot.packageEnvironment,
-		});
+		markAlive(session);
 		return session;
 	}
 	// oxlint-disable-next-line prefer-const -- captured by the startup closure before assignment
@@ -628,11 +629,7 @@ async function acquireSession(
 	startingSessions.set(sessionKey, startingSession);
 	try {
 		const session = await startup;
-		markRetainedSessionAlive(session, toolSession, {
-			language: "js",
-			interpreter: JS_INTERPRETER,
-			environment: snapshot.packageEnvironment,
-		});
+		markAlive(session);
 		return session;
 	} finally {
 		if (startingSessions.get(sessionKey) === startingSession) startingSessions.delete(sessionKey);
@@ -676,7 +673,7 @@ async function initWorker(session: JsSession, snapshot: SessionSnapshot, timeout
 		// Attach listeners and send init before awaiting ready. The worker now
 		// emits ready only in response to init, so this ordering is race-free.
 		worker.send({ type: "init", snapshot });
-		await withTimeout(readyPromise, timeoutMs, "Timed out initializing JS eval worker");
+		await withTimeout(readyPromise, timeoutMs, new ToolError("Timed out initializing JS eval worker"));
 	} catch (error) {
 		// Handshake failed (timeout, init-failed, or worker error): drop both listeners
 		// so the abandoned worker can't keep routing messages into a session the caller
@@ -714,7 +711,7 @@ function handleSessionMessage(session: JsSession, msg: WorkerOutbound): void {
 				onAbortedResult: pending => {
 					pending.unwound?.resolve();
 				},
-				toValue: result => ({ value: result.value }),
+				toValue: toRunValue,
 			});
 			return;
 		case "log":
@@ -764,7 +761,7 @@ async function handleToolCall(session: JsSession, msg: Extract<WorkerOutbound, {
 	} catch (error) {
 		safeSend(session, { type: "tool-reply", id: msg.id, reply: { ok: false, error: evalErrorPayload(error) } });
 	} finally {
-		finishBridgeCall(pending, msg.id, result => ({ value: result.value }));
+		finishBridgeCall(pending, msg.id, toRunValue);
 	}
 }
 
@@ -825,7 +822,7 @@ async function killSession(session: JsSession, error: Error, options: { force: b
 	// controller is aborted: an aborted bridge call's `finally` runs during the drain below, and an
 	// unmarked run would let it release a worker success the runtime never got to stand behind —
 	// reporting a cell whose host work was cut short as having completed. `aborted` also keeps a
-	// late `result` frame out of `settlePending`. Neither blocks text or display frames, so the
+	// late `result` frame out of `settlePendingRun`. Neither blocks text or display frames, so the
 	// output the runtime sent before it stopped still reaches the run.
 	for (const pending of session.pending.values()) pending.aborted = true;
 	// Stop delegated host work at once; the runtime itself goes next.

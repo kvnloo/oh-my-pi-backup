@@ -207,7 +207,9 @@ export class JudgmentBatch {
 	#lastProgressAt = 0;
 	#lastEventAt = 0;
 	#eventTimer: NodeJS.Timeout | undefined;
-	#drained = false;
+	#resultsRead = false;
+	#failuresRead = false;
+	#closed = false;
 
 	constructor(
 		session: ToolSession,
@@ -282,8 +284,16 @@ export class JudgmentBatch {
 		};
 	}
 
+	/**
+	 * Whether the batch may be evicted to make room: closed, or settled with every
+	 * non-empty bucket (successes, failures) already read by the caller. A
+	 * running batch, or one with unread results or failures, is never drained.
+	 */
 	isDrained(): boolean {
-		return this.#drained;
+		if (this.#closed) return true;
+		if (this.#running) return false;
+		const succeeded = this.#settled.length - this.#failed;
+		return (succeeded === 0 || this.#resultsRead) && (this.#failed === 0 || this.#failuresRead);
 	}
 
 	/**
@@ -305,13 +315,12 @@ export class JudgmentBatch {
 		if (this.#cursor < this.#settled.length) {
 			const items = this.#settled.slice(this.#cursor);
 			this.#cursor = this.#settled.length;
-			if (!this.#running && this.#error === undefined) {
-				this.#drained = true;
-			}
+			// `items` carries every outcome, so a fully drained, settled batch has been read in full.
+			if (!this.#running && this.#error === undefined) this.#markAllRead();
 			return items;
 		}
 		if (!this.#running) {
-			this.#drained = true;
+			this.#markAllRead();
 			if (this.#error !== undefined) throw new ToolError(this.#error);
 		}
 		return [];
@@ -320,24 +329,34 @@ export class JudgmentBatch {
 	results(): Record<string, Record<string, CellAnswer>> {
 		const out: Record<string, Record<string, CellAnswer>> = {};
 		for (const item of this.#settled) if (item.answers) out[String(item.key)] = item.answers;
-		if (!this.#running) this.#drained = true;
+		if (!this.#running) this.#resultsRead = true;
 		return out;
 	}
 
 	failed(): Record<string, string> {
 		const out: Record<string, string> = {};
 		for (const item of this.#settled) if (item.error !== undefined) out[String(item.key)] = item.error;
-		if (!this.#running) this.#drained = true;
+		if (!this.#running) this.#failuresRead = true;
 		return out;
 	}
 
 	/** Abort in-flight items, settle everything unstarted as cancelled, and cancel the async job. */
 	cancel(): boolean {
-		this.#drained = true;
 		if (!this.#running || this.#controller.signal.aborted) return false;
 		this.#controller.abort(new ToolError("judge_batch cancelled"));
 		this.#session.asyncJobManager?.cancel(this.id, { ownerId: this.ownerId });
 		return true;
+	}
+
+	/** Cancel the batch and mark it evictable; the caller forgets it afterwards. */
+	close(): void {
+		this.cancel();
+		this.#closed = true;
+	}
+
+	#markAllRead(): void {
+		this.#resultsRead = true;
+		this.#failuresRead = true;
 	}
 
 	/**
@@ -544,7 +563,7 @@ export function releaseJudgmentBatches(ownerId: string, sessionScope?: string): 
 	for (const [id, batch] of batches) {
 		if (batch.ownerId !== ownerId) continue;
 		if (sessionScope !== undefined && batch.sessionScope !== sessionScope) continue;
-		batch.cancel();
+		batch.close();
 		batches.delete(id);
 	}
 }
@@ -566,6 +585,11 @@ export async function runEvalJudgmentBatch(
 	switch (args.op) {
 		case "create": {
 			if (Object.hasOwn(args, "images")) throw invalid("images must be provided on each item");
+			// Validate before touching capacity: a rejected create must never evict an existing batch.
+			const items = parseItems(args.items);
+			const questions = parseQuestions(args.questions);
+			const batchOptions = parseBatchOptions(args, items.length);
+			const intent = parseIntent(args.intent);
 			const owner = ownerOf(session);
 			const scope = resolveSessionHandleScope(session);
 			let sessionBatchCount = 0;
@@ -582,18 +606,12 @@ export async function runEvalJudgmentBatch(
 				if (oldestDrainedId !== undefined) {
 					batches.delete(oldestDrainedId);
 				} else {
-					throw new ToolError(`Too many active judge_batch runs in session (limit ${MAX_BATCHES_PER_SESSION})`);
+					throw new ToolError(
+						`Too many judge_batch runs in session (limit ${MAX_BATCHES_PER_SESSION}) and none is finished and fully read; read results()/failed()/drain() or close() a batch to free a slot`,
+					);
 				}
 			}
-			const items = parseItems(args.items);
-			const questions = parseQuestions(args.questions);
-			const batch = new JudgmentBatch(
-				session,
-				items,
-				questions,
-				parseBatchOptions(args, items.length),
-				parseIntent(args.intent),
-			);
+			const batch = new JudgmentBatch(session, items, questions, batchOptions, intent);
 			batches.set(batch.id, batch);
 			batch.start();
 			return batch.status();
@@ -625,7 +643,7 @@ export async function runEvalJudgmentBatch(
 		}
 		case "close": {
 			const batch = requireBatch(args, session);
-			batch.cancel();
+			batch.close();
 			batches.delete(batch.id);
 			return { closed: true };
 		}

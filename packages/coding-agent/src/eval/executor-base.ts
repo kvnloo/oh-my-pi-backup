@@ -563,7 +563,7 @@ export async function disposeRetainedSessionsByOwner<
 ): Promise<void> {
 	const keepSessionId = options?.keepSessionId;
 	const toKill: TSession[] = [];
-	for (const session of Array.from(registry.sessions.values())) {
+	for (const session of registry.sessions.values()) {
 		if (!session.ownerIds.has(ownerId) || session.sessionId === keepSessionId) continue;
 		if (session.ownerIds.size === 1) {
 			toKill.push(session);
@@ -669,7 +669,7 @@ export function markRetainedSessionAlive(
 export type BridgeRunResult = { ok: true; value?: unknown } | { ok: false; error: RunErrorPayload };
 
 /** Shared pending-run state for eval runtimes that bridge host tool calls. */
-export interface PendingBridgeRun<TValue = void, TResult extends BridgeRunResult = BridgeRunResult> {
+export interface PendingBridgeRun<TValue = void> {
 	runId: string;
 	runState: { onDisplay?: (output: EvalDisplayOutput) => void };
 	resolve(value: TValue): void;
@@ -679,24 +679,23 @@ export interface PendingBridgeRun<TValue = void, TResult extends BridgeRunResult
 	deferDepth: number;
 	deferDrained?: PromiseWithResolvers<void>;
 	aborted: boolean;
-	heldResult?: TResult;
+	heldResult?: BridgeRunResult;
 	settled: boolean;
 }
 
 /** Deliver a completed runtime result frame to a waiting pending run. */
-export function finishPendingRun<TValue, TResult extends BridgeRunResult>(
-	pending: PendingBridgeRun<TValue, TResult>,
-	result: TResult,
+export function finishPendingRun<TValue>(
+	pending: PendingBridgeRun<TValue>,
+	result: BridgeRunResult,
 	toValue: (result: Extract<BridgeRunResult, { ok: true }>) => TValue,
 ): void {
 	pending.settled = true;
 	pending.heldResult = undefined;
-	const outcome: BridgeRunResult = result;
-	if (outcome.ok) {
-		pending.resolve(toValue(outcome));
+	if (result.ok) {
+		pending.resolve(toValue(result));
 		return;
 	}
-	pending.reject(evalErrorFromPayload(outcome.error));
+	pending.reject(evalErrorFromPayload(result.error));
 }
 
 /**
@@ -707,14 +706,10 @@ export function finishPendingRun<TValue, TResult extends BridgeRunResult>(
  * host bridge calls are still in flight, the result is held until the last call
  * finishes via {@link finishBridgeCall}.
  */
-export function settlePendingRun<
-	TValue,
-	TResult extends BridgeRunResult,
-	TPending extends PendingBridgeRun<TValue, TResult>,
->(
+export function settlePendingRun<TValue, TPending extends PendingBridgeRun<TValue>>(
 	pendingRuns: Map<string, TPending>,
 	runId: string,
-	result: TResult,
+	result: BridgeRunResult,
 	options: {
 		onResultArrived?: (pending: TPending) => void;
 		onAbortedResult?: (pending: TPending) => void;
@@ -736,8 +731,8 @@ export function settlePendingRun<
 }
 
 /** Complete one in-flight bridge call, resolving tool-drain waiters and any withheld run result. */
-export function finishBridgeCall<TValue, TResult extends BridgeRunResult>(
-	pending: PendingBridgeRun<TValue, TResult>,
+export function finishBridgeCall<TValue>(
+	pending: PendingBridgeRun<TValue>,
 	callId: string,
 	toValue: (result: Extract<BridgeRunResult, { ok: true }>) => TValue,
 ): void {
@@ -753,7 +748,7 @@ export function finishBridgeCall<TValue, TResult extends BridgeRunResult>(
 
 /** Build a status emitter that tracks critical abort-defer phases and forwards status display outputs. */
 export function createBridgeStatusEmitter(
-	pending: Pick<PendingBridgeRun<unknown, BridgeRunResult>, "deferDepth" | "deferDrained" | "runState">,
+	pending: Pick<PendingBridgeRun<unknown>, "deferDepth" | "deferDrained" | "runState">,
 ): (event: JsStatusEvent) => void {
 	return event => {
 		trackEvalDeferPhase(pending, event);

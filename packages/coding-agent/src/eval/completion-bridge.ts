@@ -123,6 +123,12 @@ export interface CompletionHandleEntry {
 }
 
 const COMPLETION_HANDLE_RETENTION_MS = 30 * 60 * 1000;
+/**
+ * Per-session cap on retained *delivered* handles. Delivered handles above it
+ * are evicted oldest-first immediately, before {@link COMPLETION_HANDLE_RETENTION_MS};
+ * undelivered handles are never evicted early (only by the TTL or owner release),
+ * so a result the caller has not yet seen cannot be lost to the cap.
+ */
 const MAX_RETAINED_HANDLES_PER_SESSION = 256;
 const completionHandles = new Map<string, CompletionHandleEntry>();
 
@@ -159,11 +165,18 @@ function pruneDeliveredCompletionHandles(sessionScope: string): void {
 	}
 }
 
-/** Mark a settled completion handle as delivered to the caller and prune excess delivered handles. */
-export function markCompletionHandleDelivered(entry: CompletionHandleEntry): void {
-	if (!entry.settled || entry.delivered) return;
-	entry.delivered = true;
-	pruneDeliveredCompletionHandles(entry.sessionScope);
+/**
+ * Mark every settled completion handle in `entries` as delivered to the caller,
+ * then prune excess delivered handles once per affected session scope.
+ */
+export function markCompletionHandlesDelivered(entries: Iterable<CompletionHandleEntry>): void {
+	const scopes = new Set<string>();
+	for (const entry of entries) {
+		if (!entry.settled || entry.delivered) continue;
+		entry.delivered = true;
+		scopes.add(entry.sessionScope);
+	}
+	for (const scope of scopes) pruneDeliveredCompletionHandles(scope);
 }
 
 /** Cancel and remove every completion handle owned by an agent session. */
@@ -714,7 +727,8 @@ async function dumpCompletionStream(buffer: RawSseDebugBuffer, session: ToolSess
  * Run `execute` in the background under a session-owned, cancellable handle
  * and return its id immediately; `wait()`/`status()`/`cancel()` resolve it
  * through {@link getCompletionHandle}. Settled entries are evicted after
- * {@link COMPLETION_HANDLE_RETENTION_MS}.
+ * {@link COMPLETION_HANDLE_RETENTION_MS}; delivered ones beyond
+ * {@link MAX_RETAINED_HANDLES_PER_SESSION} per session may go sooner, undelivered ones never do.
  */
 export function retainCompletionHandle(
 	prefix: string,
@@ -755,7 +769,6 @@ export function retainCompletionHandle(
 		)
 		.finally(() => {
 			entry.settled = true;
-			pruneDeliveredCompletionHandles(sessionScope);
 			const timer = setTimeout(() => {
 				if (completionHandles.get(id) === entry) completionHandles.delete(id);
 			}, COMPLETION_HANDLE_RETENTION_MS);

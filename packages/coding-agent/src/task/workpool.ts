@@ -657,7 +657,7 @@ export class WorkPoolRegistry {
 
 	readonly #pools = new Map<string, WorkPool>();
 
-	#key(ownerId: string, name: string, sessionScope = ""): string {
+	#key(ownerId: string, name: string, sessionScope: string): string {
 		return `${sessionScope}\0${ownerId}\0${name}`;
 	}
 

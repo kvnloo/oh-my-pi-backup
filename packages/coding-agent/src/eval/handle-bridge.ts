@@ -9,7 +9,7 @@ import {
 	type CompletionAttempt,
 	type CompletionHandleEntry,
 	getCompletionHandle,
-	markCompletionHandleDelivered,
+	markCompletionHandlesDelivered,
 } from "./completion-bridge";
 import type { JsStatusEvent } from "./js/shared/types";
 import { resolveSessionHandleScope } from "./session-id";
@@ -293,11 +293,9 @@ export async function runEvalWait(
 				throw new ToolAbortError(undefined, { cause: options.signal?.reason });
 			}
 			const snapshots = resolved.map(snapshot);
-			for (const handle of resolved) {
-				if ("completion" in handle && handle.completion.settled) {
-					markCompletionHandleDelivered(handle.completion);
-				}
-			}
+			markCompletionHandlesDelivered(
+				resolved.flatMap(handle => ("completion" in handle ? [handle.completion] : [])),
+			);
 			const settledAgentIds = resolved
 				.filter(handle => "job" in handle && handle.job.status !== "running")
 				.map(handle => handle.ref.id);

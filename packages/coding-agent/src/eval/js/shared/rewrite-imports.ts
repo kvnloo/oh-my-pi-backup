@@ -314,10 +314,7 @@ function walkNodes(root: unknown, visit: (node: BabelNode) => void): void {
 const IMPORT_KEYWORD = "import";
 
 function isDynamicImportNode(node: BabelNode): boolean {
-	return (
-		node.type === "ImportExpression" ||
-		(node.type === "CallExpression" && (node.callee as { type?: string } | undefined)?.type === "Import")
-	);
+	return node.type === "ImportExpression";
 }
 
 /**
@@ -382,11 +379,11 @@ interface SourceEdit {
 }
 
 /** `code` with every edit applied, spliced from the back so earlier offsets stay valid. */
-function applySourceEdits(code: string, edits: readonly SourceEdit[]): string {
+function applySourceEdits(code: string, edits: SourceEdit[]): string {
 	if (edits.length === 0) return code;
-	const sorted = [...edits].sort((a, b) => b.start - a.start);
+	edits.sort((a, b) => b.start - a.start);
 	let result = code;
-	for (const edit of sorted) {
+	for (const edit of edits) {
 		result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
 	}
 	return result;
@@ -1091,6 +1088,8 @@ const TSX_TRANSPILER = new Bun.Transpiler({ loader: "tsx" });
 const TS_NO_MACRO_TRANSPILER = new Bun.Transpiler({ loader: "ts", macro: false } as unknown as Bun.TranspilerOptions);
 const TSX_NO_MACRO_TRANSPILER = new Bun.Transpiler({ loader: "tsx", macro: false } as unknown as Bun.TranspilerOptions);
 let bunNoMacroVerified = false;
+// Bun's message when a `macro:` import is rejected under `macro: false`.
+const BUN_MACROS_DISABLED_RE = /Macros are disabled/;
 
 /**
  * Verify once per process that Bun's untyped `macro: false` transpiler option
@@ -1102,7 +1101,7 @@ export function ensureBunNoMacroSupported(): void {
 	try {
 		TS_NO_MACRO_TRANSPILER.transformSync('import { cwd } from "macro:node:process"; export const x = cwd();');
 	} catch (error) {
-		rejectedMacro = error instanceof Error && /macro/i.test(error.message);
+		rejectedMacro = error instanceof Error && BUN_MACROS_DISABLED_RE.test(error.message);
 	}
 	if (!rejectedMacro) {
 		throw new Error("Bun.Transpiler macro:false guard failed self-check; refusing sandboxed transpilation.");
@@ -1126,7 +1125,7 @@ export function stripTypeScriptSyntax(
 				: TS_TRANSPILER;
 		return transpiler.transformSync(code);
 	} catch (error) {
-		if (options.noMacros && error instanceof Error && /macro/i.test(error.message)) {
+		if (options.noMacros && error instanceof Error && BUN_MACROS_DISABLED_RE.test(error.message)) {
 			throw new SyntaxError(`Bun import macros are not supported in the sandbox: ${error.message}`);
 		}
 		// Transpiler failed (e.g. unrecoverable syntax). Hand the original source back so the
@@ -1158,7 +1157,7 @@ async function wrapCellPipeline(
 	} = {},
 ): Promise<WrappedCellCode> {
 	const finalExpression = await returnFinalExpression(code, options.initialAst);
-	let currentAst: ParsedProgram | undefined = finalExpression.source === code ? finalExpression.ast : undefined;
+	let currentAst = finalExpression.ast;
 	const stripped = stripTypeScriptSyntax(finalExpression.source, options.noMacros ? { noMacros: true } : undefined);
 	if (stripped !== finalExpression.source) {
 		currentAst = options.afterStrip ? ((await options.afterStrip(stripped)) ?? undefined) : undefined;
@@ -1246,10 +1245,9 @@ function isAllowedJsonImportOptions(optionsNode: unknown): boolean {
 }
 
 function checkImportExpression(node: BabelNode): string | undefined {
-	const args = Array.isArray(node.arguments) ? node.arguments : undefined;
-	const sourceReason = checkDisallowedModuleSource(node.source ?? args?.[0]);
+	const sourceReason = checkDisallowedModuleSource(node.source);
 	if (sourceReason) return sourceReason;
-	const optionsNode = node.options ?? args?.[1];
+	const optionsNode = node.options;
 	if (optionsNode !== undefined && optionsNode !== null && !isAllowedJsonImportOptions(optionsNode)) {
 		return 'Dynamic import() options other than { with: { type: "json" } } are not supported in the sandbox.';
 	}
@@ -1258,14 +1256,12 @@ function checkImportExpression(node: BabelNode): string | undefined {
 
 export async function assertValidSandboxedModuleSyntax(
 	code: string,
-	options: { allowExports?: boolean; failClosed?: boolean; jsx?: boolean } = {},
-): Promise<ParsedProgram | null> {
+	options: { allowExports?: boolean; jsx?: boolean } = {},
+): Promise<ParsedProgram> {
 	const parsed = await tryParseProgram(code, { jsx: options.jsx });
 	if (!("ast" in parsed) || parsed.recovered.length > 0) {
-		if (options.failClosed) {
-			throw new SyntaxError("Failed to parse module syntax in the sandbox.");
-		}
-		return null;
+		// Fail closed: unparsed or partially recovered source (e.g. sloppy-mode `with`) could hide disallowed imports.
+		throw (await diagnoseCellSyntaxError(code)) ?? new SyntaxError("Failed to parse module syntax in the sandbox.");
 	}
 	const ast = parsed.ast;
 	const topLevelNodes = new Set<unknown>(ast.program.body);
@@ -1317,13 +1313,10 @@ export async function assertValidSandboxedModuleSyntax(
 export async function wrapSandboxedCellCode(code: string): Promise<WrappedCellCode> {
 	// Validate module/macro syntax BEFORE TypeScript transpilation so Bun.Transpiler never executes macros.
 	const parsedAst = await assertValidSandboxedModuleSyntax(code);
-	if (!parsedAst) {
-		return { source: code, asyncWrapped: false, finalExpressionReturned: null };
-	}
 	return wrapCellPipeline(code, {
 		initialAst: parsedAst,
 		noMacros: true,
-		afterStrip: stripped => assertValidSandboxedModuleSyntax(stripped, { failClosed: true }),
+		afterStrip: stripped => assertValidSandboxedModuleSyntax(stripped),
 		rewriteImports: { callee: "native", rewriteDynamic: false },
 	});
 }

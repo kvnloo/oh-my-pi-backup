@@ -82,6 +82,29 @@ describe("runEvalWorkpool", () => {
 			'unknown workpool operation "wait"',
 		);
 	});
+
+	it("isolates pools between fileless sessions that share an agent id", async () => {
+		vi.spyOn(discovery, "discoverAgents").mockResolvedValue({ agents: [SCOUT], projectAgentsDir: null });
+		const sessionA: ToolSession = { ...makeSession(), getEvalKernelOwnerId: () => "scope-a" };
+		const sessionB: ToolSession = { ...makeSession(), getEvalKernelOwnerId: () => "scope-b" };
+		await runEvalWorkpool({ op: "create", agent: "scout", name: "shared" }, { session: sessionA });
+		await expect(runEvalWorkpool({ op: "status", name: "shared" }, { session: sessionB })).rejects.toThrow(
+			'unknown workpool "shared"',
+		);
+		await runEvalWorkpool({ op: "create", agent: "scout", name: "shared" }, { session: sessionB });
+		const registry = WorkPoolRegistry.global();
+		const poolA = registry.getForSession(sessionA, "shared");
+		const poolB = registry.getForSession(sessionB, "shared");
+		expect(poolA).toBeDefined();
+		expect(poolB).toBeDefined();
+		expect(poolA).not.toBe(poolB);
+
+		registry.releaseOwner("Main", "scope-a");
+		expect(registry.getForSession(sessionA, "shared")).toBeUndefined();
+		expect(registry.getForSession(sessionB, "shared")).toBe(poolB);
+		expect(poolA?.closed).toBe(true);
+		expect(poolB?.closed).toBe(false);
+	});
 });
 
 describe("workpool model validation", () => {
