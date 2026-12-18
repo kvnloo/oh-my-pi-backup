@@ -9,6 +9,7 @@
 - Set `modelRoleStorage: session` to keep `/models` role edits and preset switches local to the current session (resuming it brings them back) without changing config or what new sessions start on ([#23675](https://github.com/can1357/oh-my-pi/pull/23675) by [@brymko](https://github.com/brymko)).
 - Extension link schemes (`pi.registerLinkScheme`) now work in Tern's native view: when Tern lists its `links` feature, clicking a claimed link raises `link_activate` as in a plain terminal ([#23683](https://github.com/can1357/oh-my-pi/pull/23683) by [@materemias](https://github.com/materemias))
 - Markdown files in `~/.omp/agent/model-instructions/` or `.omp/model-instructions/` add their text to the system prompt only for models matching the globs in their frontmatter, at a named section (for example the end of Tool Policy › General), without forking the whole prompt ([#23546](https://github.com/can1357/oh-my-pi/pull/23546) by [@wolfiesch](https://github.com/wolfiesch))
+- A collab guest can tag a `prompt` frame with a `clientId` (1-128 characters); the host stores it as `details.clientId` on the `collab-prompt` entry, so a client can match its own prompt to the stored one by id instead of by text ([#22983](https://github.com/can1357/oh-my-pi/pull/22983) by [@mttzzz](https://github.com/mttzzz))
 
 ### Changed
 
@@ -159,7 +160,6 @@
 ### Removed
 
 - Removed the Factory Droid provider (`factory-droid`), its `/login factory-droid` sign-in, and its credit-rate badges from the model picker ([#23382](https://github.com/can1357/oh-my-pi/pull/23382) by [@Xytronix](https://github.com/Xytronix)).
-- A collab guest can tag a `prompt` frame with a `clientId` (1-128 characters); the host stores it as `details.clientId` on the `collab-prompt` entry, so a client can match its own prompt to the stored one by id instead of by text ([#22983](https://github.com/can1357/oh-my-pi/pull/22983) by [@mttzzz](https://github.com/mttzzz))
 
 ## [19.8.2] - 2026-12-18
 
