@@ -247,8 +247,9 @@ async function createDefaultSecuritySession(input: SecurityScanSessionFactoryInp
 	cfgRetryModelFallback.override(scanSettings, false);
 	cfgRetryUsageAwareFallback.override(scanSettings, false);
 	cfgRetryFallbackChains.override(scanSettings, {});
-	// The scan policy is the only appended instruction, and the target's project config is repository content.
-	// Record overrides merge by key, so each configured instruction is blanked.
+	// The scan policy is the only text a scan appends: it replaces APPEND_SYSTEM.md, and no configured
+	// per-model instruction joins it, the user's own included. Record overrides merge by key, so each
+	// configured instruction is blanked.
 	const blankInstructions: Record<string, string> = {};
 	for (const pattern in cfgModelInstructions.get(scanSettings)) blankInstructions[pattern] = "";
 	cfgModelInstructions.override(scanSettings, blankInstructions);

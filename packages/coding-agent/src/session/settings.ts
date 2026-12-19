@@ -487,6 +487,48 @@ function isUserTemplatePath(templatePath: unknown): templatePath is string {
 	return templatePath.startsWith("~/") || templatePath.startsWith("~\\") || path.isAbsolute(templatePath);
 }
 
+/** What a setting keyed by model pattern accepts as an entry, and how its errors read. */
+interface ModelPatternRecordRule {
+	/** Setting id; opens the error. */
+	id: string;
+	/** Where text for every model belongs, named when a pattern is blank. */
+	everyModelFiles: string;
+	isValidEntry(entry: unknown): boolean;
+	/** Heads the list of patterns whose entry is invalid. */
+	invalidEntries: string;
+}
+
+/**
+ * A record keyed by model pattern, unchanged.
+ *
+ * @throws Error naming every blank model pattern and every pattern whose entry `rule` rejects.
+ */
+function validateModelPatternRecord(value: unknown, rule: ModelPatternRecordRule): Record<string, string> {
+	if (!isRecord(value)) return EMPTY_STRING_RECORD;
+	const blankPatterns: string[] = [];
+	const invalidPatterns: string[] = [];
+	for (const pattern in value) {
+		if (!pattern.trim()) blankPatterns.push(JSON.stringify(pattern));
+		else if (!rule.isValidEntry(value[pattern])) invalidPatterns.push(pattern);
+	}
+	const problems: string[] = [];
+	if (blankPatterns.length > 0) {
+		problems.push(
+			`model patterns must not be blank (use ${rule.everyModelFiles} for every model): ${blankPatterns.join(", ")}`,
+		);
+	}
+	if (invalidPatterns.length > 0) problems.push(`${rule.invalidEntries}: ${invalidPatterns.join(", ")}`);
+	if (problems.length > 0) throw new Error(`${rule.id} ${problems.join("; ")}`);
+	return value as Record<string, string>;
+}
+
+const SYSTEM_PROMPT_TEMPLATES_RULE: ModelPatternRecordRule = {
+	id: "systemPromptTemplates",
+	everyModelFiles: "SYSTEM.md or APPEND_SYSTEM.md",
+	isValidEntry: isUserTemplatePath,
+	invalidEntries: "template paths must be absolute or start with ~/",
+};
+
 /**
  * `systemPromptTemplates` entries, unchanged.
  *
@@ -494,24 +536,7 @@ function isUserTemplatePath(templatePath: unknown): templatePath is string {
  * and every pattern whose template path is not absolute or `~/`-relative.
  */
 export function validateSystemPromptTemplates(value: unknown): Record<string, string> {
-	if (!isRecord(value)) return EMPTY_STRING_RECORD;
-	const blankPatterns: string[] = [];
-	const invalidPaths: string[] = [];
-	for (const pattern in value) {
-		if (!pattern.trim()) blankPatterns.push(JSON.stringify(pattern));
-		else if (!isUserTemplatePath(value[pattern])) invalidPaths.push(pattern);
-	}
-	const problems: string[] = [];
-	if (blankPatterns.length > 0) {
-		problems.push(
-			`model patterns must not be blank (use SYSTEM.md or APPEND_SYSTEM.md for every model): ${blankPatterns.join(", ")}`,
-		);
-	}
-	if (invalidPaths.length > 0) {
-		problems.push(`template paths must be absolute or start with ~/: ${invalidPaths.join(", ")}`);
-	}
-	if (problems.length > 0) throw new Error(`systemPromptTemplates ${problems.join("; ")}`);
-	return value as Record<string, string>;
+	return validateModelPatternRecord(value, SYSTEM_PROMPT_TEMPLATES_RULE);
 }
 
 /**
@@ -531,6 +556,13 @@ export const systemPromptTemplatePatterns = cfgSystemPromptTemplates.map(templat
 	compileModelPatterns(templates, (templatePath: string) => templatePath),
 );
 
+const MODEL_INSTRUCTIONS_RULE: ModelPatternRecordRule = {
+	id: "modelInstructions",
+	everyModelFiles: "APPEND_SYSTEM.md",
+	isValidEntry: entry => typeof entry === "string",
+	invalidEntries: "instructions must be text",
+};
+
 /**
  * `modelInstructions` entries, unchanged.
  *
@@ -538,24 +570,7 @@ export const systemPromptTemplatePatterns = cfgSystemPromptTemplates.map(templat
  * pattern whose instruction is not text.
  */
 export function validateModelInstructions(value: unknown): Record<string, string> {
-	if (!isRecord(value)) return EMPTY_STRING_RECORD;
-	const blankPatterns: string[] = [];
-	const invalidInstructions: string[] = [];
-	for (const pattern in value) {
-		if (!pattern.trim()) blankPatterns.push(JSON.stringify(pattern));
-		else if (typeof value[pattern] !== "string") invalidInstructions.push(pattern);
-	}
-	const problems: string[] = [];
-	if (blankPatterns.length > 0) {
-		problems.push(
-			`model patterns must not be blank (use APPEND_SYSTEM.md for every model): ${blankPatterns.join(", ")}`,
-		);
-	}
-	if (invalidInstructions.length > 0) {
-		problems.push(`instructions must be text: ${invalidInstructions.join(", ")}`);
-	}
-	if (problems.length > 0) throw new Error(`modelInstructions ${problems.join("; ")}`);
-	return value as Record<string, string>;
+	return validateModelPatternRecord(value, MODEL_INSTRUCTIONS_RULE);
 }
 
 /**
