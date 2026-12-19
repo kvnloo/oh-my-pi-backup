@@ -10,9 +10,12 @@
 
 - In `always-ask-cached` mode, the `archive`, `commit`, `dsm`, and `ratchet` eval preludes now record approvals per target (for example one project's sessions, one session file, or one flow) instead of per tool. Targeted read-tier `archive` calls, `commit` `draft`, and `dsm` calls now prompt until you grant them.
 - `tools.restrictedFolders` now applies to the files and folders the `archive`, `commit`, `dsm`, `ratchet`, and `browser` eval preludes touch.
+- Extensions can register external eval language backends with `ExtensionAPI.registerEvalBackend()`. Backends receive an `EvalBackendHost` facade for tools, URLs, filesystem, eval state, output, lifecycle, and images, and the plugin settings helper `getPluginSettings` is now exported from the package root.
 
 ### Fixed
 
+- Writing to `local://` no longer fails with a containment error when a session's temp directory is reached through a symlink (e.g. macOS `/var`) and two writers start at once.
+- `tools.restrictedFolders` now also covers scripts loaded with a standalone `%load <path>` eval cell, including alternate spellings of the filename, whichever eval backend runs it.
 - `computer.run` now always requires `exec` approval, even with `read_only: true`, and `computer.call` chains reject callback markers
 - `read` now enforces approval tiers and `restrictedFolders` across delimited multi-path lists, suffix matches, and `skill://` symlinks
 - `edit` now refuses an apply_patch `*** Add File:` of a remote URL (such as `ssh://`) when the header is indented, ends in stray whitespace such as `\r`, or the patch is wrapped in a `<<EOF` heredoc
