@@ -182,6 +182,10 @@ export const eventDefs = {
 		maxAttempts: "number.integer",
 	},
 	TodoAutoClearEvent: { type: "'todo_auto_clear'" },
+	TodoUpdatedEvent: doc(
+		{ type: "'todo_updated'", phases: "TodoPhase[]" },
+		"The todo list was replaced outside the `todo` tool, e.g. by a `todo` call inside an eval cell. A direct `todo` call reports its list in its tool result instead.",
+	),
 	IrcMessageEvent: { type: "'irc_message'", message: "CustomMessage" },
 	NoticeEvent: { type: "'notice'", level: "NotifyType", message: "string", "source?": "string" },
 	ThinkingLevelChangedEvent: doc(
@@ -245,6 +249,7 @@ export const eventDefs = {
 			"TtsrTriggeredEvent",
 			"TodoReminderEvent",
 			"TodoAutoClearEvent",
+			"TodoUpdatedEvent",
 			"IrcMessageEvent",
 			"NoticeEvent",
 			"ThinkingLevelChangedEvent",
