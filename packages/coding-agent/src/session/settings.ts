@@ -531,6 +531,53 @@ export const systemPromptTemplatePatterns = cfgSystemPromptTemplates.map(templat
 	compileModelPatterns(templates, (templatePath: string) => templatePath),
 );
 
+/**
+ * `modelInstructions` entries, unchanged.
+ *
+ * @throws Error naming every blank model pattern (use APPEND_SYSTEM.md for all models) and every
+ * pattern whose instruction is not text.
+ */
+export function validateModelInstructions(value: unknown): Record<string, string> {
+	if (!isRecord(value)) return EMPTY_STRING_RECORD;
+	const blankPatterns: string[] = [];
+	const invalidInstructions: string[] = [];
+	for (const pattern in value) {
+		if (!pattern.trim()) blankPatterns.push(JSON.stringify(pattern));
+		else if (typeof value[pattern] !== "string") invalidInstructions.push(pattern);
+	}
+	const problems: string[] = [];
+	if (blankPatterns.length > 0) {
+		problems.push(
+			`model patterns must not be blank (use APPEND_SYSTEM.md for every model): ${blankPatterns.join(", ")}`,
+		);
+	}
+	if (invalidInstructions.length > 0) {
+		problems.push(`instructions must be text: ${invalidInstructions.join(", ")}`);
+	}
+	if (problems.length > 0) throw new Error(`modelInstructions ${problems.join("; ")}`);
+	return value as Record<string, string>;
+}
+
+/**
+ * Per-model instructions: model-selector substring (case-insensitive) → text appended to the system
+ * prompt like APPEND_SYSTEM.md. Config-file only.
+ */
+export const cfgModelInstructions = register({
+	id: "modelInstructions",
+	type: "record",
+	default: EMPTY_STRING_RECORD,
+	validate: validateModelInstructions,
+	normalize: validateModelInstructions,
+});
+
+/**
+ * {@link cfgModelInstructions} compiled for `matchModelPattern`. A blank instruction stays, so a
+ * longer pattern can exempt its models from a shorter one.
+ */
+export const modelInstructionPatterns = cfgModelInstructions.map(instructions =>
+	compileModelPatterns(instructions, (instruction: string) => instruction.trim()),
+);
+
 export const cfgIncludeWorkspaceTree = register({
 	id: "includeWorkspaceTree",
 	type: "boolean",

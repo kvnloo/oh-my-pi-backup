@@ -27,6 +27,7 @@ On Anthropic, the system cache breakpoint lands on the last block before the fir
 | `SYSTEM.md`                             | Discovered config file | Existing plain-text custom route. Used only when no explicit override is supplied.                                                 |
 | `--append-system-prompt <text-or-file>` | CLI                    | Adds plain text to the rendered prompt. Highest append precedence.                                                                 |
 | `APPEND_SYSTEM.md`                      | Discovered config file | Existing plain-text append route; used when the append flag is absent.                                                             |
+| `modelInstructions`                     | `config.yml` setting   | Per-model plain text, added after the append text above. See [Per-model instructions](#per-model-instructions).                    |
 | `systemPromptTemplates`                 | `config.yml` setting   | Per-model template file. Used only when no custom prompt above applies. See [Per-model templates](#per-model-templates). |
 
 **CLI precedence:** An explicit `--system-prompt` or `--system-prompt-template` flag wins over discovered `SYSTEM_TEMPLATE.md` and `SYSTEM.md`; an explicit `--append-system-prompt` wins over discovered `APPEND_SYSTEM.md`. The two custom-prompt flags are mutually exclusive, and supplying both fails clearly. An explicitly supplied empty `--system-prompt` literal still counts as explicit and suppresses custom-prompt discovery.
@@ -152,6 +153,22 @@ Create `APPEND_SYSTEM.md` without a `SYSTEM.md` or `SYSTEM_TEMPLATE.md`:
 Prefer Bun APIs over Node APIs in this project.
 When you change a public function, run `bun check` before yielding.
 ```
+
+### Per-model instructions
+
+`modelInstructions` in `config.yml` maps model-selector substrings to instruction text. The text is appended only while a matching model is active, so one model can get an instruction that would hurt another, without copying the whole prompt into a [per-model template](#per-model-templates):
+
+```yaml
+modelInstructions:
+  "qwen": |
+    Issue every independent tool call in one message.
+  "qwen3-coder": ""
+```
+
+- Keys match like `systemPromptTemplates` keys: case-insensitive substrings of the active `provider/model-id`, the longest matching key wins, and blank keys are rejected.
+- An empty instruction adds nothing, so a longer key can exempt its models from a shorter one: above, `qwen3-coder` models get no instruction.
+- The text is plain text placed after `APPEND_SYSTEM.md` or `--append-system-prompt` text, whichever prompt template applies. Unlike those two, it also reaches task subagents running a matching model.
+- The prompt re-renders when the matching instruction changes: on `/model` and role switches, retry-fallback hops, and mid-session edits to `modelInstructions`.
 
 ### Supply a custom base prompt
 
@@ -287,6 +304,7 @@ The CLI flags and files do **not** set `systemPrompt`: they select the plain/tem
 | Goal                                                                       | Use                                                                                                                    |
 | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Add instructions while keeping the complete default prompt                 | `APPEND_SYSTEM.md` or `--append-system-prompt`                                                                         |
+| Add instructions for specific models only                                  | `modelInstructions` setting                                                                                            |
 | Replace the default instruction block with plain text                      | `SYSTEM.md` or `--system-prompt`                                                                                       |
 | Replace the default instruction block with a template                      | `SYSTEM_TEMPLATE.md` or `--system-prompt-template <path>`                                                              |
 | Replace the default instruction block for specific models                  | `systemPromptTemplates` setting, starting from a copy of [`system-prompt.md`](https://github.com/can1357/oh-my-pi/blob/main/packages/coding-agent/src/prompts/system/system-prompt.md) |

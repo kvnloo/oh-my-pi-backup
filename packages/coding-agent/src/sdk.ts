@@ -427,6 +427,7 @@ import { normalizeProviderContextImagesForModel } from "./utils/image-loading";
 import { ImageDescriptions, shouldDescribeImagesForTextModel } from "./utils/image-vision-fallback";
 import { formatLocalCalendarDate } from "./utils/local-date";
 import { persistSessionMediaFile } from "./utils/media-file";
+import { matchModelPattern } from "./utils/model-patterns";
 import { normalizePromptPath } from "./utils/prompt-path";
 import { buildNamedToolChoice } from "./utils/tool-choice";
 import { VibeSessionRegistry } from "./vibe/runtime";
@@ -476,6 +477,7 @@ import {
 	cfgThinkingBudgets,
 	cfgTiers,
 	configuredCacheRetention,
+	modelInstructionPatterns,
 	systemPromptTemplatePatterns,
 } from "./session/settings";
 import { cfgInterruptMode } from "./modes/settings";
@@ -5076,7 +5078,15 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 								: undefined,
 					])
 				: [];
-			const appendPrompt = composeAppendPrompt(appendParts, fileAppend ?? options.appendSystemPrompt);
+			// `modelInstructions` text is user text for the active model: it follows the every-model append.
+			const userAppend = fileAppend ?? options.appendSystemPrompt;
+			const modelInstruction = matchModelPattern(modelInstructionPatterns.get(settings), getActiveModelString());
+			const appendPrompt = composeAppendPrompt(
+				appendParts,
+				modelInstruction && userAppend?.trim()
+					? `${userAppend}\n\n${modelInstruction}`
+					: modelInstruction || userAppend,
+			);
 			// Owned/in-band tool dialects (non-native) require the full functions-
 			// namespace catalog; native tool calling lets the compact name list suffice.
 			const nativeTools =

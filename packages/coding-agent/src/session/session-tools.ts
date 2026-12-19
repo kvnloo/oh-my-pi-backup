@@ -115,6 +115,7 @@ import {
 	cfgIncludeModelInPrompt,
 	cfgInlineToolDescriptors,
 	cfgSkillful,
+	modelInstructionPatterns,
 	systemPromptTemplatePatterns,
 } from "./settings";
 import { shouldInlineToolDescriptors } from "../config/inline-tool-descriptors-mode";
@@ -1193,7 +1194,8 @@ export class SessionTools {
 		const template = matchModelPattern(systemPromptTemplatePatterns.get(settings), id) ?? "";
 		const shown = cfgIncludeModelInPrompt.get(settings) ? id : "";
 		const inline = shouldInlineToolDescriptors(cfgInlineToolDescriptors.get(settings), model.id);
-		return `${shown}|${resolveDelegationBias(model)}|${inline}|${template}`;
+		const instruction = matchModelPattern(modelInstructionPatterns.get(settings), id) ?? "";
+		return `${shown}|${resolveDelegationBias(model)}|${inline}|${template}|${instruction}`;
 	}
 
 	/** The bounded mounted-MCP projection the route guidance renders: labels, command names, omission flag. */
