@@ -41,7 +41,12 @@ import {
 import { createSecurityPublicationTool } from "./publication";
 import { SecurityStore, writeSecurityBundleToDirectory } from "./store";
 
-import { cfgRetryFallbackChains, cfgRetryModelFallback, cfgRetryUsageAwareFallback } from "../session/settings";
+import {
+	cfgModelInstructions,
+	cfgRetryFallbackChains,
+	cfgRetryModelFallback,
+	cfgRetryUsageAwareFallback,
+} from "../session/settings";
 import { cfgSecurityEnabled } from "../tools/settings";
 import { cfgTaskAgentModelOverrides, cfgTaskAgentPrewalk } from "../task/settings";
 
@@ -242,6 +247,11 @@ async function createDefaultSecuritySession(input: SecurityScanSessionFactoryInp
 	cfgRetryModelFallback.override(scanSettings, false);
 	cfgRetryUsageAwareFallback.override(scanSettings, false);
 	cfgRetryFallbackChains.override(scanSettings, {});
+	// The scan policy is the only appended instruction, and the target's project config is repository content.
+	// Record overrides merge by key, so each configured instruction is blanked.
+	const blankInstructions: Record<string, string> = {};
+	for (const pattern in cfgModelInstructions.get(scanSettings)) blankInstructions[pattern] = "";
+	cfgModelInstructions.override(scanSettings, blankInstructions);
 	cfgTaskAgentModelOverrides.override(scanSettings, {
 		...cfgTaskAgentModelOverrides.get(scanSettings),
 		"security-reviewer": modelSelector,

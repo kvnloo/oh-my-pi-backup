@@ -22,7 +22,7 @@ import {
 import { reset as resetCapabilities } from "../capability";
 import type { EffectiveExtensionRoots } from "../capability/types";
 import type { ModelRegistry } from "../config/model-registry";
-import { formatModelString } from "../config/model-resolver";
+import { formatModelString, formatModelStringWithRouting } from "../config/model-resolver";
 import { cfgJudgmentAttemptTimeoutMs } from "../config/model-settings";
 import type { Settings } from "../config/settings";
 import type { CustomTool, CustomToolContext } from "../extensibility/custom-tools/types";
@@ -1194,8 +1194,13 @@ export class SessionTools {
 		const template = matchModelPattern(systemPromptTemplatePatterns.get(settings), id) ?? "";
 		const shown = cfgIncludeModelInPrompt.get(settings) ? id : "";
 		const inline = shouldInlineToolDescriptors(cfgInlineToolDescriptors.get(settings), model.id);
-		const instruction = matchModelPattern(modelInstructionPatterns.get(settings), id) ?? "";
-		return `${shown}|${resolveDelegationBias(model)}|${inline}|${template}|${instruction}`;
+		// The prompt build matches instructions against the routed selector. The instruction is quoted
+		// because a template path may hold the separator.
+		const instruction = matchModelPattern(
+			modelInstructionPatterns.get(settings),
+			formatModelStringWithRouting(model),
+		);
+		return `${shown}|${resolveDelegationBias(model)}|${inline}|${template}|${JSON.stringify(instruction ?? "")}`;
 	}
 
 	/** The bounded mounted-MCP projection the route guidance renders: labels, command names, omission flag. */

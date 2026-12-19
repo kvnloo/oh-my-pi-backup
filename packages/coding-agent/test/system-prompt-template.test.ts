@@ -321,11 +321,11 @@ describe("per-model system prompt template", () => {
 	});
 });
 
-describe("systemPromptTemplates config validation", () => {
-	async function loadConfig(systemPromptTemplates: Record<string, unknown>): Promise<Settings> {
+describe("per-model prompt config validation", () => {
+	async function loadConfig(config: Record<string, Record<string, unknown>>): Promise<Settings> {
 		using tempDir = TempDir.createSync("omp-system-prompt-templates-config-");
 		const agentDir = tempDir.join("agent");
-		await Bun.write(path.join(agentDir, "config.yml"), YAML.stringify({ systemPromptTemplates }));
+		await Bun.write(path.join(agentDir, "config.yml"), YAML.stringify(config));
 		const state = beginSettingsTest();
 		try {
 			return await Settings.init({ cwd: tempDir.join("project"), agentDir });
@@ -337,7 +337,9 @@ describe("systemPromptTemplates config validation", () => {
 
 	it("rejects a config.yml naming blank keys and non-absolute paths, and accepts valid entries", async () => {
 		const valid = { claude: "~/x.md", "openrouter/gpt": "/tmp/x.md" };
-		const loading = loadConfig({ "": "/tmp/blank.md", glm: "prompts/x.md", qwen: null, ...valid });
+		const loading = loadConfig({
+			systemPromptTemplates: { "": "/tmp/blank.md", glm: "prompts/x.md", qwen: null, ...valid },
+		});
 		await expect(loading).rejects.toThrow(
 			'model patterns must not be blank (use SYSTEM.md or APPEND_SYSTEM.md for every model): ""',
 		);
@@ -346,6 +348,16 @@ describe("systemPromptTemplates config validation", () => {
 		expect(message).not.toContain("claude");
 		expect(message).not.toContain("openrouter/gpt");
 
-		expect(cfgSystemPromptTemplates.get(await loadConfig(valid))).toEqual(valid);
+		expect(cfgSystemPromptTemplates.get(await loadConfig({ systemPromptTemplates: valid }))).toEqual(valid);
+	});
+
+	it("rejects a config.yml whose modelInstructions name a blank key or an instruction that is not text", async () => {
+		const message = await loadConfig({ modelInstructions: { "": "x", qwen: 3, glm: "ok" } }).then(
+			() => "loaded",
+			(error: Error) => error.message,
+		);
+		expect(message).toContain('must not be blank (use APPEND_SYSTEM.md for every model): ""');
+		expect(message).toContain("must be text: qwen");
+		expect(message).not.toContain("glm");
 	});
 });

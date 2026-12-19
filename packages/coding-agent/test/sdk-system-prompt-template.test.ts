@@ -6,7 +6,7 @@ import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { CreateAgentSessionOptions } from "@oh-my-pi/pi-coding-agent/sdk";
 import { buildSessionContextView } from "@oh-my-pi/pi-coding-agent/session/context-view";
-import { cfgSystemPromptTemplates, validateModelInstructions } from "@oh-my-pi/pi-coding-agent/session/settings";
+import { cfgSystemPromptTemplates } from "@oh-my-pi/pi-coding-agent/session/settings";
 import { CONFIG_DIR_NAME, getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils";
 import { LeanSessionKit } from "./helpers/sdk-lean-session";
 
@@ -234,7 +234,7 @@ describe("SDK per-model instructions", () => {
 	it("follows the every-model append, on the matching model only, across model switches", async () => {
 		// As in the template switch test, nothing but the instruction differs between the two models' prompt keys.
 		expect(resolveDelegationBias(full)).toBe(resolveDelegationBias(mini));
-		await Bun.write(kit.dir.join("global-agent", "APPEND_SYSTEM.md"), "EVERY MODEL APPEND");
+		await Bun.write(kit.dir.join("global-agent", "APPEND_SYSTEM.md"), "EVERY MODEL APPEND\n");
 		const session = await start({
 			promptFiles: {},
 			model: mini,
@@ -252,11 +252,5 @@ describe("SDK per-model instructions", () => {
 	it("reaches a task subagent running the matching model", async () => {
 		const session = await start({ model: full, taskDepth: 1, settings: Settings.isolated({ modelInstructions }) });
 		expect(session.agent.state.systemPrompt.join("\n")).toContain("FOUR-O INSTRUCTION");
-	});
-
-	it("rejects blank model patterns and instructions that are not text", () => {
-		expect(() => validateModelInstructions({ "": "x", qwen: 3, glm: "ok" })).toThrow(
-			'modelInstructions model patterns must not be blank (use APPEND_SYSTEM.md for every model): ""; instructions must be text: qwen',
-		);
 	});
 });

@@ -167,8 +167,8 @@ modelInstructions:
 
 - Keys match like `systemPromptTemplates` keys: case-insensitive substrings of the active `provider/model-id`, the longest matching key wins, and blank keys are rejected.
 - An empty instruction adds nothing, so a longer key can exempt its models from a shorter one: above, `qwen3-coder` models get no instruction.
-- The text is plain text placed after `APPEND_SYSTEM.md` or `--append-system-prompt` text, whichever prompt template applies. Unlike those two, it also reaches task subagents running a matching model.
-- The prompt re-renders when the matching instruction changes: on `/model` and role switches, retry-fallback hops, and mid-session edits to `modelInstructions`.
+- The text is plain text placed after `APPEND_SYSTEM.md` or `--append-system-prompt` text, whichever prompt template applies. Unlike those two, it also reaches task subagents running a matching model. Security scans do not receive it.
+- The instruction follows the active model: a `/model` or role switch and a retry-fallback hop add or remove it. An edit to `modelInstructions` lands like other prompt edits (see [Applying edits mid-session](#applying-edits-mid-session)).
 
 ### Supply a custom base prompt
 

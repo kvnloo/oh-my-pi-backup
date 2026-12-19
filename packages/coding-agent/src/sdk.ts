@@ -5079,14 +5079,13 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					])
 				: [];
 			// `modelInstructions` text is user text for the active model: it follows the every-model append.
-			const userAppend = fileAppend ?? options.appendSystemPrompt;
+			let userAppend = fileAppend ?? options.appendSystemPrompt;
 			const modelInstruction = matchModelPattern(modelInstructionPatterns.get(settings), getActiveModelString());
-			const appendPrompt = composeAppendPrompt(
-				appendParts,
-				modelInstruction && userAppend?.trim()
-					? `${userAppend}\n\n${modelInstruction}`
-					: modelInstruction || userAppend,
-			);
+			if (modelInstruction) {
+				const everyModelAppend = userAppend?.trimEnd();
+				userAppend = everyModelAppend ? `${everyModelAppend}\n\n${modelInstruction}` : modelInstruction;
+			}
+			const appendPrompt = composeAppendPrompt(appendParts, userAppend);
 			// Owned/in-band tool dialects (non-native) require the full functions-
 			// namespace catalog; native tool calling lets the compact name list suffice.
 			const nativeTools =

@@ -181,6 +181,26 @@ describe("native security coordinator", () => {
 		expect(reopened.getSessionId()).toBeTruthy();
 	});
 
+	test("keeps configured per-model instructions out of the scan prompt", async () => {
+		settings = Settings.isolated({
+			"security.enabled": true,
+			"compaction.enabled": false,
+			modelInstructions: { "security-mock": "PER-MODEL INSTRUCTION" },
+		});
+		let scanPrompt = "";
+		const mock = mockModel([], context => {
+			scanPrompt = context.systemPrompt?.join("\n") ?? "";
+			const published = context.messages.some(
+				message => message.role === "toolResult" && message.toolName === "security_publish",
+			);
+			return { content: [published ? "Security publication completed." : publishCall] };
+		});
+		const { terminal } = await runScan(coordinator(mock.model, {}, MAIN), mock);
+		expect(terminal).toMatchObject({ phase: "completed", findingCount: 1 });
+		expect(scanPrompt).toContain("Coordinate an OMP-native software-security scan.");
+		expect(scanPrompt).not.toContain("PER-MODEL INSTRUCTION");
+	});
+
 	test("keeps background reviewers in the caller's main Agent Hub and waits for their results", async () => {
 		const caller = { sessionId: "nested-session", rootSessionId: MAIN.sessionId, agentId: "NestedCaller" };
 		const registry = AgentRegistry.global();
