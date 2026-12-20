@@ -5,6 +5,12 @@
 ### Added
 
 - `OMP_DISABLE_FILE_TRACKING` (alias `PI_DISABLE_FILE_TRACKING`) opts a spawned command's process tree out of the bash tool's Linux file-change tracking (`seccomp_unotify`), so processes meant to outlive the session (multiplexer servers, editor daemons) are not left holding a filter whose listener is gone — tracked calls in them would fail with `ENOSYS` after the session exits ([#23191](https://github.com/can1357/oh-my-pi/issues/23191)).
+## [19.8.5] - 2026-12-20
+
+### Fixed
+
+- Fixed `renderHtml` and `Reader` crashing or dropping text when emphasis tags are nested around a symbol, such as `Core<i><b>™</b></i> i9` ([#23479](https://github.com/can1357/oh-my-pi/issues/23479)).
+
 ## [19.8.3] - 2026-12-19
 
 ### Fixed
