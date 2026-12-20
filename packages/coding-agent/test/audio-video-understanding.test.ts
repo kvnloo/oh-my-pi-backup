@@ -38,6 +38,14 @@ const astraModel: Model<"openai-responses"> = buildModel({
 	maxTokens: 128_000,
 } as ModelSpec<"openai-responses">);
 
+const codexModel = buildModel({
+	...astraModel,
+	api: "openai-codex-responses",
+	provider: "openai-codex",
+	baseUrl: "https://chatgpt.com/backend-api",
+	compat: undefined,
+});
+
 const nonMediaModel: Model<"openai-responses"> = buildModel({
 	id: "gpt-6.2-astra",
 	name: "GPT-6.2 Astra",
@@ -328,18 +336,7 @@ describeMedia("client-side video_read and native audio understanding", () => {
 	});
 
 	test("reads the same video interval as a grid and audible samples on Codex", async () => {
-		const codex = buildModel({
-			...astraModel,
-			api: "openai-codex-responses",
-			provider: "openai-codex",
-			baseUrl: "https://chatgpt.com/backend-api",
-			compat: undefined,
-		});
-		const tool = new ReadTool(toolSession(tmpDir, { getActiveModel: () => codex }));
-		const preview = await tool.execute("preview", { path: avVideoPath });
-		expect(preview.content.some(b => b.type === "audio")).toBe(false);
-		expect(resultText(preview)).toContain(":0s-");
-
+		const tool = new ReadTool(toolSession(tmpDir, { getActiveModel: () => codexModel }));
 		// The last second is entirely blue. A whole-file grid would start with red tiles.
 		const clip = await tool.execute("clip", { path: `${avVideoPath}:3s-6s` });
 		const grid = clip.content.find(b => b.type === "image");
@@ -359,12 +356,20 @@ describeMedia("client-side video_read and native audio understanding", () => {
 		expect(pcm.length / (24_000 * 2)).toBeCloseTo(1, 1);
 		expect(new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2).some(sample => sample > 1000)).toBe(true);
 
+		await expect(tool.execute("past", { path: `${avVideoPath}:5s-7s` })).rejects.toThrow(/duration|outside/);
+	});
+
+	test("keeps bare previews, individual frames and silent video ranges free of audio blocks", async () => {
+		const tool = new ReadTool(toolSession(tmpDir, { getActiveModel: () => codexModel }));
+		const preview = await tool.execute("preview", { path: avVideoPath });
+		expect(preview.content.some(b => b.type === "audio")).toBe(false);
+		expect(resultText(preview)).toContain(":0s-");
+
 		for (const target of [`${avVideoPath}:1s`, `${silentVideoPath}:0s-1s`]) {
 			const result = await tool.execute("visual", { path: target });
 			expect(result.content.some(b => b.type === "image")).toBe(true);
 			expect(result.content.some(b => b.type === "audio")).toBe(false);
 		}
-		await expect(tool.execute("past", { path: `${avVideoPath}:5s-7s` })).rejects.toThrow(/duration|outside/);
 	});
 
 	test("samples a video range without sending sound to an image-only model", async () => {
