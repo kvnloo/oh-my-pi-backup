@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Use `isOfficialOpenAIEndpoint` to distinguish official OpenAI endpoints from relays ([#15783](https://github.com/can1357/oh-my-pi/pull/15783) by [@mvid](https://github.com/mvid)).
+
 ## [19.8.6] - 2026-12-20
 
 ### Fixed
