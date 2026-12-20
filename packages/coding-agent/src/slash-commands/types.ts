@@ -107,7 +107,14 @@ export interface SlashCommandRuntime {
 	notifyConfigChanged?: (options?: { handledBySessionEvent?: boolean }) => Promise<void> | void;
 	/** Enter or leave the host's plan mode; absent where the host has no plan mode. */
 	setPlanMode?: (enabled: boolean) => Promise<void>;
+	/** Run `/goal` with its raw arguments; absent where the host has no goal controller. Refusals throw. */
+	runGoalCommand?: (args: string) => Promise<GoalCommandResult>;
+	/** Start the `/guided-goal` interview; absent where the host has no goal controller. Resolves to the kickoff prompt. */
+	startGuidedGoal?: (initial: string) => Promise<string>;
 }
+
+/** Outcome of `/goal` in a host with a goal controller: a status line and/or the prompt that starts the goal's first turn. */
+export type GoalCommandResult = { message?: string; prompt?: string };
 
 /**
  * Runtime for TUI-only handlers (`handleTui`). The TUI dispatcher synthesizes a

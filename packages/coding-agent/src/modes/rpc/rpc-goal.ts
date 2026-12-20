@@ -10,9 +10,18 @@
  */
 import type { Goal } from "../../tools/details/goal";
 import { logger } from "@oh-my-pi/pi-utils";
+import { renderGuidedGoalInterview } from "../../goals/guided-interview";
 import { cfgGoalContinuationModes, cfgGoalEnabled } from "../../goals/settings";
 import { type GoalModeState, goalContinuationActivity, goalFromModeData } from "../../goals/state";
+import {
+	formatGoalDetails,
+	GOAL_ALREADY_ACTIVE,
+	GOAL_RESUME_FIRST,
+	parseGoalBudget,
+	parseGoalSubcommand,
+} from "../../goals/subcommand";
 import type { AgentSession, AgentSessionEvent } from "../../session/agent-session";
+import type { GoalCommandResult } from "../../slash-commands/types";
 
 /** `goal.continuationModes` value that enables automatic continuation for RPC hosts. */
 export const RPC_GOAL_CONTINUATION_MODE = "rpc";
@@ -215,19 +224,151 @@ export class RpcGoalController {
 			case "resume":
 				return await this.#resume();
 			case "pause":
-				await this.#session.goalRuntime.pauseGoal();
-				await this.#exit();
+				await this.#pause();
 				return this.#state;
 			case "drop":
-				// The runtime's `goal_updated(dropped)` queues the exit.
-				await this.#session.goalRuntime.dropGoal();
-				await this.#exitTask;
+				await this.#drop();
 				return this.#state;
 			default: {
 				const op: never = command.op;
 				throw new Error(`Unknown goal op: ${String(op)}`);
 			}
 		}
+	}
+
+	/**
+	 * Run `/goal` text from the host: create, replace, show, pause, resume, drop or re-budget the goal.
+	 * Creating or replacing returns the objective as the prompt of the goal's first turn, so the host
+	 * submits it once and the continuation driver takes over from that turn's end.
+	 * @param args raw text after `/goal`
+	 * @param options `queued`: the host prompt can queue behind a running turn (it has a streamingBehavior)
+	 * @returns a status line and/or the first turn's prompt; refusals throw
+	 */
+	async runCommand(args: string, options?: { queued?: boolean }): Promise<GoalCommandResult> {
+		await this.settled();
+		this.#assertCanEnter();
+		const { sub, rest } = parseGoalSubcommand(args);
+		const current = this.#session.getGoalModeState();
+		const active = current?.enabled === true;
+		const paused = !active && current?.goal.status === "paused";
+		switch (sub) {
+			case undefined:
+				if (!rest) {
+					if (current) return { message: formatGoalDetails(current) };
+					throw new Error(
+						"Usage: /goal <objective> | set <objective> | show | pause | resume | drop | budget <N|off>",
+					);
+				}
+				if (active) throw new Error(GOAL_ALREADY_ACTIVE);
+				if (paused) throw new Error(GOAL_RESUME_FIRST);
+				this.#assertCanSubmit(options);
+				return await this.#startFromCommand(rest);
+			case "set":
+				if (!rest) throw new Error("Usage: /goal set <objective>");
+				if (paused) throw new Error(GOAL_RESUME_FIRST);
+				this.#assertCanSubmit(options);
+				if (!active) return await this.#startFromCommand(rest);
+				return await this.#replace(rest);
+			case "show":
+				return { message: current ? formatGoalDetails(current) : "No goal set." };
+			case "pause":
+				if (!active) throw new Error("No active goal to pause.");
+				await this.#pause();
+				return { message: "Goal paused." };
+			case "resume":
+				if (!paused) throw new Error("No paused goal to resume.");
+				await this.#resume();
+				return { message: "Goal mode resumed." };
+			case "drop":
+				if (!current) throw new Error("No goal to drop.");
+				await this.#drop();
+				return { message: "Goal dropped." };
+			case "budget":
+				return await this.#budget(current, rest);
+			default: {
+				const unknown: never = sub;
+				throw new Error(`Unknown goal subcommand: ${String(unknown)}`);
+			}
+		}
+	}
+
+	/**
+	 * Prepare the `/guided-goal` interview: expose the goal tool so the agent can end it with
+	 * `goal create`. Exit or reconcile removes the tool again when goal mode added it.
+	 * @param initial the user's rough objective, possibly empty
+	 * @param options `queued`: the host prompt can queue behind a running turn (it has a streamingBehavior)
+	 * @returns the interview kickoff prompt for the host to submit
+	 */
+	async startGuided(initial: string, options?: { queued?: boolean }): Promise<string> {
+		await this.settled();
+		this.#assertCanEnter();
+		const current = this.#session.getGoalModeState();
+		if (current?.enabled) throw new Error(GOAL_ALREADY_ACTIVE);
+		if (current?.goal.status === "paused") throw new Error(GOAL_RESUME_FIRST);
+		this.#assertCanSubmit(options);
+
+		// A mode switch: the kickoff request must declare the tool even while the prompt cache is warm.
+		const enabledTools = this.#session.getEnabledToolNames();
+		if (!enabledTools.includes("goal")) {
+			this.#goalToolAddedByMode = true;
+			await this.#session.setActiveToolsByName([...enabledTools, "goal"], { modeSwitch: true });
+		}
+		return renderGuidedGoalInterview(initial);
+	}
+
+	/**
+	 * Refuse, before any goal change, a command whose prompt the session would reject: a busy
+	 * session refuses a prompt that has no streamingBehavior to queue it behind the running turn.
+	 * @param options `queued`: the host prompt carries a streamingBehavior
+	 */
+	#assertCanSubmit(options: { queued?: boolean } | undefined): void {
+		if (this.#session.isStreaming && !options?.queued) {
+			throw new Error("The agent is busy. Send the command with a streamingBehavior, or wait for the turn to end.");
+		}
+	}
+
+	/** Create a goal whose first turn the host submits; no continuation is scheduled ahead of it. */
+	async #startFromCommand(objective: string): Promise<GoalCommandResult> {
+		await this.#enter(() => this.#session.goalRuntime.createGoal({ objective }), { scheduleContinuation: false });
+		return { prompt: objective };
+	}
+
+	/** Replace the active goal; a running turn learns the new objective by steer. */
+	async #replace(objective: string): Promise<GoalCommandResult> {
+		const state = await this.#session.goalRuntime.replaceGoal({ objective });
+		this.#session.setGoalModeState(state);
+		this.#resetContinuation();
+		if (this.#session.isStreaming) await this.#session.sendGoalModeContext({ deliverAs: "steer" });
+		return { prompt: objective };
+	}
+
+	/** Change the active goal's token budget; a raised budget may reactivate a budget-limited goal. */
+	async #budget(current: GoalModeState | undefined, raw: string): Promise<GoalCommandResult> {
+		if (!current?.enabled) {
+			throw new Error(
+				current?.goal.status === "paused" ? "Resume the goal before adjusting the budget." : "No active goal.",
+			);
+		}
+		if (current.goal.status === "complete") throw new Error("Goal is already complete.");
+		if (!raw) throw new Error("Usage: /goal budget <N|off>");
+		const budget = parseGoalBudget(raw);
+		if (typeof budget === "object") throw new Error(budget.error);
+		await this.#session.goalRuntime.onBudgetMutated(budget);
+		this.#resetContinuation();
+		this.#scheduleContinuation();
+		return { message: budget === undefined ? "Goal budget cleared." : `Goal budget set to ${budget}.` };
+	}
+
+	/** Pause the goal and give back the goal tool if goal mode added it. */
+	async #pause(): Promise<void> {
+		await this.#session.goalRuntime.pauseGoal();
+		await this.#exit();
+	}
+
+	/** Drop the goal; the runtime's `goal_updated(dropped)` queues the exit, awaited here. */
+	async #drop(): Promise<void> {
+		await this.#session.goalRuntime.dropGoal();
+		await this.#exitTask;
 	}
 
 	#assertCanEnter(): void {
@@ -268,7 +409,7 @@ export class RpcGoalController {
 		return this.#state;
 	}
 
-	async #enter(start: () => Promise<GoalModeState>): Promise<void> {
+	async #enter(start: () => Promise<GoalModeState>, options?: { scheduleContinuation?: boolean }): Promise<void> {
 		// Only a `goal` the controller added belongs to goal mode. A `goal` the host
 		// enabled beforehand stays enabled when the goal ends.
 		const enabledTools = this.#session.getEnabledToolNames();
@@ -283,7 +424,7 @@ export class RpcGoalController {
 			await this.#session.sendGoalModeContext({ deliverAs: "steer" });
 			return;
 		}
-		this.#scheduleContinuation();
+		if (options?.scheduleContinuation !== false) this.#scheduleContinuation();
 	}
 
 	/** Undo only goal mode's own tool change, preserving the live roster. Idempotent. */

@@ -2341,6 +2341,11 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 						signal: builtinAbort.signal,
 						// `--no-ui` hosts show no dialogs, so they cannot approve a plan.
 						setPlanMode: options.headless ? undefined : enabled => planController.setEnabled(enabled),
+						// Only a prompt sent with a streamingBehavior can be queued behind a running turn.
+						runGoalCommand: args =>
+							goalController.runCommand(args, { queued: command.streamingBehavior !== undefined }),
+						startGuidedGoal: initial =>
+							goalController.startGuided(initial, { queued: command.streamingBehavior !== undefined }),
 						runCommandInBackground: task => {
 							backgroundedBuiltin = true;
 							shutdownCoordinator.track(task().finally(() => builtinCommandAborts.delete(builtinAbort)));
