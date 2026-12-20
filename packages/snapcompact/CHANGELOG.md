@@ -5,6 +5,11 @@
 ### Added
 
 - Added `archiveFormatStalenessNote()`: a render-layer note for archives written by a different omp version, attached beside a resumed session's archive blocks so archived tool calls recorded verbatim by the older version are flagged when tool defaults changed (#23295).
+## [19.8.6] - 2026-12-20
+
+### Changed
+
+- `providerFrameBudget()` now caps a compaction archive at half the provider's image budget (at least one frame), leaving the other half for live images, so new screenshots no longer push archive frames out one at a time and re-cache the conversation.
 
 ## [19.5.1] - 2026-12-11
 
