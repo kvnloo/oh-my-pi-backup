@@ -6,6 +6,7 @@ import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { RpcClient } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
 import {
 	RpcLoopController,
+	type RpcLoopResetOutcome,
 	type RpcLoopSend,
 	type RpcLoopSession,
 	type RpcLoopState,
@@ -366,6 +367,43 @@ describe("RPC /loop", () => {
 		expect((await rpc.getState()).loop?.state).toBe("waiting");
 	}, 30_000);
 
+	test("a host prompt admitted while a reset prepares runs to its end; the reset follows it", async () => {
+		const { rpc, changes } = await start({ script: "idle", loopMode: "reset" });
+		const aborted: string[] = [];
+		rpc.onSessionEvent(event => {
+			if (event.type !== "message_end" || event.message.role !== "assistant") return;
+			if (event.message.stopReason === "aborted") aborted.push(event.message.stopReason);
+		});
+		const switchHeld = Promise.withResolvers<void>();
+		rpc.onSessionEvent(event => {
+			if (event.type === "thinking_level_changed") switchHeld.resolve();
+		});
+		await rpc.promptAndWait("/goaltest-hold-before-switch");
+
+		// The loop's reset reaches session_before_switch and is held there.
+		const ended = Promise.withResolvers<void>();
+		rpc.onLoopUpdated(loop => {
+			if (loop === null) ended.resolve();
+		});
+		await rpc.prompt("/loop 1 go");
+		await withTimeout(switchHeld.promise, 15_000, "The reset never reached session_before_switch");
+
+		// A host prompt is admitted in that window, and its turn is still running when the switch resumes.
+		await rpc.prompt("goaltest stall me");
+		await eventually(async () => (await rpc.getState()).isStreaming, "The host turn streaming");
+		await rpc.promptAndWait("/goaltest-release-before-switch");
+		await Bun.sleep(100);
+		expect(changes).toEqual([]);
+
+		// The host turn ends normally; only then does the reset happen and the loop send its prompt.
+		await rpc.promptAndWait("/goaltest-release-hook");
+		await withTimeout(ended.promise, 15_000, "The loop never ended");
+		await untilSettled(rpc, "Last turn", async () => {});
+		expect(aborted).toEqual([]);
+		expect(changes).toHaveLength(1);
+		expect(await userTexts(rpc)).toEqual(["go"]);
+	}, 30_000);
+
 	test("a /loop with bad arguments is refused locally", async () => {
 		const { rpc } = await start({ script: "idle" });
 		await rpc.promptAndWait("/loop 0");
@@ -412,7 +450,7 @@ describe("RpcLoopController", () => {
 		mode: "prompt" | "compact" | "reset";
 		waitForIdle?: (fake: FakeLoop) => void;
 		compact?: (fake: FakeLoop) => void;
-		resetSession?: (fake: FakeLoop, sessionId: string) => Promise<boolean>;
+		resetSession?: (fake: FakeLoop, sessionId: string) => Promise<RpcLoopResetOutcome>;
 		prepare?: (fake: FakeLoop, prompt: string) => Promise<RpcLoopSend>;
 	}): Promise<FakeLoop> {
 		const settings = await Settings.init({ inMemory: true, cwd: os.tmpdir() });
@@ -458,7 +496,7 @@ describe("RpcLoopController", () => {
 			onIterationDropped: () => {
 				state.drops++;
 			},
-			resetSession: sessionId => options.resetSession?.(fake, sessionId) ?? Promise.resolve(false),
+			resetSession: sessionId => options.resetSession?.(fake, sessionId) ?? Promise.resolve("cancelled"),
 			prepare: async prompt => (options.prepare ? options.prepare(fake, prompt) : fake.send(prompt)),
 		});
 		const fake: FakeLoop = {
@@ -586,7 +624,7 @@ describe("RpcLoopController", () => {
 			mode: "reset",
 			resetSession: async () => {
 				resets++;
-				return false;
+				return "cancelled";
 			},
 		});
 		// The check right before the reset reads "idle"; /loop off lands before the loop resumes from it.
@@ -643,7 +681,7 @@ describe("RpcLoopController", () => {
 				// Another session change commits while the reset runs.
 				fake.state.sessionId = "foreign";
 				fake.controller.checkSession();
-				return true;
+				return "reset";
 			},
 		});
 		await begin("3 go", "go");

@@ -40,6 +40,9 @@ import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manage
 // While the open session file is named `goaltest-prompt-fails*.jsonl`, the system prompt rebuild throws.
 // /skill:goaltest: a skill whose prompt is "goaltest skill body".
 // /goaltest-drop-key, /goaltest-restore-key: remove and restore the anthropic key, so prompts fail their preflight.
+// /goaltest-hold-before-switch: the next session_before_switch hook changes the thinking level (a session event sent
+// while the hook runs), then holds the switch until /goaltest-release-before-switch.
+// A prompt containing "goaltest stall me" stalls its model call until /goaltest-release-hook.
 // /goaltest-hook-turn: the next session_switch or session_branch hook changes the thinking level (a session event sent
 // while the hook runs) and starts a turn with a triggerTurn message; that turn's model call stalls until
 // /goaltest-release-hook.
@@ -65,6 +68,8 @@ const slowTurnStalled = Promise.withResolvers<void>();
 let hookTurnArmed = false;
 let hookStallPending = false;
 const hookRelease = Promise.withResolvers<void>();
+let beforeSwitchArmed = false;
+const beforeSwitchRelease = Promise.withResolvers<void>();
 const skillPath = path.join(cwd, "goaltest-skill", "SKILL.md");
 await Bun.write(skillPath, "---\nname: goaltest\ndescription: goaltest skill\n---\n\ngoaltest skill body\n");
 // GOAL_RPC_PERSIST=1: a file-backed session, so /goaltest-reload really reopens it.
@@ -209,6 +214,24 @@ const { session } = await createAgentSession({
 			};
 			pi.on("session_switch", startHookTurn);
 			pi.on("session_branch", startHookTurn);
+			pi.registerCommand("goaltest-hold-before-switch", {
+				description: "hold the next session_before_switch hook until /goaltest-release-before-switch",
+				handler: async () => {
+					beforeSwitchArmed = true;
+				},
+			});
+			pi.registerCommand("goaltest-release-before-switch", {
+				description: "let the held session_before_switch hook finish",
+				handler: async () => {
+					beforeSwitchRelease.resolve();
+				},
+			});
+			pi.on("session_before_switch", async () => {
+				if (!beforeSwitchArmed) return;
+				beforeSwitchArmed = false;
+				pi.setThinkingLevel(pi.getThinkingLevel() === Effort.Low ? Effort.High : Effort.Low);
+				await beforeSwitchRelease.promise;
+			});
 		},
 	],
 });
@@ -224,8 +247,9 @@ const turns: MockResponse[] =
 let slowTurnPending = Bun.env.GOAL_RPC_SCRIPT === "slow" || Bun.env.GOAL_RPC_SCRIPT === "slow-idle";
 const mock = createMockModel({
 	handler: async (context, options) => {
-		if (hookStallPending && JSON.stringify(context.messages.at(-1) ?? null).includes("goaltest hook turn")) {
-			hookStallPending = false;
+		const last = JSON.stringify(context.messages.at(-1) ?? null);
+		if ((hookStallPending && last.includes("goaltest hook turn")) || last.includes("goaltest stall me")) {
+			if (last.includes("goaltest hook turn")) hookStallPending = false;
 			const held = Promise.withResolvers<void>();
 			void hookRelease.promise.then(held.resolve);
 			if (options?.signal?.aborted) held.resolve();

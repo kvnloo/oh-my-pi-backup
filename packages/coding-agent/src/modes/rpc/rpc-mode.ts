@@ -104,7 +104,7 @@ import { claimRpcInput, readRpcInputFrames } from "./rpc-input";
 import { pageRpcMessages, RPC_MESSAGES_PAGE_BUSY_ERROR, RpcMessagesPageError } from "./rpc-messages";
 import { RpcBtwController } from "./rpc-btw";
 import { RpcGoalController } from "./rpc-goal";
-import { RpcLoopController } from "./rpc-loop";
+import { RpcLoopController, type RpcLoopResetOutcome } from "./rpc-loop";
 import { RpcPlanController } from "./rpc-plan";
 import { DEFAULT_MODEL_PICKER_LIMIT, RpcModelPicker } from "./rpc-model-picker";
 import { RpcDictationBridge, type RpcDictationControllerFactory } from "./rpc-dictation";
@@ -2211,18 +2211,24 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			}
 		});
 	/** A `reset` loop's new session with the id the loop chose, made the way the host's `new_session` makes one. */
-	const resetLoopSession = async (sessionId: string, stale: () => boolean): Promise<boolean> => {
-		const result = await runCliSessionChange(
-			async () => {
-				// The change awaited dictation, btw and goal first: the loop may have stopped meanwhile.
-				if (stale()) return { cancelled: true };
-				const switched = await session.newSession({ sessionId });
-				if (switched) subagentRegistry?.clear();
-				return { cancelled: !switched };
-			},
-			{ detachesRun: true },
-		);
-		return !result.cancelled;
+	const resetLoopSession = async (sessionId: string, stale: () => boolean): Promise<RpcLoopResetOutcome> => {
+		try {
+			const result = await runCliSessionChange(
+				async () => {
+					// The change awaited dictation, btw and goal first: the loop may have stopped meanwhile.
+					if (stale()) return { cancelled: true };
+					// Host work admitted from here on is refused, not cut short: the loop waits for it and retries.
+					const switched = await session.newSession({ sessionId, requireIdle: true });
+					if (switched) subagentRegistry?.clear();
+					return { cancelled: !switched };
+				},
+				{ detachesRun: true },
+			);
+			return result.cancelled ? "cancelled" : "reset";
+		} catch (error) {
+			if (error instanceof SessionBusyError) return "busy";
+			throw error;
+		}
 	};
 
 	// Set up extensions with RPC-based UI context

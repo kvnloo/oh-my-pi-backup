@@ -47,6 +47,9 @@ export type RpcLoopSession = Pick<
 	| "compact"
 >;
 
+/** How a loop reset ended: a new session, cancelled (the loop re-sends in place), or refused while work runs. */
+export type RpcLoopResetOutcome = "reset" | "cancelled" | "busy";
+
 /** Sends one loop prompt; resolves true once it ran a turn, as `AgentSession.prompt` does. */
 export type RpcLoopSend = () => Promise<boolean>;
 
@@ -59,13 +62,14 @@ export interface RpcLoopHooks {
 	/** A scheduled iteration was abandoned before it started a turn: re-check settlement. */
 	onIterationDropped(): void;
 	/**
-	 * Start a new session for a `reset` loop with the given id; true when the transcript changed.
+	 * Start a new session for a `reset` loop with the given id. It must refuse ("busy") rather than end a turn or
+	 * prompt that started while it prepared; the loop then waits for that work and tries again.
 	 *
 	 * @param sessionId the id the new session must have, so the loop can tell it from any other change
 	 * @param stale true once the iteration no longer applies; checked right before the session changes, so a reset
 	 *   the loop left behind while the host prepared the change is cancelled
 	 */
-	resetSession(sessionId: string, stale: () => boolean): Promise<boolean>;
+	resetSession(sessionId: string, stale: () => boolean): Promise<RpcLoopResetOutcome>;
 	/**
 	 * Builds the send of a loop prompt: a skill reads its file here, a plain prompt needs nothing. The send itself
 	 * must admit the prompt synchronously, so the readiness check just before it still holds.
@@ -412,9 +416,15 @@ export class RpcLoopController {
 			const ownId = this.#sessionId;
 			this.#resetId = resetId;
 			try {
-				if ((await this.#hooks.resetSession(resetId, stale)) && manager.getSessionId() === resetId) {
-					this.#sessionId = resetId;
+				// Host work that started while the reset prepared runs to its end first; the iteration stays counted once.
+				let outcome: RpcLoopResetOutcome;
+				while ((outcome = await this.#hooks.resetSession(resetId, stale)) === "busy") {
+					do {
+						await this.#settle();
+						if (stale()) return this.#drop(generation);
+					} while (this.#busy());
 				}
+				if (outcome === "reset" && manager.getSessionId() === resetId) this.#sessionId = resetId;
 			} catch (error) {
 				// The reset can fail before or after its session commits; either is still the loop's own transcript.
 				const current = manager.getSessionId();

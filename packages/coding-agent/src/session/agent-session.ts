@@ -662,6 +662,7 @@ import {
 	type SessionClaimHandle,
 	SessionManager,
 } from "./session-manager";
+import { isSessionSettled } from "./session-settle";
 import { customSessionStorage } from "./session-storage";
 import { SessionMemory, type SessionMemoryHost } from "./session-memory";
 import { lookupSessionTitle } from "./session-index";
@@ -15356,6 +15357,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		if (queued) return queued;
 		using _transition = this.#beginSessionTransition();
 		this.#assertVibeSessionTransitionAllowed("start a new session");
+		// Not isSessionTransitioning: this switch owns the transition.
+		const assertIdle = (): void => {
+			if (options?.requireIdle && (this.isBusyForSnapshot || !isSessionSettled(this))) {
+				throw new SessionBusyError("start a new session");
+			}
+		};
+		assertIdle();
 		if (options?.sessionId !== undefined) {
 			await this.sessionManager.assertSessionIdAvailable(options.sessionId, options.sessionDir);
 		}
@@ -15372,6 +15380,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				return false;
 			}
 		}
+		// The last await before the agent is aborted: work admitted meanwhile is refused, not cut short.
+		assertIdle();
 
 		const disconnectGeneration = this.#disconnectFromAgent();
 		let advisorRecordersDetached = false;

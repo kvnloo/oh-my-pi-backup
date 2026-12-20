@@ -203,6 +203,12 @@ export interface NewSessionOptions {
 	 * from outside check it with `SessionManager.assertSessionIdAvailable` first.
 	 */
 	sessionId?: string;
+	/**
+	 * Refuse with `SessionBusyError` instead of cutting short a turn, admitted prompt, queued input or maintenance
+	 * pass, checked again after the last await before the switch aborts the agent. For callers that must not end
+	 * work they did not start (a `reset` loop).
+	 */
+	requireIdle?: boolean;
 }
 
 export interface SessionEntryBase {
