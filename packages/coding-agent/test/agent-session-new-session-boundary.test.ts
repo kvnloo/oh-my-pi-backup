@@ -122,6 +122,28 @@ describe("AgentSession.newSession boundary", () => {
 		for (const run of cleanup.splice(0).reverse()) await run();
 	});
 
+	it("holds work submitted during an idle-only reset until the new transcript is ready", async () => {
+		const { session } = await createHarness();
+		const aborting = gate();
+		const abort = session.abort.bind(session);
+		spyOn(session, "abort").mockImplementation(async options => {
+			await aborting.pass();
+			await abort(options);
+		});
+
+		// The reset parks after its last idle check, before it clears the agent; a submission arrives then.
+		const reset = session.newSession({ requireIdle: true });
+		await aborting.reached;
+		const sent = session.sendCustomMessage({ customType: "note", content: "kept", display: true });
+		const queued = session.followUp("later");
+		aborting.open();
+
+		expect(await reset).toBe(true);
+		await Promise.all([sent, queued]);
+		expect(texts(session.messages)).toEqual(["kept"]);
+		expect(session.getQueuedMessages().followUp).toEqual(["later"]);
+	});
+
 	it("retargets routing identity to the new session", async () => {
 		const { session, sessionManager } = await createHarness();
 		const previousSessionId = session.sessionId;

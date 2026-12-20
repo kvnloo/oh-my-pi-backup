@@ -1707,6 +1707,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	#queuedMessageDrainBlocked = false;
 	#queueDrainPauseDepth = 0;
 	#projectMoveInput?: PromiseWithResolvers<void>;
+	/** Set while an idle-only session switch tears down and rebuilds the transcript; new submissions wait for it. */
+	#idleSwitchInput?: PromiseWithResolvers<void>;
 	#projectMoveWake?: () => void;
 	#projectMoveScope?: { check(): void; adopt(paths: readonly ProjectPathMove[]): void };
 	readonly #independentMoveWriter = new ProjectMoveWriter();
@@ -4862,8 +4864,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		return this.agent.logContext ? logger.withContext(this.agent.logContext, work) : work();
 	}
 
+	/** The hold new input waits on, if any: a project move or an idle-only session switch. */
+	#inputHold(): PromiseWithResolvers<void> | undefined {
+		return this.#projectMoveInput ?? this.#idleSwitchInput;
+	}
+
 	async #admitSubmission<T>(work: () => Promise<T>): Promise<T> {
-		while (this.#projectMoveInput) await this.#projectMoveInput.promise;
+		// Awaits only while held, so an open session still admits synchronously.
+		for (let hold = this.#inputHold(); hold; hold = this.#inputHold()) await hold.promise;
 		this.#admittedSubmissionCount++;
 		try {
 			if (this.hasPendingDeferredExtensions) await this.loadDeferredExtensions();
@@ -11140,7 +11148,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * @throws {Error} when there is no conversation to resume.
 	 */
 	async resume(options?: { onAdmitted?: () => void }): Promise<void> {
-		while (this.#projectMoveInput) await this.#projectMoveInput.promise;
+		for (let hold = this.#inputHold(); hold; hold = this.#inputHold()) await hold.promise;
 		const onAdmitted = options?.onAdmitted;
 		if (!this.isStreaming) return this.#resumeIdle(onAdmitted);
 		// waitForIdle() reads a pending unwind as busy. Hold one from the interrupt
@@ -13049,7 +13057,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			promptGeneration?: number;
 		},
 	): Promise<boolean> {
-		while (this.#projectMoveInput) await this.#projectMoveInput.promise;
+		for (let hold = this.#inputHold(); hold; hold = this.#inputHold()) await hold.promise;
 		using _writer = this.#independentMoveWriter.enter();
 		const attribution = options?.attribution ?? "user";
 		// A user's steer or follow-up is the feedback a refused plan waits for.
@@ -15344,6 +15352,23 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	}
 
 	/**
+	 * Holds new submissions while an idle-only session switch resets the agent and transcript.
+	 *
+	 * @param hold whether to hold at all; a switch that may cut work short holds nothing
+	 * @returns a handle that lifts the hold once, on `release()` or when disposed
+	 */
+	#holdIdleSwitchInput(hold: boolean): Disposable & { release(): void } {
+		const gate = hold ? Promise.withResolvers<void>() : undefined;
+		if (gate) this.#idleSwitchInput = gate;
+		const release = (): void => {
+			if (!gate || this.#idleSwitchInput !== gate) return;
+			this.#idleSwitchInput = undefined;
+			gate.resolve();
+		};
+		return { release, [Symbol.dispose]: release };
+	}
+
+	/**
 	 * Start a new session, optionally with initial messages and parent tracking.
 	 * Clears all messages and starts a new session.
 	 * Listeners are preserved and will continue receiving events.
@@ -15382,6 +15407,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 		// The last await before the agent is aborted: work admitted meanwhile is refused, not cut short.
 		assertIdle();
+		// Work submitted from here waits for the new transcript, so the reset below cannot clear it.
+		using inputHold = this.#holdIdleSwitchInput(options?.requireIdle === true);
 
 		const disconnectGeneration = this.#disconnectFromAgent();
 		let advisorRecordersDetached = false;
@@ -15479,6 +15506,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			this.#advisors.resetSessionState();
 			advisorRecordersDetached = false;
 			this.#reconnectToAgent(disconnectGeneration);
+			inputHold.release();
 			await this.#reconcileModeAfterTransition();
 			// Drop the process-lifetime context-file cache so the rebuild re-reads
 			// AGENTS.md and friends from disk: the user may have edited them since
