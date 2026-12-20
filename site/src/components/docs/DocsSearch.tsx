@@ -126,6 +126,8 @@ export function DocsSearch({ open, onClose }: { open: boolean; onClose: () => vo
 
 	useEffect(() => {
 		if (!open) return;
+		// Dismissal returns focus to whatever hosted the palette when it opened.
+		const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		inputRef.current?.focus();
 		if (!records) {
 			loadIndex()
@@ -135,6 +137,9 @@ export function DocsSearch({ open, onClose }: { open: boolean; onClose: () => vo
 				})
 				.catch(() => setFailed(true));
 		}
+		return () => {
+			opener?.focus();
+		};
 	}, [open, records]);
 
 	useEffect(() => {
