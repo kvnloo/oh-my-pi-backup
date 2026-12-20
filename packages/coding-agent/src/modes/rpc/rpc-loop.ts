@@ -11,6 +11,7 @@ import { ManualCompactionNoOpError } from "@oh-my-pi/pi-agent-core/compaction";
 import { logger } from "@oh-my-pi/pi-utils";
 import type { AgentSession, AgentSessionEvent } from "../../session/agent-session";
 import { mintSessionId } from "../../session/session-manager";
+import { isSessionSettled } from "../../session/session-settle";
 import type { LoopCommandResult } from "../../slash-commands/types";
 import { evaluateLoopCondition } from "../loop-condition";
 import {
@@ -299,14 +300,8 @@ export class RpcLoopController {
 
 	#busy(): boolean {
 		const session = this.#session;
-		return (
-			session.isStreaming ||
-			session.isRunActive ||
-			session.hasAdmittedSubmission ||
-			session.queuedMessageCount > 0 ||
-			session.isSessionTransitioning ||
-			session.isCompacting
-		);
+		// Compaction and session changes also hold the loop, though they do not keep a session unsettled.
+		return !isSessionSettled(session) || session.isSessionTransitioning || session.isCompacting;
 	}
 
 	#scheduleIteration(): void {
@@ -354,19 +349,24 @@ export class RpcLoopController {
 		const stale = (): boolean =>
 			generation !== this.#generation || session.isDisposed || manager.getSessionId() !== this.#sessionId;
 
-		do {
-			await this.#settle();
-			if (stale()) return this.#drop(generation);
-		} while (this.#busy());
+		// Wait, budget, gate. A turn that ran or started while the gate ran may have changed what it checks, so the
+		// whole step runs again, as the TUI defers and re-runs its iteration. It ends in this frame with nothing
+		// running, so nothing can run between it and the count or compact/reset below.
+		for (;;) {
+			do {
+				await this.#settle();
+				if (stale()) return this.#drop(generation);
+			} while (this.#busy());
 
-		// An exhausted budget ends the loop before the condition runs one last time for nothing.
-		if (isLoopLimitExhausted(this.#limit)) {
-			this.#disable({ level: "info", message: LIMIT_REACHED });
-			return this.#drop(generation);
-		}
+			// An exhausted budget ends the loop before the condition runs one last time for nothing.
+			if (isLoopLimitExhausted(this.#limit)) {
+				this.#disable({ level: "info", message: LIMIT_REACHED });
+				return this.#drop(generation);
+			}
 
-		// The `--while`/`--until` gate; a halt never burns an iteration.
-		if (this.#condition) {
+			// The `--while`/`--until` gate; a halt never burns an iteration.
+			if (!this.#condition) break;
+			const yields = this.#yields;
 			const controller = new AbortController();
 			this.#conditionAbort = controller;
 			const sessionId = manager.getSessionId();
@@ -385,13 +385,8 @@ export class RpcLoopController {
 				this.#disable({ level: verdict.kind === "halt" ? "info" : "warning", message: verdict.message });
 				return this.#drop(generation);
 			}
+			if (!this.#busy() && yields === this.#yields) break;
 		}
-		// The gate awaited a child process: a turn, compaction or session change may have started meanwhile.
-		// Checked in this frame, so nothing can run between the check and the count or compact/reset below.
-		do {
-			await this.#settle();
-			if (stale()) return this.#drop(generation);
-		} while (this.#busy());
 
 		// Count the iteration.
 		if (!consumeLoopLimitIteration(this.#limit)) {

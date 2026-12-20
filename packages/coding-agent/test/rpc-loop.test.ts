@@ -504,6 +504,27 @@ describe("RpcLoopController", () => {
 		expect(controller.state?.state).toBe("running");
 	});
 
+	test("a host turn during the --until gate makes the gate run again before the loop counts", async () => {
+		const flag = path.join(os.tmpdir(), `omp-loop-gate-${process.pid}-${Date.now()}`);
+		const { controller, state, sent, begin } = await fakeLoop({ mode: "prompt" });
+		try {
+			await begin(`--until 'sleep 0.3; test -f ${flag}' go`, "go");
+			// A host turn starts while the gate's command runs; the gate says "continue".
+			await eventually(() => state.idleChecks >= 1, "The first readiness check");
+			state.hasAdmittedSubmission = true;
+			await eventually(() => state.idleChecks >= 3, "The loop waiting for the host turn");
+
+			// The host turn meets the --until condition and yields.
+			await Bun.write(flag, "");
+			state.hasAdmittedSubmission = false;
+			controller.observe(agentEnd);
+			await eventually(() => controller.state === null, "The loop end");
+			expect(sent).toEqual([]);
+		} finally {
+			await fs.rm(flag, { force: true });
+		}
+	});
+
 	test("a host prompt admitted during a loop compaction runs first; the counted iteration follows it", async () => {
 		const { controller, state, sent, begin } = await fakeLoop({
 			mode: "compact",
@@ -571,7 +592,7 @@ describe("RpcLoopController", () => {
 		// The check right before the reset reads "idle"; /loop off lands before the loop resumes from it.
 		Object.defineProperty(fake.state, "hasAdmittedSubmission", {
 			get: () => {
-				if (armed && fake.state.idleChecks === 2) {
+				if (armed && fake.state.idleChecks === 1) {
 					armed = false;
 					queueMicrotask(() => fake.controller.command("off"));
 				}
