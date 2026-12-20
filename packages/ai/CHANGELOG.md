@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The Responses refused-reasoning retry also recognizes "encrypted reasoning was created for a different account or model", the 400 a gateway in front of Bedrock Mantle serves for a blob issued under the same live model. The turn retries once without the refused blobs ([#12612](https://github.com/can1357/oh-my-pi/pull/12612) by [@nick-maderight](https://github.com/nick-maderight))
+
 ## [19.8.5] - 2026-12-20
 
 ### Changed

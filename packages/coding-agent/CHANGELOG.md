@@ -27,9 +27,6 @@
 
 - Images dropped to fit a provider's image count or size limit stay dropped for the rest of the session while that model's prompt cache stays warm, so pruning a result or removing an attachment no longer brings an old image back and rewrites the whole cached prompt.
 - Snapcompact no longer switches an already-sent tool result between frames and text when an earlier image is pruned or a new one arrives, so the provider prompt cache stays warm until the session rewrites its prefix anyway
-### Fixed
-
-- Automatic retry on the same model drops the poisoned `reasoning.encrypted_content` replay payload when a gateway 400s with "encrypted reasoning was created for a different account or model", instead of resending the identical request until the retry budget runs out ([#12612](https://github.com/can1357/oh-my-pi/pull/12612) by [@nick-maderight](https://github.com/nick-maderight))
 
 ## [19.8.5] - 2026-12-20
 
