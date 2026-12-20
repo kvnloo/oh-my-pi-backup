@@ -1125,6 +1125,31 @@ describe("RpcGoalController continuation gate", () => {
 		expect(tools()).toEqual(["read"]);
 	});
 
+	test("a structured drop landing while /goal enables the tool takes the tool back", async () => {
+		const { session, controller, tools } = fakeSession();
+		session.setGoalModeState(undefined);
+		const releaseToolChange = holdNextToolChange(session);
+		const result = controller.runCommand("ship it", { queued: false });
+		await nextMacrotask();
+		await controller.handle({ op: "drop" });
+		releaseToolChange();
+		await expect(result).rejects.toThrow("The goal was dropped");
+		expect(session.getGoalModeState()).toBeUndefined();
+		expect(tools()).toEqual(["read"]);
+	});
+
+	test("/goal set returns no objective once the session changed during the replacement", async () => {
+		const { session, controller, transcript } = fakeSession();
+		Object.assign(session.goalRuntime, {
+			replaceGoal: async () => {
+				// A branch lands while the replacement's goal_updated handlers run, after its last check.
+				transcript.id = "t2";
+				return session.getGoalModeState();
+			},
+		});
+		await expect(controller.runCommand("set new", { queued: false })).rejects.toThrow("The session changed");
+	});
+
 	test("a branch landing while /goal creates the goal never touches the tools", async () => {
 		const { session, controller, transcript, tools } = fakeSession();
 		session.setGoalModeState(undefined);

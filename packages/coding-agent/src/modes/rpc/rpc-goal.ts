@@ -466,8 +466,10 @@ export class RpcGoalController {
 			objective,
 			assertCurrent: () => this.#assertSameTranscript(scope),
 		});
-		// A host abort paused the goal and stopped continuation, a session change left the transcript: leave both as they are.
-		if (this.#transcriptChanged(scope) || this.#aborted(scope)) return { prompt: objective };
+		// The objective belongs to the transcript it replaced the goal in.
+		this.#assertSameTranscript(scope);
+		// A host abort paused the goal and stopped continuation: leave both as the abort left them.
+		if (this.#aborted(scope)) return { prompt: objective };
 		this.#resetContinuation();
 		if (this.#session.isStreaming) await this.#session.sendGoalModeContext({ deliverAs: "steer" });
 		return { prompt: objective };
@@ -587,6 +589,11 @@ export class RpcGoalController {
 		if (this.#transcriptChanged(scope)) {
 			await this.#takeBackGoalTool(addsTool);
 			throw new Error(SESSION_CHANGED);
+		}
+		// A concurrent drop ended the goal while the tool was pending; its exit could not remove a tool not yet on.
+		if (!this.#session.getGoalModeState()?.goal) {
+			await this.#takeBackGoalTool(addsTool);
+			throw new Error("The goal was dropped while it was being set up.");
 		}
 		// A host abort during setup paused the goal and stopped continuation: leave both as the abort left them.
 		if (this.#aborted(scope)) return;

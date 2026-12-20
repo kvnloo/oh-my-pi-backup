@@ -2269,6 +2269,8 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	): Promise<OrderedInputOutcome> =>
 		inputGate.enqueue(async () => {
 			const sessionId = session.sessionId;
+			// A pinned provider session id survives a branch; the transcript id does not.
+			const transcriptId = session.sessionManager.getSessionId();
 			const isCurrent = async () =>
 				(await isCurrentInput(command)) && !shutdownState.requested && session.sessionId === sessionId;
 			if (!(await isCurrent())) return "cancelled";
@@ -2399,7 +2401,10 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				}
 			}
 			try {
-				if (!(await isCurrent()) || !ticket) return "cancelled";
+				// A builtin that changed the session reported above; a prompt never lands in another transcript.
+				if (!(await isCurrent()) || session.sessionManager.getSessionId() !== transcriptId || !ticket) {
+					return "cancelled";
+				}
 				await watchAndReportPromptResult({
 					ticket,
 					startPrompt: onPromptAdmitted =>
