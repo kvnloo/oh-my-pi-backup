@@ -683,6 +683,11 @@ export const AXES: Readonly<Record<string, AxisDef>> = {
 		values: [true, false],
 	},
 	"long-usage-limit-fallback": { key: "longUsageLimitFallback", set: "catalog", shape: "scalar" },
+	/**
+	 * Retry ownership for a main turn: transport attempts within one generation,
+	 * then same-model turn retries before fallback. Side requests do not read it.
+	 */
+	"turn-retry-policy": { key: "turnRetryPolicy", set: "catalog", shape: "object" },
 	"max-context-window": { key: "maxContextWindow", set: "catalog", shape: "scalar" },
 	/**
 	 * Every host of the model returns its full plaintext trace wherever the

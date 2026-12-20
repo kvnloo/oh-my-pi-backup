@@ -25,6 +25,13 @@ provider "stencil" {
 	use-model-names-in-picker #true
 	// The roster's `contextWindow` is what Cloud admits for the pass.
 	context-window-authoritative #true
+	// Cloud has already tried its upstream chain. A main turn gets one transport
+	// attempt and one fresh generation before fallback instead of repeating a
+	// multi-minute wait; side requests keep the transport's ordinary retries.
+	turn-retry-policy {
+		max-retries 1
+		max-http-attempts 1
+	}
 	// Cloud serves the delta tunnel at `GET /v1/tunnel` for Messages, Responses
 	// and Chat Completions; `providers.deltaTunnel` (on by default) decides whether omp uses it.
 	supports-delta-tunnel #true

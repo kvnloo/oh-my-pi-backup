@@ -16,6 +16,7 @@ import { fitOutputTokensToContextWindow, type StreamFn, Tokenizer } from "@oh-my
 import { type Model, providerHasInFlightLimit, type SimpleStreamOptions, streamSimple } from "@oh-my-pi/pi-ai";
 import { openAIResponsesReplaysNativeHistory } from "@oh-my-pi/pi-ai/providers/openai-responses-state";
 import { serverSideFallbackModels } from "@oh-my-pi/pi-catalog/compat/server-side-fallback";
+import { resolveTurnRetryPolicy } from "@oh-my-pi/pi-catalog/compat/turn-retry";
 import { cfgOffline } from "../config/auxiliary-model-policy";
 import type { Settings } from "../config/settings";
 import { type AnthropicSlowModeLanes, anthropicSlowModeLanes } from "./anthropic-slow-mode";
@@ -114,6 +115,14 @@ function configuredThinkingBudgets(settings: Settings): SimpleStreamOptions["thi
 		configured = true;
 	}
 	return configured ? budgets : undefined;
+}
+
+/** Give the main turn's recovery saga sole ownership of its configured retry budget. */
+export function withTurnRecoveryRetryPolicy(model: Model, streamOptions: SimpleStreamOptions): SimpleStreamOptions {
+	return {
+		...streamOptions,
+		maxHttpAttempts: streamOptions.maxHttpAttempts ?? resolveTurnRetryPolicy(model).maxHttpAttempts,
+	};
 }
 
 /**
@@ -218,8 +227,6 @@ export function createSettingsAwareStreamFn(
 			...streamOptions,
 			maxTokens,
 			estimatedPromptTokens,
-			// Turn recovery owns Stencil retries and fallback. Never start a fresh transport retry loop per turn retry.
-			maxHttpAttempts: streamOptions?.maxHttpAttempts ?? (model.provider === "stencil" ? 1 : undefined),
 			preferWebsockets: resolveWebsocketPreference(settings, model, streamOptions?.preferWebsockets),
 			deltaTunnel: streamOptions?.deltaTunnel ?? cfgProvidersDeltaTunnel.get(settings),
 			openrouterVariant: streamOptions?.openrouterVariant ?? openrouterVariant,

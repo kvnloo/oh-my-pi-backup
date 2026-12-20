@@ -649,4 +649,30 @@ describe("providers.deltaTunnel", () => {
 			await cloud.stop();
 		}
 	});
+
+	it("keeps transport retries for side requests without turn recovery", async () => {
+		let posts = 0;
+		const server = Bun.serve({
+			port: 0,
+			hostname: "127.0.0.1",
+			fetch() {
+				posts++;
+				return posts === 1
+					? Response.json(
+							{ error: { type: "server_error", code: "upstream_unavailable", message: "Try again" } },
+							{ status: 503, headers: { "retry-after": "0" } },
+						)
+					: new Response(chatReply, { headers: { "content-type": "text/event-stream" } });
+			},
+		});
+		try {
+			const settings = Settings.isolated({ "providers.deltaTunnel": false, "retry.baseDelayMs": 1 });
+			expect(await turn(settings, `http://127.0.0.1:${server.port}`, "side")).toEqual([
+				{ type: "text", text: "ok" },
+			]);
+			expect(posts).toBe(2);
+		} finally {
+			await server.stop(true);
+		}
+	});
 });

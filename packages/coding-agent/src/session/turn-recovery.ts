@@ -27,6 +27,7 @@ import { extractProviderRetryHint } from "@oh-my-pi/pi-ai/utils/retry-after";
 import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
 import { fallbackCreditTargets } from "@oh-my-pi/pi-catalog/compat/fallback-credit";
 import { resolveModelPolicy } from "@oh-my-pi/pi-catalog/compat/resolve";
+import { resolveTurnRetryPolicy } from "@oh-my-pi/pi-catalog/compat/turn-retry";
 import { isFireworksFastModelId, toFireworksBaseModelId } from "@oh-my-pi/pi-catalog/fireworks-model-id";
 import { routedModelsAreEqual } from "@oh-my-pi/pi-catalog/models";
 import {
@@ -3289,16 +3290,17 @@ export class TurnRecovery {
 		// configured chain.
 		const errorMessage = message.errorMessage || "Unknown error";
 		const id = this.#classifyRetryMessage(message);
-		// Stencil has already tried the upstream chain. Allow one fresh generation, not ten
-		// repeats of a multi-minute wait. Rate limits keep their own reset and rotation policy.
-		const stencilFailure =
-			message.provider === "stencil" &&
+		// A deployment may already have tried its upstream chain. Its policy bounds
+		// same-model replay before fallback; rate limits keep reset and rotation policy.
+		const turnMaxRetries =
 			message.errorStatus !== 429 &&
 			!AIError.is(id, AIError.Flag.UsageLimit) &&
-			(AIError.is(id, AIError.Flag.Transient) || AIError.is(id, AIError.Flag.Timeout));
+			(AIError.is(id, AIError.Flag.Transient) || AIError.is(id, AIError.Flag.Timeout))
+				? resolveTurnRetryPolicy({ provider: message.provider, api: message.api, id: message.model }).maxRetries
+				: undefined;
 		const maxRetries =
-			stencilFailure || this.#isBoundedThinkingStreamClose(message)
-				? Math.min(retrySettings.maxRetries, 1)
+			turnMaxRetries !== undefined || this.#isBoundedThinkingStreamClose(message)
+				? Math.min(retrySettings.maxRetries, turnMaxRetries ?? 1)
 				: retrySettings.maxRetries;
 		// The transport already spent this model's retry budget on the status:
 		// no same-model replay, but the fallback chain still gets its turn.

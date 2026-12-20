@@ -34,7 +34,10 @@ import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import type { AgentSessionConfig } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
 import { AuthStorage, SqliteAuthCredentialStore } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { createSettingsAwareStreamFn } from "@oh-my-pi/pi-coding-agent/session/settings-stream-fn";
+import {
+	createSettingsAwareStreamFn,
+	withTurnRecoveryRetryPolicy,
+} from "@oh-my-pi/pi-coding-agent/session/settings-stream-fn";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { mockSchedulerWaitWithClock } from "./helpers/mock-scheduler-clock";
 import {
@@ -1919,7 +1922,12 @@ describe("AgentSession retry delay cap", () => {
 			model,
 			settings,
 			clock: false,
-			replies: call => stream(call.model, call.context, { ...call.options, apiKey: "sk-omp-test" }),
+			replies: call =>
+				stream(
+					call.model,
+					call.context,
+					withTurnRecoveryRetryPolicy(call.model, { ...call.options, apiKey: "sk-omp-test" }),
+				),
 		});
 		expect(posts).toBe(2);
 		expect(requested).toHaveLength(2);
