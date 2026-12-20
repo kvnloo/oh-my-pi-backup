@@ -2001,6 +2001,8 @@ export class WorkerCore {
 	#uninstallRejectionGuard: () => void;
 	#mode?: WorkerInitPayload["mode"];
 	#ownsPage = false;
+	/** The relay session set `browser.relayPreserveForeignFrames`: relayed to `OMP.claimTarget` for an older relay. */
+	#preserveForeignFrames = false;
 	/** The upload route this worker's browser connection takes, and the tab's staging folder. */
 	#uploads?: UploadStaging;
 	#dialogs?: RuntimeDialogController;
@@ -2258,6 +2260,7 @@ export class WorkerCore {
 		try {
 			this.#mode = payload.mode;
 			this.#ownsPage = ownsPage(payload);
+			this.#preserveForeignFrames = payload.preserveForeignFrames === true;
 			this.#uploads = new UploadStaging(payload.uploadDir);
 			const puppeteer = await loadPuppeteerInWorker(payload.safeDir);
 			registerSemanticQueryHandlers(puppeteer);
@@ -2475,8 +2478,9 @@ export class WorkerCore {
 			session = await page.createCDPSession();
 			// Puppeteer's protocol map cannot express the relay-private method; the
 			// send signature is otherwise identical.
-			const raw = session as unknown as { send(method: string): Promise<unknown> };
-			await raw.send("OMP.claimTarget");
+			const raw = session as unknown as { send(method: string, params?: unknown): Promise<unknown> };
+			// An older relay claims only on this method; it reads the sweep preference from the params.
+			await raw.send("OMP.claimTarget", { preserveForeignFrames: this.#preserveForeignFrames });
 		} catch {
 			// Not the omp relay; nothing to claim.
 		} finally {

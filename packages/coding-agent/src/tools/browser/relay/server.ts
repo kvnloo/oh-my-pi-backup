@@ -44,6 +44,8 @@ interface SocketData {
 	connId?: number;
 	extensionId?: string;
 	claim?: string;
+	/** The worker asked the relay to leave other extensions' frames alone (`browser.relayPreserveForeignFrames`). */
+	preserveForeignFrames?: boolean;
 }
 
 type RelayWebSocket = Bun.ServerWebSocket<SocketData>;
@@ -118,7 +120,11 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
 					return new Response("Forbidden", { status: 403 });
 				const data: SocketData = ext
 					? { role: "ext", extensionId: origin?.match(EXTENSION_ORIGIN)?.[1] }
-					: { role: "cdp", claim: url.searchParams.get("claim") ?? undefined };
+					: {
+							role: "cdp",
+							claim: url.searchParams.get("claim") ?? undefined,
+							preserveForeignFrames: url.searchParams.get("preserveForeignFrames") === "1",
+						};
 				if (srv.upgrade(req, { data })) return undefined;
 				return new Response("websocket upgrade required", { status: 426 });
 			}
@@ -158,7 +164,7 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
 			open(ws: RelayWebSocket): void {
 				sockets.add(ws);
 				if (ws.data.role === "ext") bridge.extConnected(ws, ws.data.extensionId);
-				else ws.data.connId = bridge.cdpConnected(ws, ws.data.claim);
+				else ws.data.connId = bridge.cdpConnected(ws, ws.data.claim, ws.data.preserveForeignFrames);
 			},
 			message(ws: RelayWebSocket, message: string | Buffer): void {
 				const text = typeof message === "string" ? message : new TextDecoder().decode(message);

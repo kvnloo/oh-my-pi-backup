@@ -171,9 +171,9 @@ function relay(tabs: TabSnapshot[], opts: { group?: { title: string; color: stri
 }
 
 /** A client connection to `bridge`, claiming `claim` when given. */
-function client(bridge: RelayBridge, claim?: string): [FakeCdpSocket, number] {
+function client(bridge: RelayBridge, claim?: string, preserveForeignFrames = false): [FakeCdpSocket, number] {
 	const socket = new FakeCdpSocket();
-	return [socket, bridge.cdpConnected(socket, claim)];
+	return [socket, bridge.cdpConnected(socket, claim, preserveForeignFrames)];
 }
 
 /** Attach to a tab's page target and return the minted page session id. */
@@ -1643,6 +1643,55 @@ describe("RelayBridge auto-attach gating", () => {
 		expect(ext.rpcs("group").map(r => r.tabIds)).toEqual([[1]]);
 		await ack(bridge, ext, "attach");
 		expect(bridge.listTargets().map(t => t.id)).toEqual([pageId(1), pageId(2)]);
+	});
+
+	it("leaves other extensions' frames alone when the claiming worker set preserveForeignFrames", async () => {
+		const { bridge, ext } = relay([tab({ tabId: 1 }), tab({ tabId: 2 })], GROUP);
+		// The supervisor built `/cdp?claim=…&preserveForeignFrames=1` from browser.relayPreserveForeignFrames.
+		const [preserving, preservingConn] = client(bridge, pageId(1), true);
+		const firstAttach = sendCdp(bridge, preservingConn, {
+			method: "Target.attachToTarget",
+			params: { targetId: pageId(1), flatten: true },
+		});
+		await flush();
+		expect(ext.pending("attach").map(r => [r.tabId, r.clearForeignFrames])).toEqual([[1, false]]);
+		await ack(bridge, ext, "attach");
+		if (!preserving.sessionFor(firstAttach)) throw new Error("attach did not produce a session");
+
+		// Another worker on the same relay, without the setting, still sweeps its own claimed tab.
+		const [, plainConn] = client(bridge, pageId(2));
+		sendCdp(bridge, plainConn, {
+			method: "Target.attachToTarget",
+			params: { targetId: pageId(2), flatten: true },
+		});
+		await flush();
+		expect(ext.pending("attach").map(r => [r.tabId, r.clearForeignFrames])).toEqual([[2, true]]);
+		await ack(bridge, ext, "attach");
+	});
+
+	it("lets the preserveForeignFrames claimant win over another claimant of the same tab", async () => {
+		const { bridge, ext } = relay([tab({ tabId: 1 })], GROUP);
+		client(bridge, pageId(1), true);
+		const [, plainConn] = client(bridge, pageId(1));
+		sendCdp(bridge, plainConn, { method: "Target.attachToTarget", params: { targetId: pageId(1), flatten: true } });
+		await flush();
+		expect(ext.pending("attach").map(r => [r.tabId, r.clearForeignFrames])).toEqual([[1, false]]);
+	});
+
+	it("learns the sweep preference from OMP.claimTarget params on a relay that claims only there", async () => {
+		const { bridge, ext } = relay([tab({ tabId: 1 })], GROUP);
+		const [, connId] = client(bridge);
+		autoAttach(bridge, connId);
+		await ack(bridge, ext, "attach");
+		await fromExt(bridge, ext, { t: "detached", tabId: 1, reason: "target_closed" });
+		await request(bridge, connId, { method: "OMP.claimTarget", params: { preserveForeignFrames: true } });
+		await flush();
+		await request(bridge, connId, {
+			method: "Target.attachToTarget",
+			params: { targetId: pageId(1), flatten: true },
+		});
+		await flush();
+		expect(ext.pending("attach").map(r => [r.tabId, r.clearForeignFrames])).toEqual([[1, false]]);
 	});
 
 	it.each([

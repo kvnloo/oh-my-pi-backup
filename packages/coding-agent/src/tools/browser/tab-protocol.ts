@@ -122,6 +122,11 @@ interface WorkerInitCommon {
 	/** Ignore invalid HTTPS certificates for this page. */
 	insecure?: boolean;
 	/**
+	 * The tab drives a relay page whose worker asked the relay to leave other extensions' frames alone
+	 * (`browser.relayPreserveForeignFrames`): Chrome's debugger refusal reaches the call instead of a sweep.
+	 */
+	preserveForeignFrames?: boolean;
+	/**
 	 * The browser draws its windows on the user's screen, so a call can raise native ones, and this tab list says
 	 * whether the call's tab is the one in front of its window. Unset for a headless browser (whose recycled tabs
 	 * attach too) and for a browser whose tab list cannot say.
