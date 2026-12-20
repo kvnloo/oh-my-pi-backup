@@ -254,6 +254,21 @@ describe("goal runtime", () => {
 		expect(h.persists.at(-1)?.state?.goal.objective).toBe("Second");
 	});
 
+	it("onBudgetMutated sends no budget-limit steer once the caller's session changed during the commit", async () => {
+		const h = createHarness(goalState({ tokenBudget: 100, tokensUsed: 30 }));
+		let switched = false;
+		const pending = h.runtime.onBudgetMutated(20, {
+			assertCurrent: () => {
+				if (switched) throw new Error("session changed");
+			},
+		});
+		// The session switches while the commit awaits its goal_updated handlers.
+		while (h.events.length === 0) await Promise.resolve();
+		switched = true;
+		await expect(pending).rejects.toThrow("session changed");
+		expect(h.hiddenMessages).toEqual([]);
+	});
+
 	it("replaceGoal and onBudgetMutated write nothing once the caller's session changed during the usage flush", async () => {
 		for (const mutate of [
 			(runtime: GoalRuntime, assertCurrent: () => void) =>

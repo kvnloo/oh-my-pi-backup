@@ -298,7 +298,7 @@ export class GoalRuntime {
 	 * Set a new token budget on the current goal, after accounting its usage so far.
 	 * @param newBudget the budget, or undefined for none
 	 * @param options `assertCurrent` throws when the caller's session is no longer the host's: checked once the
-	 *   accounting lock is held and again after the usage flush, before anything is written
+	 *   accounting lock is held, after the usage flush before anything is written, and before the budget-limit steer
 	 * @returns the updated state, or undefined when there is no goal
 	 */
 	async onBudgetMutated(
@@ -328,6 +328,8 @@ export class GoalRuntime {
 			}
 			await this.#commitState(state, { persist: state.enabled ? "goal" : "goal_paused" });
 			if (shouldSteer) {
+				// The commit awaits goal_updated handlers, during which the host may have switched sessions.
+				options?.assertCurrent?.();
 				await this.#sendBudgetLimitSteer(state.goal);
 			}
 			return state;

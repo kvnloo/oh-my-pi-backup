@@ -1093,6 +1093,49 @@ describe("RpcGoalController continuation gate", () => {
 		expect(session.getGoalModeState()).toBeUndefined();
 	});
 
+	test("an abort while /goal waits for the previous goal's exit creates no goal", async () => {
+		const { session, controller, tools } = fakeSession();
+		session.setGoalModeState(undefined);
+		await controller.runCommand("first", { queued: false });
+		expect(tools()).toContain("goal");
+		// Dropping the first goal queues its exit, which is held while it gives back the tool.
+		const releaseToolChange = holdNextToolChange(session);
+		const dropping = controller.handle({ op: "drop" });
+		await nextMacrotask();
+		const result = controller.runCommand("second", { queued: false });
+		await nextMacrotask();
+		controller.stopForHostAbort();
+		releaseToolChange();
+		await dropping;
+		await expect(result).rejects.toThrow("The goal command was aborted.");
+		expect(session.getGoalModeState()).toBeUndefined();
+		expect(tools()).toEqual(["read"]);
+	});
+
+	test("a branch or abort landing while /guided-goal enables the tool takes the tool back", async () => {
+		for (const [supersede, error] of [
+			[
+				async (f: ReturnType<typeof fakeSession>) => {
+					await f.controller.beginSessionChange();
+					f.transcript.id = "t2";
+					await f.controller.endSessionChange();
+				},
+				"The session changed",
+			],
+			[async (f: ReturnType<typeof fakeSession>) => f.controller.stopForHostAbort(), "aborted"],
+		] as const) {
+			const f = fakeSession();
+			f.session.setGoalModeState(undefined);
+			const releaseToolChange = holdNextToolChange(f.session);
+			const kickoff = f.controller.startGuided("tighten tests", { queued: false });
+			await nextMacrotask();
+			await supersede(f);
+			releaseToolChange();
+			await expect(kickoff).rejects.toThrow(error);
+			expect(f.tools()).toEqual(["read"]);
+		}
+	});
+
 	test("a /goal set hold from the old transcript does not block the goal a branch restores", async () => {
 		const { session, controller, transcript, admitted, journalGoal } = fakeSession();
 		const flush = Promise.withResolvers<void>();
