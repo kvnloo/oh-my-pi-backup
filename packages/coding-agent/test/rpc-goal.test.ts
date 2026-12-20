@@ -850,6 +850,27 @@ describe("RpcGoalController continuation gate", () => {
 		}
 	});
 
+	test("/goal set voids a continuation still waiting from the replaced goal's turn", async () => {
+		const { session, controller, admitted, hold, release } = fakeSession();
+		hold();
+		controller.observe(agentEnd);
+		expect(controller.continuationPending).toBe(true);
+		// The runtime's goal_updated handlers can let the waiting continuation run mid-replace.
+		Object.assign(session.goalRuntime, {
+			replaceGoal: async ({ objective }: { objective: string }) => {
+				release();
+				await nextMacrotask();
+				return goalState(objective, "active", "g3");
+			},
+		});
+		expect(await controller.runCommand("set new objective", { queued: false })).toEqual({
+			prompt: "new objective",
+		});
+		await nextMacrotask();
+		expect(admitted).toEqual([]);
+		expect(controller.continuationPending).toBe(false);
+	});
+
 	test("a continuation decided before the session closes is never admitted after it", async () => {
 		const { session, controller, admitted, yields } = fakeSession();
 		controller.observe(agentEnd);

@@ -335,6 +335,9 @@ export class RpcGoalController {
 
 	/** Replace the active goal; a running turn learns the new objective by steer. */
 	async #replace(objective: string): Promise<GoalCommandResult> {
+		// The new goal's first turn is the returned prompt: a continuation still waiting from the old goal's turn is void.
+		this.#continuationScheduled = false;
+		this.#continuationGeneration++;
 		const state = await this.#session.goalRuntime.replaceGoal({ objective });
 		this.#session.setGoalModeState(state);
 		this.#resetContinuation();
