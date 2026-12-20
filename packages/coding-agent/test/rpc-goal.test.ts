@@ -760,8 +760,15 @@ describe("RpcGoalController continuation gate", () => {
 					await resumed.promise;
 					return state;
 				},
-				createGoal: async ({ objective }: { objective: string }) => goalState(objective, "active", "g2"),
-				resumeGoal: async () => goalState(state!.goal.objective),
+				// Like GoalRuntime, these install the new state in the session themselves.
+				createGoal: async ({ objective }: { objective: string }) => {
+					state = goalState(objective, "active", "g2");
+					return state;
+				},
+				resumeGoal: async () => {
+					state = goalState(state!.goal.objective);
+					return state;
+				},
 				pauseGoal: async () => {
 					if (state) state = goalState(state.goal.objective, "paused");
 				},
@@ -860,7 +867,9 @@ describe("RpcGoalController continuation gate", () => {
 			replaceGoal: async ({ objective }: { objective: string }) => {
 				release();
 				await nextMacrotask();
-				return goalState(objective, "active", "g3");
+				const state = goalState(objective, "active", "g3");
+				session.setGoalModeState(state);
+				return state;
 			},
 		});
 		expect(await controller.runCommand("set new objective", { queued: false })).toEqual({
@@ -956,6 +965,43 @@ describe("RpcGoalController continuation gate", () => {
 		expect(session.getEnabledToolNames()).toEqual(tools);
 		// Reading the goal is still allowed.
 		expect((await controller.runCommand("show")).message).toContain("old");
+	});
+
+	test("a host abort during /goal setup keeps the goal paused and continuation stopped", async () => {
+		const { session, controller, admitted } = fakeSession();
+		session.setGoalModeState(undefined);
+		const toolChange = Promise.withResolvers<void>();
+		Object.assign(session, { setActiveToolsByName: () => toolChange.promise });
+		const result = controller.runCommand("ship it", { queued: false });
+		await nextMacrotask();
+		// Mid-setup the host aborts, and the runtime pauses the goal.
+		controller.stopForHostAbort();
+		await session.goalRuntime.pauseGoal();
+		const paused = session.getGoalModeState();
+		toolChange.resolve();
+		await result;
+		expect(session.getGoalModeState()).toBe(paused);
+		expect(paused?.goal.status).toBe("paused");
+
+		// A later turn end starts nothing.
+		controller.observe(agentEnd);
+		await nextMacrotask();
+		expect(admitted).toEqual([]);
+		expect(controller.continuationPending).toBe(false);
+	});
+
+	test("goal setup keeps usage that lands while it awaits", async () => {
+		const { session, controller } = fakeSession();
+		session.setGoalModeState(undefined);
+		const toolChange = Promise.withResolvers<void>();
+		Object.assign(session, { setActiveToolsByName: () => toolChange.promise });
+		const result = controller.runCommand("ship it", { queued: false });
+		await nextMacrotask();
+		const updated = { ...session.getGoalModeState()!, goal: { ...session.getGoalModeState()!.goal, tokensUsed: 42 } };
+		session.setGoalModeState(updated);
+		toolChange.resolve();
+		await result;
+		expect(session.getGoalModeState()).toBe(updated);
 	});
 
 	test("a continuation decided before the session closes is never admitted after it", async () => {

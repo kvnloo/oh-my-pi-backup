@@ -77,6 +77,8 @@ export class RpcGoalController {
 	 * aborted turn's own end cannot schedule another goal turn whatever its activity.
 	 */
 	#hostStopped = false;
+	/** Counts host aborts, so a goal setup that awaited across one does not re-arm what the abort stopped. */
+	#hostAbortGeneration = 0;
 	/** Host prompts carrying a goal's first turn that are not yet admitted or failed; continuation waits for them. */
 	#firstTurnReservations = 0;
 	/** A continuation has been decided and is waiting for the session to go idle. */
@@ -128,6 +130,7 @@ export class RpcGoalController {
 	 * interrupted goal, so in practice only `goal resume`/`create` restarts it.
 	 */
 	stopForHostAbort(): void {
+		this.#hostAbortGeneration++;
 		this.#hostStopped = true;
 		this.#suppressContinuation = true;
 		this.#continuationScheduled = false;
@@ -392,8 +395,11 @@ export class RpcGoalController {
 		// The new goal's first turn is the returned prompt: a continuation still waiting from the old goal's turn is void.
 		this.#continuationScheduled = false;
 		this.#continuationGeneration++;
-		const state = await this.#session.goalRuntime.replaceGoal({ objective });
-		this.#session.setGoalModeState(state);
+		const abortGeneration = this.#hostAbortGeneration;
+		// The runtime installs the new goal state itself.
+		await this.#session.goalRuntime.replaceGoal({ objective });
+		// A host abort during the replace paused the goal and stopped continuation: leave both as the abort left them.
+		if (abortGeneration !== this.#hostAbortGeneration) return { prompt: objective };
 		this.#resetContinuation();
 		if (this.#session.isStreaming) await this.#session.sendGoalModeContext({ deliverAs: "steer" });
 		return { prompt: objective };
@@ -466,17 +472,20 @@ export class RpcGoalController {
 		return this.#state;
 	}
 
-	async #enter(start: () => Promise<GoalModeState>, options?: { scheduleContinuation?: boolean }): Promise<void> {
+	async #enter(start: () => Promise<unknown>, options?: { scheduleContinuation?: boolean }): Promise<void> {
 		// Only a `goal` the controller added belongs to goal mode. A `goal` the host
 		// enabled beforehand stays enabled when the goal ends.
 		const enabledTools = this.#session.getEnabledToolNames();
-		const state = await start();
+		const abortGeneration = this.#hostAbortGeneration;
+		// The runtime installs the goal state itself; later updates (usage, completion) must not be overwritten.
+		await start();
 		// A `/guided-goal` interview may already have added the tool: it stays goal mode's to remove.
 		this.#goalToolAddedByMode ||= !enabledTools.includes("goal");
 		await this.#session.setActiveToolsByName([...new Set([...enabledTools, "goal"])], {
 			modeSwitch: !enabledTools.includes("goal"),
 		});
-		this.#session.setGoalModeState(state);
+		// A host abort during setup paused the goal and stopped continuation: leave both as the abort left them.
+		if (abortGeneration !== this.#hostAbortGeneration) return;
 		this.#resetContinuation();
 		if (this.#session.isStreaming) {
 			await this.#session.sendGoalModeContext({ deliverAs: "steer" });
