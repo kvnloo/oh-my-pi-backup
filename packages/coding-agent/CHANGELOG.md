@@ -5,7 +5,7 @@
 ### Added
 
 - The Fireworks Tier setting now also applies to Fireworks Nexus models that have a Priority lane ([#23851](https://github.com/can1357/oh-my-pi/pull/23851) by [@eggpeat](https://github.com/eggpeat)).
-- A collab `ui-request` that is one step of an `ask` form (`select`, `editor`) carries `formHtml`, the whole form as the agent wrote it (up to 64 KiB), so a guest can show the question with its context; a `<booldeck>` card's `select` carries `cardName`, the card's name ([#23174](https://github.com/can1357/oh-my-pi/pull/23174) by [@mttzzz](https://github.com/mttzzz))
+- A collab `ui-request` that is one step of an `ask` form (`select`, `editor`) carries `formHtml`, the whole form as the agent wrote it (up to 64 KiB), so a guest can show the question with its context, and `questionBlock`, which of that form's blocks the question was taken from; a `<booldeck>` card's `select` carries `cardName`, the card's name ([#23174](https://github.com/can1357/oh-my-pi/pull/23174) by [@mttzzz](https://github.com/mttzzz))
 
 ### Fixed
 
