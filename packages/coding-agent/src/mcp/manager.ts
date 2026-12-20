@@ -563,6 +563,12 @@ export class MCPManager implements MCPManagerApi {
 	 * a call to it ran. Tools absent here are visible to every scope; an entry
 	 * with no scope (a tool no view saw, or whose views all closed) is visible to none.
 	 */
+	/**
+	 * Hard session-level server allowlist (set for restricted sessions like `--no-tools --only-mcp`).
+	 * When set, discovery, connect, mount, reconnect, and tool listings all reject servers outside
+	 * this set — keeping the restriction in force after startup even for owned managers.
+	 */
+	#enforcedAllowedServers?: ReadonlySet<string>;
 	#scopedTools = new Map<string, Map<string, ScopedToolEntry>>();
 	/** Id of the next scoped entry a call-provoked refresh creates: a manager-wide counter that only goes up. */
 	#nextScopedToolEntry = 0;
@@ -577,6 +583,17 @@ export class MCPManager implements MCPManagerApi {
 		/** Where this manager's servers are hosted; the process-wide host when absent. Tests script their own. */
 		private hostAccess?: McpHostAccess,
 	) {}
+
+	/** Restrict this manager to only connect, mount, reconnect, or expose tools from `servers`. */
+	setEnforcedAllowedServers(servers: readonly string[] | undefined): void {
+		this.#enforcedAllowedServers = servers ? new Set(servers) : undefined;
+	}
+
+	#isServerAllowed(name: string | undefined): boolean {
+		return (
+			this.#enforcedAllowedServers === undefined || (name !== undefined && this.#enforcedAllowedServers.has(name))
+		);
+	}
 
 	/**
 	 * Re-point project config discovery and the advertised roots at `cwd` after
@@ -962,7 +979,20 @@ export class MCPManager implements MCPManagerApi {
 
 	/** Load configs and remember which servers built-in transforms dropped. */
 	async #discoverConfigs(options: LoadMCPConfigsOptions): Promise<LoadMCPConfigsResult> {
-		const loaded = await this.loadConfigs(this.cwd, options);
+		let effectiveOptions = options;
+		if (this.#enforcedAllowedServers !== undefined) {
+			const requested = options.allowedServers;
+			const scoped =
+				requested && requested.length > 0
+					? requested.filter(name => this.#enforcedAllowedServers!.has(name))
+					: [...this.#enforcedAllowedServers];
+			if (scoped.length === 0) {
+				this.#builtinDrops.clear();
+				return { configs: {}, sources: {}, exaApiKeys: [] };
+			}
+			effectiveOptions = { ...options, allowedServers: scoped };
+		}
+		const loaded = await this.loadConfigs(this.cwd, effectiveOptions);
 		this.#builtinDrops.clear();
 		const dropped = loaded.dropped ?? {};
 		for (const name in dropped) {
@@ -1111,6 +1141,12 @@ export class MCPManager implements MCPManagerApi {
 		const connectionTasks: ConnectionTask[] = [];
 
 		for (const [name, config] of Object.entries(configs)) {
+			if (!this.#isServerAllowed(name)) {
+				const message = `MCP server "${name}" is not allowed in this restricted session`;
+				errors.set(name, message);
+				reportedErrors.add(name);
+				continue;
+			}
 			this.#startupServers.add(name);
 			// Connecting a server by name (`/mcp enable`) ends its built-in drop.
 			this.#builtinDrops.delete(name);
@@ -1551,8 +1587,12 @@ export class MCPManager implements MCPManagerApi {
 	}
 
 	getTools(scope: MCPToolScope = OWNER_TOOL_SCOPE): CustomTool<TSchema, MCPToolDetails>[] {
-		if (this.#scopedTools.size === 0) return this.#tools;
-		return this.#tools.filter(tool => {
+		const visible =
+			this.#enforcedAllowedServers === undefined
+				? this.#tools
+				: this.#tools.filter(tool => this.#isServerAllowed(tool.mcpServerName));
+		if (this.#scopedTools.size === 0) return visible;
+		return visible.filter(tool => {
 			const entry = this.#scopedTools.get(tool.mcpServerName ?? "")?.get(tool.mcpToolName ?? "");
 			return entry === undefined || entry.scopes.has(scope);
 		});
@@ -1840,6 +1880,9 @@ export class MCPManager implements MCPManagerApi {
 		const { replace = false, signal } = options;
 		const nameError = validateServerName(name);
 		if (nameError) throw new Error(nameError);
+		if (!this.#isServerAllowed(name)) {
+			throw new Error(`MCP server "${name}" is not allowed in this restricted session`);
+		}
 		signal?.throwIfAborted();
 		const activate = config === undefined;
 		this.#assertMountable(name, activate, replace);
@@ -2125,6 +2168,7 @@ export class MCPManager implements MCPManagerApi {
 		name: string,
 		options?: MCPReconnectOptions & { manual?: boolean },
 	): Promise<MCPServerConnection | null> {
+		if (!this.#isServerAllowed(name)) return null;
 		const pending = this.#pendingReconnections.get(name);
 		if (pending) return pending;
 		const attempt = this.#doReconnect(name, options ?? {});
