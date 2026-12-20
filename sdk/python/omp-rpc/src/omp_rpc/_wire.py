@@ -1403,7 +1403,7 @@ class TodoAutoClearEvent:
 
 @dataclass(slots=True, frozen=True, kw_only=True)
 class TodoUpdatedEvent:
-    """The todo list was replaced outside the `todo` tool, e.g. by a `todo` call inside an eval cell. A direct `todo` call reports its list in its tool result instead."""
+    """The todo list was committed outside the native `todo` tool result path: a `todo` call inside an eval cell or through Cursor todo sync, or `/todo` and `set_todos` on a local session. A direct `todo` call reports its list in its tool result."""
     type: Literal["todo_updated"] = "todo_updated"
     phases: tuple[TodoPhase, ...]
 
@@ -4464,7 +4464,7 @@ class WireClient:
         return self._listen("todo_auto_clear", listener)
 
     def on_todo_updated(self, listener: Callable[[TodoUpdatedEvent], None]) -> Callable[[], None]:
-        """Subscribe to `todo_updated`: The todo list was replaced outside the `todo` tool, e.g. by a `todo` call inside an eval cell. A direct `todo` call reports its list in its tool result instead."""
+        """Subscribe to `todo_updated`: The todo list was committed outside the native `todo` tool result path: a `todo` call inside an eval cell or through Cursor todo sync, or `/todo` and `set_todos` on a local session. A direct `todo` call reports its list in its tool result."""
         return self._listen("todo_updated", listener)
 
     def on_irc_message(self, listener: Callable[[IrcMessageEvent], None]) -> Callable[[], None]:
