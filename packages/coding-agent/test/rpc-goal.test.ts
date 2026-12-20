@@ -930,6 +930,34 @@ describe("RpcGoalController continuation gate", () => {
 		expect(admitted).toEqual([C]);
 	});
 
+	test("a goal still exiting refuses /goal <objective>, /goal set and /guided-goal without changing anything", async () => {
+		const { session, controller } = fakeSession();
+		// The goal completed during the running turn; its exit runs at that turn's agent_end.
+		const exiting: GoalModeState = {
+			enabled: false,
+			mode: "exiting",
+			goal: { ...goalState("old").goal, status: "complete" },
+		};
+		session.setGoalModeState(exiting);
+		Object.assign(session.goalRuntime, {
+			createGoal: () => {
+				throw new Error("createGoal must not run");
+			},
+		});
+		const tools = session.getEnabledToolNames();
+		for (const start of [
+			() => controller.runCommand("new", { queued: true }),
+			() => controller.runCommand("set new", { queued: true }),
+			() => controller.startGuided("new", { queued: true }),
+		]) {
+			await expect(start()).rejects.toThrow("The previous goal is still finishing");
+		}
+		expect(session.getGoalModeState()).toBe(exiting);
+		expect(session.getEnabledToolNames()).toEqual(tools);
+		// Reading the goal is still allowed.
+		expect((await controller.runCommand("show")).message).toContain("old");
+	});
+
 	test("a continuation decided before the session closes is never admitted after it", async () => {
 		const { session, controller, admitted, yields } = fakeSession();
 		controller.observe(agentEnd);

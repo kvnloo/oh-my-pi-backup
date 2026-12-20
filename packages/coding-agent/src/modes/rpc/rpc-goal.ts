@@ -268,11 +268,13 @@ export class RpcGoalController {
 				}
 				if (active) throw new Error(GOAL_ALREADY_ACTIVE);
 				if (paused) throw new Error(GOAL_RESUME_FIRST);
+				this.#assertNotExiting(current);
 				this.#assertCanSubmit(options);
 				return await this.#withFirstTurnReserved(options, () => this.#startFromCommand(rest));
 			case "set":
 				if (!rest) throw new Error("Usage: /goal set <objective>");
 				if (paused) throw new Error(GOAL_RESUME_FIRST);
+				this.#assertNotExiting(current);
 				this.#assertCanSubmit(options);
 				return await this.#withFirstTurnReserved(options, () =>
 					active ? this.#replace(rest) : this.#startFromCommand(rest),
@@ -313,6 +315,7 @@ export class RpcGoalController {
 		const current = this.#session.getGoalModeState();
 		if (current?.enabled) throw new Error(GOAL_ALREADY_ACTIVE);
 		if (current?.goal.status === "paused") throw new Error(GOAL_RESUME_FIRST);
+		this.#assertNotExiting(current);
 		this.#assertCanSubmit(options);
 
 		// A mode switch: the kickoff request must declare the tool even while the prompt cache is warm.
@@ -322,6 +325,18 @@ export class RpcGoalController {
 			await this.#session.setActiveToolsByName([...enabledTools, "goal"], { modeSwitch: true });
 		}
 		return renderGuidedGoalInterview(initial);
+	}
+
+	/**
+	 * Refuse to start a goal or interview while the previous goal is still exiting: its completion is
+	 * journaled and its mode-owned tool removed at the end of the running turn, which would overwrite
+	 * a new goal or take the tool from the interview.
+	 * @param current the session's goal state
+	 */
+	#assertNotExiting(current: GoalModeState | undefined): void {
+		if (current?.mode === "exiting") {
+			throw new Error("The previous goal is still finishing. Try again when the current turn ends.");
+		}
 	}
 
 	/**
