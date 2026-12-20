@@ -502,9 +502,12 @@ export class RpcGoalController {
 	 */
 	async #pause(scope = this.#openScope()): Promise<void> {
 		await this.#session.goalRuntime.pauseGoal({ assertCurrent: () => this.#assertSameTranscript(scope) });
-		// The pause is saved; a branch while it reached the extensions owns its own goal tool and continuation.
-		if (this.#transcriptChanged(scope)) return;
-		await this.#exit();
+		// Queued like drop and completion, so a session change waits for it; a branch that already landed owns its
+		// own goal tool and continuation.
+		this.#queueExit(async () => {
+			if (!this.#transcriptChanged(scope)) await this.#exit();
+		});
+		await this.#exitTask;
 	}
 
 	/**

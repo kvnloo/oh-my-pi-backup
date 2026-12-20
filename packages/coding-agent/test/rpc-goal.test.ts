@@ -1099,6 +1099,32 @@ describe("RpcGoalController continuation gate", () => {
 		expect(session.getGoalModeState()?.goal.objective).toBe("journaled");
 	});
 
+	test("a branch waits for the /goal pause exit, so its restored goal still owns the goal tool", async () => {
+		const { session, controller, transcript, tools, journalGoal } = fakeSession();
+		session.setGoalModeState(undefined);
+		await controller.runCommand("ship it", { queued: false });
+		// The pause exit waits behind an outstanding tool change.
+		const releaseToolChange = holdNextToolChange(session);
+		const pausing = controller.runCommand("pause", { queued: false });
+		await nextMacrotask();
+		let changeStarted = false;
+		const change = controller.beginSessionChange().then(() => {
+			changeStarted = true;
+		});
+		await nextMacrotask();
+		expect(changeStarted).toBe(false);
+		releaseToolChange();
+		await change;
+		expect((await pausing).message).toBe("Goal paused.");
+		transcript.id = "t2";
+		journalGoal("goal");
+		await controller.endSessionChange();
+		expect(tools()).toContain("goal");
+		// Goal mode owns the re-enabled tool: dropping the branch's goal gives it back.
+		await controller.handle({ op: "drop" });
+		expect(tools()).toEqual(["read"]);
+	});
+
 	test("a branch landing while /goal creates the goal never touches the tools", async () => {
 		const { session, controller, transcript, tools } = fakeSession();
 		session.setGoalModeState(undefined);
