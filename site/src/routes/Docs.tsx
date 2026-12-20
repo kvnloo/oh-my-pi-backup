@@ -46,7 +46,7 @@ export function DocsRoute() {
 				e.preventDefault();
 				setSearchOpen(v => !v);
 			} else if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-				const target = e.target as HTMLElement | null;
+				const target = e.target instanceof Element ? e.target : null;
 				if (target?.closest("input, textarea, select, [contenteditable]")) return;
 				e.preventDefault();
 				setSearchOpen(true);

@@ -132,8 +132,6 @@ await writeFile(join(DIST, "llms-full.txt"), llmsFull.join("\n---\n\n"));
 /* Docs search index: one JSON file the palette fetches on first open. Sections
    are cut at the h2/h3 anchors the rehype headingIds plugin emitted into the
    same prerendered markup, so every result deep-links to the exact heading. */
-const MAX_SECTION_TEXT = 600;
-
 /** Prerendered markup with tags stripped; entity decode covers the head-adjacent set. */
 function htmlToText(fragment: string): string {
 	return fragment
@@ -163,12 +161,12 @@ for (const page of server.docsPages()) {
 	}
 	headings.forEach((h, i) => {
 		const bodyEnd = i + 1 < headings.length ? headings[i + 1].start : html.length;
-		const text = htmlToText(html.slice(h.end, bodyEnd)).slice(0, MAX_SECTION_TEXT);
+		const text = htmlToText(html.slice(h.end, bodyEnd));
 		if (!text) return;
 		searchIndex.push({ p: page.path, g: page.group, t: page.title, h: h.heading, a: h.anchor, x: text });
 	});
 }
-await writeFile(join(DIST, "docs-search.json"), `${JSON.stringify(searchIndex)}\n`);
+await Bun.write(join(DIST, "docs-search.json"), `${JSON.stringify(searchIndex)}\n`);
 
 if (headerRules.length > MAX_HEADER_RULES) {
 	throw new Error(`_headers needs ${headerRules.length} rules; Cloudflare Pages honours ${MAX_HEADER_RULES}`);

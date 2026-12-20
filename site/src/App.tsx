@@ -31,14 +31,29 @@ export function App() {
 	const { hash, pathname } = useLocation();
 	const ogArtboard = import.meta.env.DEV && pathname === "/og";
 
-	/* honor #anchor inside routes; otherwise scroll to top on path change */
+	/* honor #anchor inside routes; otherwise scroll to top on path change.
+	   The target doc's lazy MDX chunk can still be pending right after a palette
+	   jump, so retry the lookup briefly before falling back to the top. */
 	useEffect(() => {
 		if (hash) {
-			const el = document.getElementById(hash.slice(1));
-			if (el) {
-				el.scrollIntoView();
+			const id = hash.slice(1);
+			if (document.getElementById(id)) {
+				document.getElementById(id)!.scrollIntoView();
 				return;
 			}
+			const started = performance.now();
+			let raf = 0;
+			const retry = () => {
+				const el = document.getElementById(id);
+				if (el) {
+					el.scrollIntoView();
+					return;
+				}
+				if (performance.now() - started < 1500) raf = requestAnimationFrame(retry);
+				else window.scrollTo({ top: 0 });
+			};
+			raf = requestAnimationFrame(retry);
+			return () => cancelAnimationFrame(raf);
 		}
 		window.scrollTo({ top: 0 });
 	}, [hash]);

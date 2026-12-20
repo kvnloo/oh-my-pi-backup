@@ -27,13 +27,19 @@ type SearchRecord = {
 
 let indexPromise: Promise<SearchRecord[]> | null = null;
 
-/** Fetch once per session; a failure surfaces as a note in the palette. */
+/** Fetch once per session; a failure resets the cache so a reopen can retry. */
 function loadIndex(): Promise<SearchRecord[]> {
 	if (!indexPromise) {
-		indexPromise = fetch("/docs-search.json").then(res => {
-			if (!res.ok) throw new Error(`search index ${res.status}`);
-			return res.json() as Promise<SearchRecord[]>;
-		});
+		indexPromise = fetch("/docs-search.json").then(
+			res => {
+				if (!res.ok) throw new Error(`search index ${res.status}`);
+				return res.json() as Promise<SearchRecord[]>;
+			},
+			error => {
+				indexPromise = null;
+				throw error;
+			},
+		);
 	}
 	return indexPromise;
 }
@@ -49,7 +55,10 @@ function searchDocs(records: SearchRecord[], query: string): SearchRecord[] {
 		const heading = (record.h ?? "").toLowerCase();
 		const text = (record.x ?? "").toLowerCase();
 		if (!tokens.every(token => title.includes(token) || heading.includes(token) || text.includes(token))) continue;
-		const rank = title.includes(q) ? 0 : heading.includes(q) ? 1 : 2;
+		// Section records inherit the page title, so only a page-level record may
+		// claim a title rank; otherwise every section of a title match outranks
+		// a direct heading hit elsewhere.
+		const rank = !record.h && title.includes(q) ? 0 : heading.includes(q) ? 1 : 2;
 		hits.push({ record, rank });
 	}
 	return hits
@@ -104,25 +113,27 @@ export function DocsSearch({ open, onClose }: { open: boolean; onClose: () => vo
 	const [failed, setFailed] = useState(false);
 	const [active, setActive] = useState(0);
 	const inputRef = useRef<HTMLInputElement>(null);
+	const dialogRef = useRef<HTMLDivElement>(null);
 	const listRef = useRef<HTMLUListElement>(null);
 	const results = useMemo(() => (records ? searchDocs(records, query) : []), [records, query]);
 
 	useEffect(() => {
 		if (!open) return;
 		inputRef.current?.focus();
-		if (!records && !failed) {
+		if (!records) {
 			loadIndex()
-				.then(setRecords)
+				.then(res => {
+					setFailed(false);
+					setRecords(res);
+				})
 				.catch(() => setFailed(true));
 		}
-	}, [open, records, failed]);
+	}, [open, records]);
 
 	useEffect(() => {
 		if (!open) return;
-		const item = listRef.current?.children[Math.min(active, Math.max(results.length - 1, 0))] as
-			| HTMLElement
-			| undefined;
-		item?.scrollIntoView({ block: "nearest" });
+		const item = listRef.current?.children[Math.min(active, Math.max(results.length - 1, 0))];
+		if (item instanceof Element) item.scrollIntoView({ block: "nearest" });
 	}, [active, open, results]);
 
 	/* Close resets the query, so a later open starts clean (event-driven, not in an effect). */
@@ -130,6 +141,39 @@ export function DocsSearch({ open, onClose }: { open: boolean; onClose: () => vo
 		setQuery("");
 		setActive(0);
 		onClose();
+	};
+
+	/* Tab stays inside the dialog (aria-modal does not trap focus), and Escape
+	   works wherever focus is inside it. */
+	const trapKeys = (e: React.KeyboardEvent) => {
+		if (e.key === "Escape") {
+			e.preventDefault();
+			close();
+			return;
+		}
+		if (e.key !== "Tab") return;
+		const dialog = dialogRef.current;
+		const focusables = dialog
+			? Array.from(
+					dialog.querySelectorAll<HTMLElement>("input, button, [href], [tabindex]:not([tabindex='-1'])"),
+				).filter(el => !el.hasAttribute("disabled"))
+			: [];
+		if (!focusables.length) {
+			e.preventDefault();
+			inputRef.current?.focus();
+			return;
+		}
+		const first = focusables[0];
+		const last = focusables[focusables.length - 1];
+		const current = document.activeElement;
+		const inside = current !== null && dialog?.contains(current) === true;
+		if (e.shiftKey && (!inside || current === first)) {
+			e.preventDefault();
+			last.focus();
+		} else if (!e.shiftKey && (!inside || current === last)) {
+			e.preventDefault();
+			first.focus();
+		}
 	};
 
 	const go = (record: SearchRecord) => {
@@ -148,10 +192,12 @@ export function DocsSearch({ open, onClose }: { open: boolean; onClose: () => vo
 			role="presentation"
 		>
 			<div
+				ref={dialogRef}
 				role="dialog"
 				aria-modal="true"
 				aria-label="Search docs"
 				className="w-full max-w-[620px] border hairline bg-[var(--ink-2)]"
+				onKeyDown={trapKeys}
 				onClick={e => e.stopPropagation()}
 			>
 				<div className="flex items-center gap-3 border-b hairline px-4 py-3">
