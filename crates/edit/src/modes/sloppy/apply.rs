@@ -753,21 +753,32 @@ fn line_number_at(content: &str, offset: usize) -> usize {
 		+ 1
 }
 
-fn numbered_preview(content: &str, offset: usize) -> String {
+fn preview_window(content: &str, offset: usize) -> (usize, Vec<&str>) {
 	let lines = content.split('\n').collect::<Vec<_>>();
 	let anchor = line_number_at(content, offset.min(content.len())) - 1;
 	let mut start = anchor.saturating_sub(4);
 	if lines.len().saturating_sub(start) < 10 {
 		start = lines.len().saturating_sub(10);
 	}
+	(start, lines[start..(start + 10).min(lines.len())].to_vec())
+}
+
+fn numbered_preview(content: &str, offset: usize) -> String {
+	let (start, lines) = preview_window(content, offset);
 	lines
 		.iter()
-		.skip(start)
-		.take(10)
 		.enumerate()
 		.map(|(index, line)| format!("{}: {line}", start + index + 1))
 		.collect::<Vec<_>>()
 		.join("\n")
+}
+
+/// Numbered rows orient the model; the unnumbered copy is safe to paste into
+/// a literal `@@:find`, where a `N: ` gutter would be an instant 0-occurrence.
+fn copyable_preview(content: &str, offset: usize) -> (String, String) {
+	let numbered = numbered_preview(content, offset);
+	let literal = preview_window(content, offset).1.join("\n");
+	(numbered, literal)
 }
 
 fn display_fragment(text: &str) -> String {
@@ -887,9 +898,11 @@ fn no_match_error(
 		 region above and rebuild the old side from the exact current text."
 			.to_owned()
 	};
+	let (numbered, literal) = copyable_preview(content, offset);
 	EditError::matched(format!(
-		"{first}\nCurrent file content near the closest match (no re-read needed):\n{}\n{correction}",
-		numbered_preview(content, offset)
+		"{first}\nCurrent file content near the closest match (no re-read \
+		 needed):\n{numbered}\nSame region as literal text (no line-number gutter; usable verbatim \
+		 in @@:find):\n{literal}\n{correction}"
 	))
 }
 
@@ -1447,8 +1460,10 @@ fn no_op_error(
 					"\nYour rewrite normalized to text identical to these lines. Indentation-only \
 					 changes are applied verbatim; adjust the authored @@:rep if another whitespace \
 					 change was intended.\nCurrent file content near the closest match (no re-read \
-					 needed):\n{}",
-					numbered_preview(content, offset)
+					 needed):\n{}\nSame region as literal text (no line-number gutter; usable verbatim \
+					 in @@:find):\n{}",
+					numbered_preview(content, offset),
+					copyable_preview(content, offset).1
 				)
 			});
 	let hint = hint.map_or_default(|hint| format!("\n{hint}"));
