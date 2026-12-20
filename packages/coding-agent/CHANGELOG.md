@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `omp update` now updates `oh-my-pi` through mise instead of overwriting the binary when you use the short name `oh-my-pi` in your mise config ([#23624](https://github.com/can1357/oh-my-pi/pull/23624) by [@a-glapinski](https://github.com/a-glapinski)).
+
 ## [19.8.6] - 2026-12-20
 
 ### Fixed
