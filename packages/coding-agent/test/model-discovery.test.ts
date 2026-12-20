@@ -383,6 +383,28 @@ describe("ModelRegistry runtime discovery", () => {
 		expect(registry.find("gw", "unpriced")?.cost).toEqual(ZERO_COST);
 	});
 
+	test("openai-models-list reads Radiance-style nested capabilities (image flag, reasoning_efforts ladder)", async () => {
+		const registry = await discoverGateway("openai-models-list", [
+			{
+				id: "flashnext",
+				max_model_len: 272000,
+				capabilities: { image: true, reasoning: true, reasoning_efforts: ["none", "minimal", "low", "high", "xhigh"] },
+			},
+			{ id: "text-only" },
+		]);
+
+		const flash = registry.find("gw", "flashnext");
+		expect(flash?.input).toEqual(["text", "image"]);
+		expect(flash?.reasoning).toBe(true);
+		expect(flash?.thinking?.kind).toBe("ladder");
+		if (flash?.thinking?.kind === "ladder") {
+			expect(flash.thinking.efforts).toEqual(["minimal", "low", "high", "xhigh"]);
+		}
+		// A row without usable capability metadata keeps the fallback behavior.
+		const plain = registry.find("gw", "text-only");
+		expect(plain?.input).toEqual(["text"]);
+	});
+
 	test("does not coalesce or apply discovery across provider config changes", async () => {
 		writeRawModelsJson({ gw: provider("http://127.0.0.1:9992", "openai-models-list") });
 		const oldResponse = Promise.withResolvers<Response>();
