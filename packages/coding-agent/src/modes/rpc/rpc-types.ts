@@ -36,6 +36,7 @@ import type { LivePhase } from "../view-model/apps/live-visualizer";
 import type { RpcMessagesPage } from "./rpc-messages";
 import type { GoalModeState } from "../../goals/state";
 import type { RpcGoalOp, RpcGoalResult } from "./rpc-goal";
+import type { RpcLoopState } from "./rpc-loop";
 import type { BtwHistoryRecord } from "../../session/btw-history";
 
 // ============================================================================
@@ -266,6 +267,8 @@ export interface RpcSessionState {
 	contextUsage?: ContextUsage;
 	/** Current goal-mode state; `null` when the session has no goal. */
 	goal: GoalModeState | null;
+	/** Current loop-mode state; `null` when loop mode is off. */
+	loop: RpcLoopState | null;
 }
 
 export interface RpcAvailableSlashCommand {
@@ -756,6 +759,19 @@ export interface RpcBtwDeltaFrame {
 	type: "btw_delta";
 	recordId: string;
 	delta: string;
+}
+
+/** Loop mode changed; `null` once it ended. */
+export interface RpcLoopUpdatedFrame {
+	type: "loop_updated";
+	loop: RpcLoopState | null;
+}
+
+/** The session moved to another transcript; sent before any event of the new transcript. */
+export interface RpcSessionChangedFrame {
+	type: "session_changed";
+	sessionId: string;
+	sessionFile?: string;
 }
 
 /** Full record snapshot on every lifecycle change: started, complete, cancelled, error. */

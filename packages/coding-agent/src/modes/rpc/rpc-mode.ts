@@ -104,6 +104,7 @@ import { claimRpcInput, readRpcInputFrames } from "./rpc-input";
 import { pageRpcMessages, RPC_MESSAGES_PAGE_BUSY_ERROR, RpcMessagesPageError } from "./rpc-messages";
 import { RpcBtwController } from "./rpc-btw";
 import { RpcGoalController } from "./rpc-goal";
+import { RpcLoopController } from "./rpc-loop";
 import { RpcPlanController } from "./rpc-plan";
 import { DEFAULT_MODEL_PICKER_LIMIT, RpcModelPicker } from "./rpc-model-picker";
 import { RpcDictationBridge, type RpcDictationControllerFactory } from "./rpc-dictation";
@@ -1796,16 +1797,28 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	const extensionUserMessageTracker = new RpcExtensionUserMessageTracker();
 	const wordPredictor = new RpcWordPredictor();
 	const btw = new RpcBtwController(session, output);
+	// Loop mode re-sends its prompt after each yield; an iteration abandoned while waiting re-checks settlement.
+	const loopController = new RpcLoopController(session, {
+		onUpdate: loop => output({ type: "loop_updated", loop }),
+		onNotice: (level, message) => output({ type: "notice", level, message, source: "loop" }),
+		onIterationDropped: () => void settleWatcher.check(),
+		resetSession: () => resetLoopSession(),
+	});
 	// A continuation abandoned while waiting leaves nothing to end the activity stretch: re-check settlement.
-	const goalController = new RpcGoalController(session, () => void settleWatcher.check());
-	// A scheduled or held goal turn will start a turn: every settle report treats it as busy,
-	// and any report of "not settled" for that reason is later closed by `session_settled`.
-	const goalTurnScheduled = watchedScheduledTurnProbe(
-		() => goalController.continuationPending,
+	// An active loop owns the next turn, so goal continuation waits for it to end.
+	const goalController = new RpcGoalController(
+		session,
+		() => void settleWatcher.check(),
+		() => loopController.enabled,
+	);
+	// A scheduled or held goal continuation, or a scheduled loop iteration, will start a turn: every settle
+	// report treats it as busy, and any report of "not settled" for that reason is later closed by `session_settled`.
+	const scheduledTurn = watchedScheduledTurnProbe(
+		() => goalController.continuationPending || loopController.iterationPending,
 		() => settleWatcher,
 	);
-	const settleWatcher = new RpcSessionSettleWatcher(session, output, goalTurnScheduled);
-	const promptResults = new RpcPromptResults(session, output, goalTurnScheduled, {
+	const settleWatcher = new RpcSessionSettleWatcher(session, output, scheduledTurn);
+	const promptResults = new RpcPromptResults(session, output, scheduledTurn, {
 		costCapRefusal: () => session.costCapRefusal,
 		// A follow-up an IRC wake parks off the queue is put back after the wake turn, which never read it.
 		isQueued: message =>
@@ -1818,16 +1831,32 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	const sessionEvents = new RpcSessionEventForwarder(output);
 
 	const pendingExtensionRequests = new RpcPendingExtensionRequests();
+	let announcedSessionId = session.sessionManager.getSessionId();
+	/**
+	 * Reports a transcript change once: from the session's switch reconciler (after the change commits, and again
+	 * after a failed switch rolls back) or before the first session event of the new transcript, whichever is first.
+	 */
+	const announceTranscript = (): void => {
+		const sessionId = session.sessionManager.getSessionId();
+		if (sessionId === announcedSessionId) return;
+		announcedSessionId = sessionId;
+		output({ type: "session_changed", sessionId, sessionFile: session.sessionFile });
+		loopController.checkSession();
+	};
 	// Plan approvals are approval-flagged selects that name the plan file, so the host can open it.
-	const planController = new RpcPlanController(session, (request, signal) =>
-		requestRpcDialog(
-			pendingExtensionRequests,
-			output,
-			{ signal },
-			undefined,
-			{ method: "select", approval: true, ...request },
-			response => parseValueDialogResponse(response, undefined),
-		),
+	// The plan controller owns the session's switch reconciler, which also carries the transcript-boundary hook.
+	const planController = new RpcPlanController(
+		session,
+		(request, signal) =>
+			requestRpcDialog(
+				pendingExtensionRequests,
+				output,
+				{ signal },
+				undefined,
+				{ method: "select", approval: true, ...request },
+				response => parseValueDialogResponse(response, undefined),
+			),
+		announceTranscript,
 	);
 	const hostToolBridge = new RpcHostToolBridge(output);
 	const hostUriBridge = new RpcHostUriBridge(output);
@@ -2119,43 +2148,58 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	};
 	inputRead.then(rejectStartupDialogs, rejectStartupDialogs);
 
+	// Session changes the CLI starts itself (extension commands, a loop reset) get the same goal
+	// quiesce/reattach as the host's session commands below.
+	const runCliSessionChange = <T extends { cancelled: boolean }>(
+		change: () => Promise<T>,
+		{ detachesRun }: { detachesRun: boolean },
+	): Promise<T> =>
+		withSessionChange(async () => {
+			await stopDictationForSessionChange();
+			await btw.close();
+			await goalController.beginSessionChange();
+			using runEnd = watchRunEnd(session);
+			let result: T | undefined;
+			try {
+				result = await change();
+				return result;
+			} finally {
+				// Reattaches only if the session actually changed, then re-checks settlement. A change that throws
+				// detached the run if it ended it or no turn streams any more; a refusal throws while it still streams.
+				await goalController.endSessionChange({
+					detachedRun: detachesRun && (result ? !result.cancelled : runEnd.ended || !session.isStreaming),
+				});
+				// A reconcile this change queued behind a running one can outlast every handler's hold:
+				// hold settlement until it has run. Never awaited here, since an extension hook inside
+				// that running reconcile may be what started this change.
+				const releaseTail = settleWatcher.hold();
+				void goalController.settled().then(releaseTail, releaseTail);
+				if (result && !result.cancelled) {
+					// As for the host's new/switch commands: a detached run never yields, so
+					// close the prompts it was answering. Branch and navigation leave a live
+					// run streaming to its normal yield.
+					if (detachesRun) promptResults.abortOpen();
+					void settleWatcher.check();
+				}
+			}
+		});
+	/** A `reset` loop's new session, made the way the host's `new_session` makes one. */
+	const resetLoopSession = async (): Promise<boolean> => {
+		const result = await runCliSessionChange(
+			async () => {
+				const switched = await session.newSession();
+				if (switched) subagentRegistry?.clear();
+				return { cancelled: !switched };
+			},
+			{ detachesRun: true },
+		);
+		return !result.cancelled;
+	};
+
 	// Set up extensions with RPC-based UI context
 	await initializeExtensions(session, {
 		mode: "rpc",
-		// Extension-initiated session changes get the same goal quiesce/reattach as the commands below.
-		wrapSessionChange: <T extends { cancelled: boolean }>(
-			change: () => Promise<T>,
-			{ detachesRun }: { detachesRun: boolean },
-		): Promise<T> =>
-			withSessionChange(async () => {
-				await stopDictationForSessionChange();
-				await btw.close();
-				await goalController.beginSessionChange();
-				using runEnd = watchRunEnd(session);
-				let result: T | undefined;
-				try {
-					result = await change();
-					return result;
-				} finally {
-					// Reattaches only if the session actually changed, then re-checks settlement. A change that throws
-					// detached the run if it ended it or no turn streams any more; a refusal throws while it still streams.
-					await goalController.endSessionChange({
-						detachedRun: detachesRun && (result ? !result.cancelled : runEnd.ended || !session.isStreaming),
-					});
-					// A reconcile this change queued behind a running one can outlast every handler's hold:
-					// hold settlement until it has run. Never awaited here, since an extension hook inside
-					// that running reconcile may be what started this change.
-					const releaseTail = settleWatcher.hold();
-					void goalController.settled().then(releaseTail, releaseTail);
-					if (result && !result.cancelled) {
-						// As for the host's new/switch commands: a detached run never yields, so
-						// close the prompts it was answering. Branch and navigation leave a live
-						// run streaming to its normal yield.
-						if (detachesRun) promptResults.abortOpen();
-						void settleWatcher.check();
-					}
-				}
-			}),
+		wrapSessionChange: runCliSessionChange,
 		reportSendError: (action, err) => {
 			output(error(undefined, action, err.message));
 		},
@@ -2175,10 +2219,14 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 
 	// Output all agent events as JSON; prompt results follow the frame that settled them.
 	session.subscribe(event => {
+		// switch and branch run their hooks before the reconciler: a hook-started turn's first event must not
+		// reach the host before the transcript it belongs to.
+		announceTranscript();
 		sessionEvents.forward(event);
-		// Before the prompt-result and settle reports: a goal continuation decided at this
+		// Before the prompt-result and settle reports: a goal continuation or loop iteration decided at this
 		// agent_end is scheduled (and reported as pending) before either reads settlement.
 		goalController.observe(event);
+		loopController.observe(event);
 		promptResults.observe(event);
 		settleWatcher.observe(event);
 	});
@@ -2211,6 +2259,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				logger.error(message);
 				output({ type: "notice", level: "error", message, source: "btw-history" });
 			});
+			loopController.dispose();
 			// Close the realtime call (microphone, socket) before the session it delegates into.
 			dictationBridge.dispose();
 			await liveBridge.stop();
@@ -2341,6 +2390,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 						signal: builtinAbort.signal,
 						// `--no-ui` hosts show no dialogs, so they cannot approve a plan.
 						setPlanMode: options.headless ? undefined : enabled => planController.setEnabled(enabled),
+						runLoopCommand: args => loopController.command(args),
 						runCommandInBackground: task => {
 							backgroundedBuiltin = true;
 							shutdownCoordinator.track(task().finally(() => builtinCommandAborts.delete(builtinAbort)));
@@ -2387,6 +2437,9 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 						images,
 						...(command.type === "prompt" ? { streamingBehavior: command.streamingBehavior } : {}),
 						onPromptAdmitted,
+						// A loop waiting for its prompt takes this one only once it reaches the agent:
+						// a prompt an extension or custom command handles locally is never repeated.
+						onPromptReachedAgent: () => loopController.capturePrompt(text),
 						onPromptQueued: queued => promptResults.queued(ticket, queued),
 						throwOnDrop: true,
 					}),
@@ -2472,6 +2525,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 
 			case "abort": {
 				goalController.stopForHostAbort();
+				loopController.stopForHostAbort();
 				abortBuiltinCommands("RPC command aborted by host");
 				await session.abort({ reason: USER_INTERRUPT_LABEL });
 				return success(id, "abort");
@@ -2483,6 +2537,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				// abort()'s stranded-queue drain can run it.
 				const restored = promptResults.withdraw(() => session.clearQueue({ forInterrupt: true }));
 				goalController.stopForHostAbort();
+				loopController.stopForHostAbort();
 				abortBuiltinCommands("RPC command aborted by host");
 				await session.abort({
 					reason: USER_INTERRUPT_LABEL,
@@ -2519,6 +2574,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 
 			case "abort_and_prompt": {
 				goalController.stopForHostAbort();
+				loopController.stopForHostAbort();
 				abortBuiltinCommands("RPC command aborted by host");
 				await session.abort({ reason: USER_INTERRUPT_LABEL });
 				const ticket = promptResults.begin(id);
@@ -2778,6 +2834,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					})),
 					contextUsage: session.getContextUsage(),
 					goal: session.getGoalModeState() ?? null,
+					loop: loopController.state,
 				};
 				return success(id, "get_state", state);
 			}

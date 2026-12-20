@@ -139,6 +139,14 @@ export const frameDefs = {
 		"Full side-question record on every lifecycle change (started, complete, cancelled, error); the last one per id wins.",
 	),
 	CommandOutputEvent: doc({ type: "'command_output'", text: "string" }, "Output of a builtin slash command."),
+	LoopUpdatedEvent: doc(
+		{ type: "'loop_updated'", loop: "LoopState | null" },
+		"Loop mode changed: enabled, prompt set, paused, an iteration counted, or ended (`null`).",
+	),
+	SessionChangedEvent: doc(
+		{ type: "'session_changed'", sessionId: "string", "sessionFile?": "string" },
+		"The session moved to another transcript (a host session command, an extension command, a `/loop` reset, or a failed switch rolling back). Sent before any event of the new transcript; reload with `get_state` and `get_messages`.",
+	),
 	SessionInfoUpdateEvent: doc(
 		{ type: "'session_info_update'", "title?": "string", sessionId: "string" },
 		"A builtin slash command changed the session title.",

@@ -92,13 +92,17 @@ export class RpcPlanController {
 	 *
 	 * @param session the session whose plan mode this controller drives
 	 * @param requestApproval shows a plan approval to the host
+	 * @param onSessionSwitch called first, synchronously, each time the session's switch reconciler runs: a
+	 *   transcript change has committed and no `session_switch` hook has run yet
 	 */
-	constructor(session: RpcPlanSession, requestApproval: RpcPlanApprovalPrompt) {
+	constructor(session: RpcPlanSession, requestApproval: RpcPlanApprovalPrompt, onSessionSwitch?: () => void) {
 		this.#session = session;
 		this.#requestApproval = requestApproval;
 		// A transcript reopened in plan mode starts outside it, as a new, switched or forked one does.
 		this.#leaveJournaledPlanMode();
+		// The session has one reconciler slot; it also carries the host's transcript-boundary hook.
 		session.setSessionSwitchReconciler(async () => {
+			onSessionSwitch?.();
 			await this.#reset();
 			this.#leaveJournaledPlanMode();
 		});

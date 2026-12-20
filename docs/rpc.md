@@ -691,6 +691,19 @@ turn, sent as a hidden `goal-continuation` message.
 When the agent completes the goal, the goal tool is removed again and
 `get_state.goal` becomes `null`.
 
+### `/loop` over RPC
+
+Prompting `/loop` runs loop mode as in the interactive TUI: after every yield the loop prompt is sent again as a normal user message, bounded by a count or duration or gated by a `--while`/`--until` command, with `loop.mode` deciding whether the session is compacted or reset first.
+
+- `/loop` with no prompt turns the loop on and waits: the next host prompt that reaches the agent becomes the loop prompt (a prompt an extension or custom command handles locally does not). `/loop <prompt>` turns it on and sends the prompt. On an active loop, `/loop <prompt>` replaces the prompt and a bare `/loop` ends it. `/loop off` always ends it.
+- `get_state.loop` is `null` when the loop is off, otherwise `{ state: "waiting" | "running" | "paused", limit?, condition? }`. Every change is also sent as `{ type: "loop_updated", loop }`. Why a loop ended (limit reached, condition halted or failed, session changed) is sent as a `notice` with `source: "loop"`.
+- `abort`, `abort_and_restore_queue` and `abort_and_prompt` pause the loop; the next host prompt becomes the loop prompt and resumes it. A provider error also pauses it.
+- While an iteration is decided but not yet started, the session is not reported as settled.
+- A loop belongs to one transcript: `new_session`, `switch_session`, `branch`, `fork`, `open_session` and the same changes made by extensions end it. A `reset` loop moves to its own new session and keeps going.
+- Goal continuation waits while a loop is on.
+
+`{ type: "session_changed", sessionId, sessionFile? }` is sent whenever the session moves to another transcript, whoever started the change (a host command, an extension command or a `reset` loop), and again with the old id when a failed switch rolls back. It comes before any event of the new transcript; reload with `get_state` and `get_messages`.
+
 ### `set_slow_mode` payload
 
 `set_slow_mode` turns `/slow` on or off for the active model, exactly like the

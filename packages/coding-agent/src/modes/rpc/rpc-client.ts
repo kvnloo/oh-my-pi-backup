@@ -30,6 +30,7 @@ import {
 } from "./rpc-messages";
 import type {
 	RpcAbortAndRestoreQueueResult,
+	RpcSessionChangedFrame,
 	RpcAvailableCommandsUpdateFrame,
 	RpcBtwDeltaFrame,
 	RpcBtwHistoryRecord,
@@ -46,6 +47,7 @@ import type {
 	RpcHostToolResult,
 	RpcHostToolUpdate,
 	RpcLiveFrame,
+	RpcLoopUpdatedFrame,
 	RpcNavigateTreeResult,
 	RpcOpenSessionResult,
 	RpcPromptResultFrame,
@@ -289,6 +291,14 @@ function isRpcBtwDeltaFrame(value: unknown): value is RpcBtwDeltaFrame {
 	);
 }
 
+function isRpcLoopUpdatedFrame(value: unknown): value is RpcLoopUpdatedFrame {
+	return isRecord(value) && value.type === "loop_updated" && (value.loop === null || isRecord(value.loop));
+}
+
+function isRpcSessionChangedFrame(value: unknown): value is RpcSessionChangedFrame {
+	return isRecord(value) && value.type === "session_changed" && typeof value.sessionId === "string";
+}
+
 function isRpcBtwRecordFrame(value: unknown): value is RpcBtwRecordFrame {
 	return isRecord(value) && value.type === "btw_record" && isRecord(value.record);
 }
@@ -358,6 +368,8 @@ export class RpcClient {
 	#availableCommandsUpdateListeners = new Set<RpcAvailableCommandsUpdateListener>();
 	#btwDeltaListeners = new Set<(frame: RpcBtwDeltaFrame) => void>();
 	#btwRecordListeners = new Set<(record: RpcBtwHistoryRecord, inject?: string) => void>();
+	#loopUpdatedListeners = new Set<(loop: RpcLoopUpdatedFrame["loop"]) => void>();
+	#sessionChangedListeners = new Set<(frame: RpcSessionChangedFrame) => void>();
 	#promptResultListeners = new Set<RpcPromptResultListener>();
 	#sessionSettledListeners = new Set<RpcSessionSettledListener>();
 	#liveListeners = new Set<RpcLiveListener>();
@@ -680,6 +692,18 @@ export class RpcClient {
 	onBtwDelta(listener: (frame: RpcBtwDeltaFrame) => void): () => void {
 		this.#btwDeltaListeners.add(listener);
 		return () => this.#btwDeltaListeners.delete(listener);
+	}
+
+	/** Subscribe to `loop_updated` frames: loop mode's new state, or `null` once it ended. */
+	onLoopUpdated(listener: (loop: RpcLoopUpdatedFrame["loop"]) => void): () => void {
+		this.#loopUpdatedListeners.add(listener);
+		return () => this.#loopUpdatedListeners.delete(listener);
+	}
+
+	/** Subscribe to `session_changed` frames: the session moved to another transcript. */
+	onSessionChanged(listener: (frame: RpcSessionChangedFrame) => void): () => void {
+		this.#sessionChangedListeners.add(listener);
+		return () => this.#sessionChangedListeners.delete(listener);
 	}
 
 	/**
@@ -1723,6 +1747,16 @@ export class RpcClient {
 
 		if (isRpcBtwRecordFrame(data)) {
 			for (const listener of this.#btwRecordListeners) listener(data.record, data.inject);
+			return;
+		}
+
+		if (isRpcLoopUpdatedFrame(data)) {
+			for (const listener of this.#loopUpdatedListeners) listener(data.loop);
+			return;
+		}
+
+		if (isRpcSessionChangedFrame(data)) {
+			for (const listener of this.#sessionChangedListeners) listener(data);
 			return;
 		}
 

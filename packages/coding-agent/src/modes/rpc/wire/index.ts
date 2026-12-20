@@ -83,6 +83,8 @@ const notificationDefs = {
 			"CommandOutputEvent",
 			"SessionInfoUpdateEvent",
 			"ConfigUpdateEvent",
+			"LoopUpdatedEvent",
+			"SessionChangedEvent",
 			"RpcFrameErrorEvent",
 			"RpcAgentEvent",
 		].join(" | "),

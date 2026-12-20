@@ -651,6 +651,37 @@ class GoalResult:
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
+class LoopIterationsLimit:
+    """A loop bounded by a count of automatic iterations."""
+    kind: Literal["iterations"] = "iterations"
+    initial: int
+    remaining: int
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class LoopDurationLimit:
+    """A loop bounded by time; `deadlineMs` is epoch milliseconds."""
+    kind: Literal["duration"] = "duration"
+    duration_ms: int
+    deadline_ms: int
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class LoopCondition:
+    """`--while`/`--until` gate: `until` continues while the command fails, otherwise while it succeeds."""
+    command: str
+    until: bool
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class LoopState:
+    """Loop mode: `waiting` for its first prompt, `running` its prompt, or `paused` until the next host prompt."""
+    state: Literal["waiting", "running", "paused"]
+    limit: LoopLimit | None = None
+    condition: LoopCondition | None = None
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
 class UsageLimitLowPriority:
     """Requests are served on the provider's low-priority (slow) lane."""
     stage: Literal["low_priority"] = "low_priority"
@@ -744,6 +775,8 @@ class SessionState:
     context_usage: ContextUsage | None = None
     goal: GoalModeState | None = None
     """Current goal mode; null when the session has no goal."""
+    loop: LoopState | None = None
+    """Loop mode; null when off. `/loop` switches it."""
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
@@ -1638,6 +1671,21 @@ class CommandOutputEvent:
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
+class LoopUpdatedEvent:
+    """Loop mode changed: enabled, prompt set, paused, an iteration counted, or ended (`null`)."""
+    type: Literal["loop_updated"] = "loop_updated"
+    loop: LoopState | None
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class SessionChangedEvent:
+    """The session moved to another transcript (a host session command, an extension command, a `/loop` reset, or a failed switch rolling back). Sent before any event of the new transcript; reload with `get_state` and `get_messages`."""
+    type: Literal["session_changed"] = "session_changed"
+    session_id: str
+    session_file: str | None = None
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
 class SessionInfoUpdateEvent:
     """A builtin slash command changed the session title."""
     type: Literal["session_info_update"] = "session_info_update"
@@ -1943,6 +1991,10 @@ AssistantMessageEvent: TypeAlias = AssistantStartEvent | AssistantTextStartEvent
 """Streaming update for one assistant message, discriminated by `type`."""
 
 
+LoopLimit: TypeAlias = LoopIterationsLimit | LoopDurationLimit
+"""A loop's budget, discriminated by `kind`: iterations left, or a deadline."""
+
+
 UsageLimitState: TypeAlias = UsageLimitLowPriority | UsageLimitWrapUp
 """Provider-neutral state of an account past its usage limit, discriminated by `stage`."""
 
@@ -1951,7 +2003,7 @@ RpcAgentEvent: TypeAlias = AgentStartEvent | AgentEndEvent | TurnStartEvent | Tu
 """A session event, discriminated by `type`; `set_event_filter` selects which are sent."""
 
 
-RpcNotification: TypeAlias = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | RpcFrameErrorEvent | RpcAgentEvent | UnknownNotification
+RpcNotification: TypeAlias = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | LoopUpdatedEvent | SessionChangedEvent | RpcFrameErrorEvent | RpcAgentEvent | UnknownNotification
 """Unsolicited outbound frame (everything except responses and host tool/URI requests), discriminated by `type`."""
 
 
@@ -2250,6 +2302,41 @@ def parse_goal_result(value: object, path: str = "GoalResult") -> GoalResult:
     )
 
 
+def parse_loop_iterations_limit(value: object, path: str = "LoopIterationsLimit") -> LoopIterationsLimit:
+    payload = expect_object(value, path)
+    required(payload, "kind", cast('Decoder[Literal["iterations"]]', literal(frozenset({"iterations"}))), path)
+    return LoopIterationsLimit(
+        initial=required(payload, "initial", decode_int, path),
+        remaining=required(payload, "remaining", decode_int, path),
+    )
+
+
+def parse_loop_duration_limit(value: object, path: str = "LoopDurationLimit") -> LoopDurationLimit:
+    payload = expect_object(value, path)
+    required(payload, "kind", cast('Decoder[Literal["duration"]]', literal(frozenset({"duration"}))), path)
+    return LoopDurationLimit(
+        duration_ms=required(payload, "durationMs", decode_int, path),
+        deadline_ms=required(payload, "deadlineMs", decode_int, path),
+    )
+
+
+def parse_loop_condition(value: object, path: str = "LoopCondition") -> LoopCondition:
+    payload = expect_object(value, path)
+    return LoopCondition(
+        command=required(payload, "command", decode_str, path),
+        until=required(payload, "until", decode_bool, path),
+    )
+
+
+def parse_loop_state(value: object, path: str = "LoopState") -> LoopState:
+    payload = expect_object(value, path)
+    return LoopState(
+        state=required(payload, "state", cast('Decoder[Literal["waiting", "running", "paused"]]', literal(frozenset({"waiting", "running", "paused"}))), path),
+        limit=optional(payload, "limit", parse_loop_limit, path),
+        condition=optional(payload, "condition", parse_loop_condition, path),
+    )
+
+
 def parse_usage_limit_low_priority(value: object, path: str = "UsageLimitLowPriority") -> UsageLimitLowPriority:
     payload = expect_object(value, path)
     required(payload, "stage", cast('Decoder[Literal["low_priority"]]', literal(frozenset({"low_priority"}))), path)
@@ -2326,6 +2413,7 @@ def parse_session_state(value: object, path: str = "SessionState") -> SessionSta
         dump_tools=defaulted(payload, "dumpTools", array(parse_tool_descriptor), path, ()),
         context_usage=optional(payload, "contextUsage", parse_context_usage, path),
         goal=defaulted(payload, "goal", nullable(parse_goal_mode_state), path, None),
+        loop=defaulted(payload, "loop", nullable(parse_loop_state), path, None),
     )
 
 
@@ -3302,6 +3390,23 @@ def parse_command_output_event(value: object, path: str = "CommandOutputEvent") 
     )
 
 
+def parse_loop_updated_event(value: object, path: str = "LoopUpdatedEvent") -> LoopUpdatedEvent:
+    payload = expect_object(value, path)
+    required(payload, "type", cast('Decoder[Literal["loop_updated"]]', literal(frozenset({"loop_updated"}))), path)
+    return LoopUpdatedEvent(
+        loop=required(payload, "loop", nullable(parse_loop_state), path),
+    )
+
+
+def parse_session_changed_event(value: object, path: str = "SessionChangedEvent") -> SessionChangedEvent:
+    payload = expect_object(value, path)
+    required(payload, "type", cast('Decoder[Literal["session_changed"]]', literal(frozenset({"session_changed"}))), path)
+    return SessionChangedEvent(
+        session_id=required(payload, "sessionId", decode_str, path),
+        session_file=optional(payload, "sessionFile", decode_str, path),
+    )
+
+
 def parse_session_info_update_event(value: object, path: str = "SessionInfoUpdateEvent") -> SessionInfoUpdateEvent:
     payload = expect_object(value, path)
     required(payload, "type", cast('Decoder[Literal["session_info_update"]]', literal(frozenset({"session_info_update"}))), path)
@@ -3622,6 +3727,10 @@ def parse_logout_result(value: object, path: str = "LogoutResult") -> LogoutResu
     )
 
 
+def parse_loop_limit(value: object, path: str = "LoopLimit") -> LoopLimit:
+    return dispatch("kind", _LOOP_LIMIT_CASES)(value, path)
+
+
 def parse_usage_limit_state(value: object, path: str = "UsageLimitState") -> UsageLimitState:
     return dispatch("stage", _USAGE_LIMIT_STATE_CASES)(value, path)
 
@@ -3637,6 +3746,12 @@ def parse_notification(value: object, path: str = "notification") -> RpcNotifica
     if not isinstance(tag, str) or tag not in _RPC_NOTIFICATION_CASES:
         return UnknownNotification(decode_json_object(payload, path))
     return _RPC_NOTIFICATION_CASES[tag](payload, tag)
+
+
+_LOOP_LIMIT_CASES: Final[dict[str, Decoder[LoopLimit]]] = {
+        "iterations": parse_loop_iterations_limit,
+        "duration": parse_loop_duration_limit,
+}
 
 
 _USAGE_LIMIT_STATE_CASES: Final[dict[str, Decoder[UsageLimitState]]] = {
@@ -3706,6 +3821,8 @@ _RPC_NOTIFICATION_CASES: Final[dict[str, Decoder[RpcNotification]]] = {
         "command_output": parse_command_output_event,
         "session_info_update": parse_session_info_update_event,
         "config_update": parse_config_update_event,
+        "loop_updated": parse_loop_updated_event,
+        "session_changed": parse_session_changed_event,
         "rpc_frame_error": parse_rpc_frame_error_event,
         "agent_start": parse_rpc_agent_event,
         "agent_end": parse_rpc_agent_event,
@@ -4322,6 +4439,14 @@ class WireClient:
         """Subscribe to `config_update`: A builtin slash command changed the model configuration."""
         return self._listen("config_update", listener)
 
+    def on_loop_updated(self, listener: Callable[[LoopUpdatedEvent], None]) -> Callable[[], None]:
+        """Subscribe to `loop_updated`: Loop mode changed: enabled, prompt set, paused, an iteration counted, or ended (`null`)."""
+        return self._listen("loop_updated", listener)
+
+    def on_session_changed(self, listener: Callable[[SessionChangedEvent], None]) -> Callable[[], None]:
+        """Subscribe to `session_changed`: The session moved to another transcript (a host session command, an extension command, a `/loop` reset, or a failed switch rolling back). Sent before any event of the new transcript; reload with `get_state` and `get_messages`."""
+        return self._listen("session_changed", listener)
+
     def on_rpc_frame_error(self, listener: Callable[[RpcFrameErrorEvent], None]) -> Callable[[], None]:
         """Subscribe to `rpc_frame_error`: An event could not fit within the transport limits and was dropped."""
         return self._listen("rpc_frame_error", listener)
@@ -4582,6 +4707,12 @@ __all__ = [
     "LogoutAccountConnection",
     "LogoutAccountLink",
     "LogoutResult",
+    "LoopCondition",
+    "LoopDurationLimit",
+    "LoopIterationsLimit",
+    "LoopLimit",
+    "LoopState",
+    "LoopUpdatedEvent",
     "ManualCompactionEndEvent",
     "ManualCompactionStartEvent",
     "MessageContent",
@@ -4628,6 +4759,7 @@ __all__ = [
     "SelectOptionDetail",
     "SelectUiRequest",
     "SessionAiu",
+    "SessionChangedEvent",
     "SessionCredits",
     "SessionEntries",
     "SessionInfoUpdateEvent",
@@ -4784,6 +4916,12 @@ __all__ = [
     "parse_logout_account_connection",
     "parse_logout_account_link",
     "parse_logout_result",
+    "parse_loop_condition",
+    "parse_loop_duration_limit",
+    "parse_loop_iterations_limit",
+    "parse_loop_limit",
+    "parse_loop_state",
+    "parse_loop_updated_event",
     "parse_manual_compaction_end_event",
     "parse_manual_compaction_start_event",
     "parse_message_end_event",
@@ -4824,6 +4962,7 @@ __all__ = [
     "parse_select_option_detail",
     "parse_select_ui_request",
     "parse_session_aiu",
+    "parse_session_changed_event",
     "parse_session_credits",
     "parse_session_entries",
     "parse_session_info_update_event",
