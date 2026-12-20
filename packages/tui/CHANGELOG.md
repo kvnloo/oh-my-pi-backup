@@ -5,6 +5,15 @@
 ### Fixed
 
 - Routed terminal mouse input on `<image onMouse>` to the fitted picture cells and preserved hit targets when fullscreen scrolling clips an image ([#22185](https://github.com/can1357/oh-my-pi/issues/22185), [#23144](https://github.com/can1357/oh-my-pi/pull/23144) by [@Yahiro025](https://github.com/Yahiro025)).
+## [19.8.5] - 2026-12-20
+
+### Changed
+
+- Updated the working spinner to a three-dot snake around the full Braille cell, so it is vertically centered instead of sitting high.
+
+### Fixed
+
+- Fixed fullscreen wheel scrolling stopping after the terminal pane lost focus in multiplexers that still deliver the wheel to unfocused panes, such as Herdr ([#23494](https://github.com/can1357/oh-my-pi/issues/23494)).
 
 ## [19.8.3] - 2026-12-19
 
