@@ -9333,11 +9333,6 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		return this.#recovery.servingModel;
 	}
 
-	/** Selector this session returns to when an active retry fallback is released. */
-	get retryFallbackRestoreSelector(): string | undefined {
-		return this.#recovery.retryFallbackRestoreSelector;
-	}
-
 	/** Install the interactive decision surface for reserve-triggered model changes; it waits for the user mid-turn. */
 	setUsageFallbackConfirmer(confirmer: UsageFallbackConfirmer | undefined): void {
 		this.#usageFallbackConfirmer = confirmer
@@ -15981,6 +15976,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	): Promise<{ switched: boolean }> {
 		await this.#releaseDefaultRoleModel();
 		return this.#models.setModel(model, role, options);
+	}
+
+	/** Selector this session returns to when an active retry fallback is released. */
+	get retryFallbackRestoreSelector(): string | undefined {
+		return this.#recovery.retryFallbackRestoreSelector;
 	}
 
 	/** Reapply a changed default after plan mode restores its entry model. */
