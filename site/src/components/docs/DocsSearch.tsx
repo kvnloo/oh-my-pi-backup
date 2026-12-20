@@ -1,0 +1,233 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+
+/* ---------------------------------------------------------------- *
+ *  Docs search palette. Fetches /docs-search.json (written by
+ *  scripts/prerender.ts at build time) on first open, filters it
+ *  client-side, and deep-links to the heading anchors the MDX build
+ *  already emits. Square corners, hairlines, mono microlabels per
+ *  the Cyanotype rules; no decorative motion.
+ * ---------------------------------------------------------------- */
+
+/** One searchable unit: a page (no heading) or a section under an h2/h3. */
+type SearchRecord = {
+	/** Page slug appended to /docs ("" = docs index). */
+	p: string;
+	/** Sidebar group. */
+	g: string;
+	/** Page title. */
+	t: string;
+	/** Section heading text. */
+	h?: string;
+	/** Heading anchor id from the rehype headingIds plugin. */
+	a?: string;
+	/** Section body text. */
+	x?: string;
+};
+
+let indexPromise: Promise<SearchRecord[]> | null = null;
+
+/** Fetch once per session; a failure surfaces as a note in the palette. */
+function loadIndex(): Promise<SearchRecord[]> {
+	if (!indexPromise) {
+		indexPromise = fetch("/docs-search.json").then(res => {
+			if (!res.ok) throw new Error(`search index ${res.status}`);
+			return res.json() as Promise<SearchRecord[]>;
+		});
+	}
+	return indexPromise;
+}
+
+/** All query tokens must hit; title matches rank above heading, heading above body. */
+function searchDocs(records: SearchRecord[], query: string): SearchRecord[] {
+	const q = query.toLowerCase().trim();
+	const tokens = q.split(/\s+/).filter(Boolean);
+	if (!tokens.length) return [];
+	const hits: Array<{ record: SearchRecord; rank: number }> = [];
+	for (const record of records) {
+		const title = record.t.toLowerCase();
+		const heading = (record.h ?? "").toLowerCase();
+		const text = (record.x ?? "").toLowerCase();
+		if (!tokens.every(token => title.includes(token) || heading.includes(token) || text.includes(token))) continue;
+		const rank = title.includes(q) ? 0 : heading.includes(q) ? 1 : 2;
+		hits.push({ record, rank });
+	}
+	return hits
+		.sort((a, b) => a.rank - b.rank)
+		.slice(0, 12)
+		.map(hit => hit.record);
+}
+
+/** Snippet around the first matched token, with an ellipsis only where text was cut. */
+function snippet(record: SearchRecord, query: string): string {
+	const text = record.x ?? "";
+	if (!text) return "";
+	const lower = text.toLowerCase();
+	const token =
+		query
+			.toLowerCase()
+			.trim()
+			.split(/\s+/)
+			.find(t => t.length > 0) ?? "";
+	const at = token ? lower.indexOf(token) : -1;
+	if (at < 0) return text.slice(0, 140);
+	const start = Math.max(0, at - 48);
+	const end = Math.min(text.length, start + 140);
+	return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`;
+}
+
+/** Route a result resolves to: /docs, /docs/<slug>, plus the #anchor when it has one. */
+function hrefFor(record: SearchRecord): string {
+	const base = record.p ? `/docs/${record.p}` : "/docs";
+	return record.a ? `${base}#${record.a}` : base;
+}
+
+/** Small square launcher shown above the sidebar. */
+export function DocsSearchButton({ onOpen }: { onOpen: () => void }) {
+	return (
+		<button
+			type="button"
+			onClick={onOpen}
+			className="mb-6 flex w-full items-center justify-between gap-3 border hairline px-3 py-2 text-left text-[12px] text-[var(--fg-dim)] hover:border-[var(--rule-strong)] hover:text-[var(--fg)] transition"
+		>
+			<span>Search docs</span>
+			<span className="mono-fig text-[10px] uppercase tracking-[0.22em] text-[var(--fg-faint)]">⌘K</span>
+		</button>
+	);
+}
+
+/** Modal palette: ⌘K/Ctrl+K or `/` opens, arrows move, Enter navigates, Esc closes. */
+export function DocsSearch({ open, onClose }: { open: boolean; onClose: () => void }) {
+	const navigate = useNavigate();
+	const [query, setQuery] = useState("");
+	const [records, setRecords] = useState<SearchRecord[] | null>(null);
+	const [failed, setFailed] = useState(false);
+	const [active, setActive] = useState(0);
+	const inputRef = useRef<HTMLInputElement>(null);
+	const listRef = useRef<HTMLUListElement>(null);
+	const results = useMemo(() => (records ? searchDocs(records, query) : []), [records, query]);
+
+	useEffect(() => {
+		if (!open) return;
+		inputRef.current?.focus();
+		if (!records && !failed) {
+			loadIndex()
+				.then(setRecords)
+				.catch(() => setFailed(true));
+		}
+	}, [open, records, failed]);
+
+	useEffect(() => {
+		if (!open) return;
+		const item = listRef.current?.children[Math.min(active, Math.max(results.length - 1, 0))] as
+			| HTMLElement
+			| undefined;
+		item?.scrollIntoView({ block: "nearest" });
+	}, [active, open, results]);
+
+	/* Close resets the query, so a later open starts clean (event-driven, not in an effect). */
+	const close = () => {
+		setQuery("");
+		setActive(0);
+		onClose();
+	};
+
+	const go = (record: SearchRecord) => {
+		close();
+		navigate(hrefFor(record));
+	};
+
+	const activeIndex = Math.min(active, Math.max(results.length - 1, 0));
+
+	if (!open) return null;
+
+	return (
+		<div
+			className="fixed inset-0 z-50 bg-black/75 flex items-start justify-center px-4 pt-[12vh]"
+			onClick={close}
+			role="presentation"
+		>
+			<div
+				role="dialog"
+				aria-modal="true"
+				aria-label="Search docs"
+				className="w-full max-w-[620px] border hairline bg-[var(--ink-2)]"
+				onClick={e => e.stopPropagation()}
+			>
+				<div className="flex items-center gap-3 border-b hairline px-4 py-3">
+					<span className="mono-fig text-[10px] uppercase tracking-[0.24em] text-[var(--accent)]">search</span>
+					<input
+						ref={inputRef}
+						value={query}
+						onChange={e => setQuery(e.target.value)}
+						onKeyDown={e => {
+							if (e.key === "Escape") {
+								close();
+							} else if (e.key === "ArrowDown") {
+								e.preventDefault();
+								setActive(i => Math.min(i + 1, Math.max(results.length - 1, 0)));
+							} else if (e.key === "ArrowUp") {
+								e.preventDefault();
+								setActive(i => Math.max(i - 1, 0));
+							} else if (e.key === "Enter" && results[activeIndex]) {
+								e.preventDefault();
+								go(results[activeIndex]);
+							}
+						}}
+						placeholder="Search the docs…"
+						aria-label="Search the docs"
+						className="w-full bg-transparent text-[14px] text-[var(--fg)] outline-none placeholder:text-[var(--fg-faint)]"
+					/>
+					<span className="mono-fig text-[10px] uppercase tracking-[0.22em] text-[var(--fg-faint)]">esc</span>
+				</div>
+				{failed && (
+					<div className="px-4 py-6 text-[13px] text-[var(--fg-dim)]">
+						Search index unavailable — it is generated by the production build.
+					</div>
+				)}
+				{!failed && !records && (
+					<div className="px-4 py-6 mono-fig text-[10px] uppercase tracking-[0.22em] text-[var(--fg-faint)]">
+						loading…
+					</div>
+				)}
+				{!failed && records && !query.trim() && (
+					<div className="px-4 py-6 mono-fig text-[10px] uppercase tracking-[0.22em] text-[var(--fg-faint)]">
+						{records.length ? `${new Set(records.map(r => r.p)).size} pages · type to search` : "no entries"}
+					</div>
+				)}
+				{!failed && records && query.trim() && results.length === 0 && (
+					<div className="px-4 py-6 text-[13px] text-[var(--fg-dim)]">No matches for “{query.trim()}”.</div>
+				)}
+				{results.length > 0 && (
+					<ul ref={listRef} className="max-h-[55vh] overflow-y-auto">
+						{results.map((record, i) => (
+							<li key={`${record.p}-${record.a ?? ""}`} className="border-b hairline last:border-b-0">
+								<button
+									type="button"
+									onMouseEnter={() => setActive(i)}
+									onClick={() => go(record)}
+									className={`block w-full px-4 py-3 text-left transition ${
+										i === activeIndex ? "bg-[var(--ink-3)]" : ""
+									}`}
+								>
+									<div className="flex items-baseline justify-between gap-3">
+										<span className="text-[13.5px] text-[var(--fg)]">{record.t}</span>
+										<span className="mono-fig text-[10px] uppercase tracking-[0.22em] text-[var(--fg-faint)]">
+											{record.g}
+										</span>
+									</div>
+									{record.h && <div className="mt-1 text-[12px] text-[var(--accent-2)]">{record.h}</div>}
+									{record.x && (
+										<div className="mt-1 text-[12px] leading-[1.5] text-[var(--fg-dim)]">
+											{snippet(record, query)}
+										</div>
+									)}
+								</button>
+							</li>
+						))}
+					</ul>
+				)}
+			</div>
+		</div>
+	);
+}
