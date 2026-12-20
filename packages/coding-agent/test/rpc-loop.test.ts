@@ -13,6 +13,7 @@ import {
 import { cfgLoopMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { removeWithRetries, withTimeout } from "@oh-my-pi/pi-utils";
+import { untilSettled } from "./helpers/rpc-settled";
 import { waitFor } from "./helpers/t-coding-agen-34";
 
 /** Text of a user message, whether its content is a string or text blocks. */
@@ -60,18 +61,6 @@ describe("RPC /loop", () => {
 			if (event.type === "notice") notices.push(event as (typeof notices)[number]);
 		});
 		return { rpc, loops, notices };
-	}
-
-	/** Runs `action`, then waits for the next session_settled frame. */
-	async function untilSettled(rpc: RpcClient, label: string, action: () => Promise<unknown>): Promise<void> {
-		const settled = Promise.withResolvers<void>();
-		const unsubscribe = rpc.onSessionSettled(() => settled.resolve());
-		try {
-			await action();
-			await withTimeout(settled.promise, 15_000, `${label} never settled`);
-		} finally {
-			unsubscribe();
-		}
 	}
 
 	/** Resolves once `count` user messages with `text` have started. */
@@ -306,7 +295,7 @@ describe("RpcLoopController", () => {
 		mode: "prompt" | "compact" | "reset";
 		waitForIdle?: (fake: FakeLoop) => void;
 		compact?: (fake: FakeLoop) => void;
-		prepare?: (fake: FakeLoop, prompt: string) => Promise<RpcLoopSend>;
+		prepare?: (fake: FakeLoop, prompt: string, stale: () => boolean) => Promise<RpcLoopSend | null>;
 	}): Promise<FakeLoop> {
 		const settings = await Settings.init({ inMemory: true, cwd: os.tmpdir() });
 		cfgLoopMode.set(settings, options.mode);
@@ -351,7 +340,7 @@ describe("RpcLoopController", () => {
 			onIterationDropped: () => {
 				state.drops++;
 			},
-			prepare: async prompt => (options.prepare ? options.prepare(fake, prompt) : fake.send(prompt)),
+			prepare: async (prompt, stale) => (options.prepare ? options.prepare(fake, prompt, stale) : fake.send(prompt)),
 		});
 		const fake: FakeLoop = {
 			controller,
@@ -516,22 +505,36 @@ describe("RpcLoopController", () => {
 		expect(notices).toEqual([expect.stringContaining("No API key for anthropic")]);
 	});
 
-	test("/loop off while a skill loop prompt is being built sends nothing", async () => {
+	test.each([
+		["/loop off", (controller: RpcLoopController): void => void controller.command("off")],
+		[
+			"a session change",
+			(controller: RpcLoopController, state: { sessionId: string }): void => {
+				state.sessionId = "second";
+				controller.checkSession();
+			},
+		],
+	] as const)("%s while a skill loop prompt loads stops it before it renders", async (_label, act) => {
 		const building = Promise.withResolvers<void>();
 		const release = Promise.withResolvers<void>();
+		let rendered = false;
 		const { controller, state, sent, begin } = await fakeLoop({
 			mode: "prompt",
-			prepare: async (fake, prompt) => {
+			prepare: async (fake, prompt, stale) => {
 				building.resolve();
 				await release.promise;
+				// Rendering can write to the transcript, so a left-behind build must stop before it.
+				if (stale()) return null;
+				rendered = true;
 				return fake.send(prompt);
 			},
 		});
 		await begin("go", "/skill:x");
 		await withTimeout(building.promise, 5_000, "The skill build never started");
-		controller.command("off");
+		act(controller, state);
 		release.resolve();
 		await waitFor(() => state.drops === 1);
+		expect(rendered).toBe(false);
 		expect(sent).toEqual([]);
 		expect(controller.iterationPending).toBe(false);
 	});

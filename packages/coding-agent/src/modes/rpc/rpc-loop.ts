@@ -63,8 +63,10 @@ export interface RpcLoopHooks {
 	 * must admit the prompt synchronously, so the readiness check just before it still holds.
 	 *
 	 * @param prompt the loop prompt
+	 * @param stale tells whether the loop left this iteration behind (off, abort, new prompt, session change)
+	 * @returns the send, or `null` when the build stopped because the iteration went stale
 	 */
-	prepare(prompt: string): Promise<RpcLoopSend>;
+	prepare(prompt: string, stale: () => boolean): Promise<RpcLoopSend | null>;
 }
 
 const LIMIT_REACHED = "Loop limit reached. Loop mode disabled.";
@@ -406,9 +408,9 @@ export class RpcLoopController {
 		if (stale()) return this.#drop(generation);
 
 		// Build the prompt (a skill reads its file), then send it once nothing else runs.
-		let send: RpcLoopSend;
+		let send: RpcLoopSend | null;
 		try {
-			send = await this.#hooks.prepare(this.#prompt!);
+			send = await this.#hooks.prepare(this.#prompt!, stale);
 		} catch (error) {
 			// A failure of a build the loop already left behind (abort, new prompt, off) must not end the loop it is now.
 			if (stale()) return this.#drop(generation);
@@ -416,6 +418,7 @@ export class RpcLoopController {
 			this.#disable({ level: "warning", message: `Loop prompt failed: ${reason}. Loop mode disabled.` });
 			return this.#drop(generation);
 		}
+		if (!send) return this.#drop(generation);
 		// Checked in this frame, so nothing can run between the check and the send.
 		do {
 			await this.#settle();

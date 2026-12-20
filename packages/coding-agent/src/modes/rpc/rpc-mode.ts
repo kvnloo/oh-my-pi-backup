@@ -339,6 +339,27 @@ export async function runRpcSkillCommand(
 }
 
 /**
+ * Builds a skill prompt: reads the skill file, then renders it. Rendering authorizes model tags, which can write a
+ * model alias to the current transcript, so it runs only while `isCurrent` still holds.
+ *
+ * @param session the session whose skill and transcript are used
+ * @param invocation the resolved `/skill:` invocation
+ * @param isCurrent tells whether the submission is still wanted; omitted means always
+ * @returns the built prompt, or `"cancelled"` when `isCurrent` turned false while building
+ */
+export async function buildRpcSkillPrompt(
+	session: RpcSkillCommandSession,
+	invocation: RpcSkillInvocation,
+	isCurrent?: () => boolean | Promise<boolean>,
+): Promise<BuiltSkillPromptMessage | "cancelled"> {
+	const loaded = await loadSkillPrompt(invocation.skill, session);
+	if (isCurrent && !(await isCurrent())) return "cancelled";
+	const built = await session.renderUserSkillPrompt(loaded.skill, invocation, loaded.body);
+	if (isCurrent && !(await isCurrent())) return "cancelled";
+	return built;
+}
+
+/**
  * Skill branch of the `prompt` command: resolves the invocation cheaply, then
  * registers the slow dispatch with watchAndReportPromptResult and awaits
  * admission (or completion, for a message that settles without ever being
@@ -372,10 +393,8 @@ export async function dispatchRpcSkillPrompt(input: {
 	// still fails immediately (a stale one is read from its rediscovered
 	// replacement first). Rendering (and authorizing model tags) happens
 	// only after the in-flight submission survives the currentness check.
-	const loaded = await loadSkillPrompt(invocation.skill, input.session);
-	if (input.isCurrent && !(await input.isCurrent())) return "cancelled";
-	const built = await input.session.renderUserSkillPrompt(loaded.skill, invocation, loaded.body);
-	if (input.isCurrent && !(await input.isCurrent())) return "cancelled";
+	const built = await buildRpcSkillPrompt(input.session, invocation, input.isCurrent);
+	if (built === "cancelled") return "cancelled";
 	// A drop or failure before admission still resolves this wait: the watcher
 	// reports it separately as a prompt_result.
 	await watchAndReportPromptResult({
@@ -1818,13 +1837,14 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		},
 		onNotice: (level, message) => output({ type: "notice", level, message, source: "loop" }),
 		onIterationDropped: () => void settleWatcher.check(),
-		prepare: async prompt => {
+		prepare: async (prompt, stale) => {
 			// A skill loop prompt is built (its file read) before the send, so the send itself admits at once.
 			const invocation = resolveRpcSkillInvocation(session, prompt);
 			// A drop rejects, so the loop sees that no turn will follow.
 			if (!invocation) return () => session.prompt(prompt, { throwOnDrop: true });
-			const loaded = await loadSkillPrompt(invocation.skill, session);
-			const built = await session.renderUserSkillPrompt(loaded.skill, invocation, loaded.body);
+			// A build the loop left behind stops before rendering, which can write to the transcript.
+			const built = await buildRpcSkillPrompt(session, invocation, () => !stale());
+			if (built === "cancelled") return null;
 			return () => runRpcSkillCommand(session, invocation, "steer", built);
 		},
 	});

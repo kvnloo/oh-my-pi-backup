@@ -14,6 +14,7 @@ import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-
 import { isSessionSettled, type SessionSettleState } from "@oh-my-pi/pi-coding-agent/session/session-settle";
 import type { GoalModeState } from "@oh-my-pi/pi-coding-agent/goals/state";
 import { removeWithRetries, withTimeout } from "@oh-my-pi/pi-utils";
+import { untilSettled } from "./helpers/rpc-settled";
 import { settleFlags } from "./helpers/settle-session";
 
 function nextMacrotask(): Promise<void> {
@@ -83,18 +84,6 @@ describe("RPC goal command", () => {
 		});
 		await client.start();
 		return client;
-	}
-
-	/** Runs `action`, then waits for the next session_settled frame. */
-	async function untilSettled(rpc: RpcClient, label: string, action: () => Promise<unknown>): Promise<void> {
-		const settled = Promise.withResolvers<void>();
-		const unsubscribe = rpc.onSessionSettled(() => settled.resolve());
-		try {
-			await action();
-			await withTimeout(settled.promise, 15_000, `${label} never settled`);
-		} finally {
-			unsubscribe();
-		}
 	}
 
 	/** Resolves once an event matching `match` arrives; dispose to unsubscribe. */
