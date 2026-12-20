@@ -388,7 +388,7 @@ describe("ModelRegistry runtime discovery", () => {
 			{
 				id: "flashnext",
 				max_model_len: 272000,
-				capabilities: { image: true, reasoning: true, reasoning_efforts: ["none", "minimal", "low", "high", "xhigh"] },
+				capabilities: { image: true, reasoning: true, reasoning_efforts: ["none", "low", "medium", "high"] },
 			},
 			{ id: "text-only" },
 		]);
@@ -396,10 +396,8 @@ describe("ModelRegistry runtime discovery", () => {
 		const flash = registry.find("gw", "flashnext");
 		expect(flash?.input).toEqual(["text", "image"]);
 		expect(flash?.reasoning).toBe(true);
-		expect(flash?.thinking?.kind).toBe("ladder");
-		if (flash?.thinking?.kind === "ladder") {
-			expect(flash.thinking.efforts).toEqual(["minimal", "low", "high", "xhigh"]);
-		}
+		expect(flash?.thinking?.mode).toBe("effort");
+		expect(flash?.thinking?.efforts).toEqual(["low", "medium", "high"]);
 		// A row without usable capability metadata keeps the fallback behavior.
 		const plain = registry.find("gw", "text-only");
 		expect(plain?.input).toEqual(["text"]);
