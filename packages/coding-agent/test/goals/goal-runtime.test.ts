@@ -256,7 +256,8 @@ describe("goal runtime", () => {
 
 	it("replaceGoal and onBudgetMutated write nothing once the caller's session changed during the usage flush", async () => {
 		for (const mutate of [
-			(runtime: GoalRuntime, assertCurrent: () => void) => runtime.replaceGoal({ objective: "Second", assertCurrent }),
+			(runtime: GoalRuntime, assertCurrent: () => void) =>
+				runtime.replaceGoal({ objective: "Second", assertCurrent }),
 			(runtime: GoalRuntime, assertCurrent: () => void) => runtime.onBudgetMutated(500, { assertCurrent }),
 		]) {
 			const h = createHarness(goalState({ objective: "Existing", tokenBudget: 100 }));
