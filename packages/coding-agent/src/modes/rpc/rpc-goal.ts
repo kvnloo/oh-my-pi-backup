@@ -414,9 +414,10 @@ export class RpcGoalController {
 		// enabled beforehand stays enabled when the goal ends.
 		const enabledTools = this.#session.getEnabledToolNames();
 		const state = await start();
-		this.#goalToolAddedByMode = !enabledTools.includes("goal");
+		// A `/guided-goal` interview may already have added the tool: it stays goal mode's to remove.
+		this.#goalToolAddedByMode ||= !enabledTools.includes("goal");
 		await this.#session.setActiveToolsByName([...new Set([...enabledTools, "goal"])], {
-			modeSwitch: this.#goalToolAddedByMode,
+			modeSwitch: !enabledTools.includes("goal"),
 		});
 		this.#session.setGoalModeState(state);
 		this.#resetContinuation();

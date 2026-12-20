@@ -585,6 +585,18 @@ describe("RPC goal command", () => {
 		expect(toolsOf(await rpc.getState())).not.toContain("goal");
 	}, 30_000);
 
+	test("a goal set by hand after /guided-goal gives back the interview's tool when dropped", async () => {
+		const rpc = await start({ continuation: false, script: "idle" });
+		const toolsBefore = toolsOf(await rpc.getState());
+		await untilSettled(rpc, "/guided-goal kickoff", () => rpc.prompt("/guided-goal tighten tests"));
+		await untilSettled(rpc, "/goal first turn", () => rpc.prompt("/goal tighten tests"));
+		expect(toolsOf(await rpc.getState())).toContain("goal");
+		await rpc.prompt("/goal drop");
+		const state = await rpc.getState();
+		expect(state.goal).toBeNull();
+		expect(toolsOf(state)).toEqual(toolsBefore);
+	}, 30_000);
+
 	test("a busy session refuses /goal and /guided-goal without a streamingBehavior, and queues them with one", async () => {
 		const rpc = await start({ continuation: false, script: "slow" });
 		using stalled = nextEvent(rpc, event => event.type === "message_end" && event.message?.role === "user");
