@@ -77,6 +77,8 @@ export class RpcGoalController {
 	 * aborted turn's own end cannot schedule another goal turn whatever its activity.
 	 */
 	#hostStopped = false;
+	/** Host prompts carrying a goal's first turn that are not yet admitted or failed; continuation waits for them. */
+	#firstTurnReservations = 0;
 	/** A continuation has been decided and is waiting for the session to go idle. */
 	#continuationScheduled = false;
 	/** Bumped by a host abort or session change; a waiting continuation from before is void. */
@@ -241,10 +243,15 @@ export class RpcGoalController {
 	 * Creating or replacing returns the objective as the prompt of the goal's first turn, so the host
 	 * submits it once and the continuation driver takes over from that turn's end.
 	 * @param args raw text after `/goal`
-	 * @param options `queued`: the host prompt can queue behind a running turn (it has a streamingBehavior)
+	 * @param options `queued`: the host prompt can queue behind a running turn (it has a streamingBehavior);
+	 *   `onFirstTurnReserved`: receives the release of the hold on continuation that a returned first-turn
+	 *   prompt takes, for the host to call once that prompt is admitted, fails or is never sent
 	 * @returns a status line and/or the first turn's prompt; refusals throw
 	 */
-	async runCommand(args: string, options?: { queued?: boolean }): Promise<GoalCommandResult> {
+	async runCommand(
+		args: string,
+		options?: { queued?: boolean; onFirstTurnReserved?: (release: () => void) => void },
+	): Promise<GoalCommandResult> {
 		await this.settled();
 		this.#assertCanEnter();
 		const { sub, rest } = parseGoalSubcommand(args);
@@ -262,13 +269,14 @@ export class RpcGoalController {
 				if (active) throw new Error(GOAL_ALREADY_ACTIVE);
 				if (paused) throw new Error(GOAL_RESUME_FIRST);
 				this.#assertCanSubmit(options);
-				return await this.#startFromCommand(rest);
+				return await this.#withFirstTurnReserved(options, () => this.#startFromCommand(rest));
 			case "set":
 				if (!rest) throw new Error("Usage: /goal set <objective>");
 				if (paused) throw new Error(GOAL_RESUME_FIRST);
 				this.#assertCanSubmit(options);
-				if (!active) return await this.#startFromCommand(rest);
-				return await this.#replace(rest);
+				return await this.#withFirstTurnReserved(options, () =>
+					active ? this.#replace(rest) : this.#startFromCommand(rest),
+				);
 			case "show":
 				return { message: current ? formatGoalDetails(current) : "No goal set." };
 			case "pause":
@@ -325,6 +333,37 @@ export class RpcGoalController {
 		if (this.#session.isStreaming && !options?.queued) {
 			throw new Error("The agent is busy. Send the command with a streamingBehavior, or wait for the turn to end.");
 		}
+	}
+
+	/**
+	 * Run `start` with goal continuation held back, so a turn that ends while the goal is set up
+	 * cannot schedule a continuation ahead of the first turn the host is about to submit.
+	 * The release only lifts the hold: the admitted first turn's own end schedules the next continuation,
+	 * and a first turn that failed must not start the goal on its own.
+	 * @param options `onFirstTurnReserved` hands the release to the host; without it the hold ends with `start`
+	 * @param start sets up the goal and returns its first turn's prompt
+	 * @returns what `start` returns
+	 */
+	async #withFirstTurnReserved(
+		options: { onFirstTurnReserved?: (release: () => void) => void } | undefined,
+		start: () => Promise<GoalCommandResult>,
+	): Promise<GoalCommandResult> {
+		this.#firstTurnReservations++;
+		let held = true;
+		const release = () => {
+			if (!held) return;
+			held = false;
+			this.#firstTurnReservations--;
+		};
+		if (!options?.onFirstTurnReserved) {
+			try {
+				return await start();
+			} finally {
+				release();
+			}
+		}
+		options.onFirstTurnReserved(release);
+		return await start();
 	}
 
 	/** Create a goal whose first turn the host submits; no continuation is scheduled ahead of it. */
@@ -564,6 +603,8 @@ export class RpcGoalController {
 		const session = this.#session;
 		if (!cfgGoalContinuationModes.get(session.settings).includes(RPC_GOAL_CONTINUATION_MODE)) return false;
 		if (this.#hostStopped || this.#suppressContinuation || session.isDisposed) return false;
+		// A goal's first turn is on its way through a host prompt.
+		if (this.#firstTurnReservations > 0) return false;
 		if (session.getPlanModeState()?.enabled) return false;
 		const state = session.getGoalModeState();
 		if (!state?.enabled || state.goal.status !== "active") return false;

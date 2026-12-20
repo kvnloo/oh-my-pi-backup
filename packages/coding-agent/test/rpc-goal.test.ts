@@ -871,6 +871,65 @@ describe("RpcGoalController continuation gate", () => {
 		expect(controller.continuationPending).toBe(false);
 	});
 
+	test("a turn that ends while /goal sets up the goal schedules no continuation ahead of the first turn", async () => {
+		const { session, controller, admitted } = fakeSession();
+		session.setGoalModeState(undefined);
+		// As in the runtime, the new goal is active as soon as it is created; the tool change is held.
+		const toolChange = Promise.withResolvers<void>();
+		Object.assign(session.goalRuntime, {
+			createGoal: async ({ objective }: { objective: string }) => {
+				const state = goalState(objective, "active", "g2");
+				session.setGoalModeState(state);
+				return state;
+			},
+		});
+		Object.assign(session, { setActiveToolsByName: () => toolChange.promise });
+		let release: (() => void) | undefined;
+		const result = controller.runCommand("ship it", {
+			queued: true,
+			onFirstTurnReserved: next => {
+				release = next;
+			},
+		});
+		await nextMacrotask();
+		// The running turn ends mid-setup.
+		controller.observe(agentEnd);
+		toolChange.resolve();
+		expect(await result).toEqual({ prompt: "ship it" });
+		await nextMacrotask();
+		expect(admitted).toEqual([]);
+		expect(controller.continuationPending).toBe(false);
+
+		// Admission of the first turn lifts the hold without starting a turn; that turn's end continues the goal.
+		release?.();
+		await nextMacrotask();
+		expect(admitted).toEqual([]);
+		controller.observe(agentEnd);
+		await nextMacrotask();
+		expect(admitted).toEqual([C]);
+	});
+
+	test("a released first-turn hold leaves later goal commands free to continue", async () => {
+		const { session, controller, admitted } = fakeSession();
+		session.setGoalModeState(undefined);
+		let release: (() => void) | undefined;
+		await controller.runCommand("ship it", {
+			queued: false,
+			onFirstTurnReserved: next => {
+				release = next;
+			},
+		});
+		// The first turn's prompt failed before admission: the host releases the hold, and nothing runs.
+		release?.();
+		release?.();
+		await nextMacrotask();
+		expect(admitted).toEqual([]);
+		await controller.handle({ op: "pause" });
+		await controller.handle({ op: "resume" });
+		await nextMacrotask();
+		expect(admitted).toEqual([C]);
+	});
+
 	test("a continuation decided before the session closes is never admitted after it", async () => {
 		const { session, controller, admitted, yields } = fakeSession();
 		controller.observe(agentEnd);

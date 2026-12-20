@@ -2274,6 +2274,8 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			if (!(await isCurrent())) return "cancelled";
 			let text = command.message;
 			let images = command.images;
+			// Set when `/goal` holds goal continuation back for the first turn this prompt carries.
+			let releaseGoalFirstTurn: (() => void) | undefined;
 			// The client's user is attending: peers this instance is talking to get a fresh wake budget.
 			if (text.trim() || images?.length) agentMesh()?.noteUserInput();
 			const runner = session.extensionRunner;
@@ -2316,6 +2318,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				// A builtin can change the session (`/session delete`): its outcome, and the prompt_result
 				// it leads to, come before session_settled. Released before a returned prompt is dispatched.
 				const releaseSettle = settleWatcher.hold();
+				let dispatchesBuiltinPrompt = false;
 				try {
 					const builtinResult = await executeAcpBuiltinSlashCommand(text, {
 						session,
@@ -2343,7 +2346,12 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 						setPlanMode: options.headless ? undefined : enabled => planController.setEnabled(enabled),
 						// Only a prompt sent with a streamingBehavior can be queued behind a running turn.
 						runGoalCommand: args =>
-							goalController.runCommand(args, { queued: command.streamingBehavior !== undefined }),
+							goalController.runCommand(args, {
+								queued: command.streamingBehavior !== undefined,
+								onFirstTurnReserved: release => {
+									releaseGoalFirstTurn = release;
+								},
+							}),
 						startGuidedGoal: initial =>
 							goalController.startGuided(initial, { queued: command.streamingBehavior !== undefined }),
 						runCommandInBackground: task => {
@@ -2379,26 +2387,34 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 							return "local";
 						}
 						text = builtinResult.prompt;
+						dispatchesBuiltinPrompt = true;
 					}
 				} finally {
 					releaseSettle();
+					// No prompt follows (failure, cancellation or a local outcome): nothing will carry a reserved first turn.
+					if (!dispatchesBuiltinPrompt) releaseGoalFirstTurn?.();
 				}
 			}
-			if (!(await isCurrent()) || !ticket) return "cancelled";
-			await watchAndReportPromptResult({
-				ticket,
-				startPrompt: onPromptAdmitted =>
-					session.prompt(text, {
-						images,
-						...(command.type === "prompt" ? { streamingBehavior: command.streamingBehavior } : {}),
-						onPromptAdmitted,
-						onPromptQueued: queued => promptResults.queued(ticket, queued),
-						throwOnDrop: true,
-					}),
-				results: promptResults,
-				onError: onPromptError(command.id, command.type),
-				extensionUserMessageTracker,
-			});
+			try {
+				if (!(await isCurrent()) || !ticket) return "cancelled";
+				await watchAndReportPromptResult({
+					ticket,
+					startPrompt: onPromptAdmitted =>
+						session.prompt(text, {
+							images,
+							...(command.type === "prompt" ? { streamingBehavior: command.streamingBehavior } : {}),
+							onPromptAdmitted,
+							onPromptQueued: queued => promptResults.queued(ticket, queued),
+							throwOnDrop: true,
+						}),
+					results: promptResults,
+					onError: onPromptError(command.id, command.type),
+					extensionUserMessageTracker,
+				});
+			} finally {
+				// Resolved once the prompt is admitted or failed before admission; its own turn end drives continuation.
+				releaseGoalFirstTurn?.();
+			}
 			return "admitted";
 		});
 	// Abort controllers for builtin commands whose work outlives the prompt
