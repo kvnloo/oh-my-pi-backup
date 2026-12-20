@@ -693,12 +693,12 @@ When the agent completes the goal, the goal tool is removed again and
 
 ### `/loop` over RPC
 
-Prompting `/loop` runs loop mode as in the interactive TUI: after every yield the loop prompt is sent again as a normal user message, bounded by a count or duration or gated by a `--while`/`--until` command, with `loop.mode` deciding whether the session is compacted or reset first.
+Prompting `/loop` runs loop mode as in the interactive TUI: after every yield the loop prompt is sent again as a normal user message (a `/skill:` prompt runs as its skill each time), bounded by a count or duration or gated by a `--while`/`--until` command, with `loop.mode` deciding whether the session is compacted or reset first.
 
-- `/loop` with no prompt turns the loop on and waits: the next host prompt that reaches the agent becomes the loop prompt (a prompt an extension or custom command handles locally does not). `/loop <prompt>` turns it on and sends the prompt. On an active loop, `/loop <prompt>` replaces the prompt and a bare `/loop` ends it. `/loop off` always ends it.
+- `/loop` with no prompt turns the loop on and waits: the next host prompt that reaches the agent becomes the loop prompt (a prompt an extension or custom command handles locally does not, and one refused before its turn runs is given back). `/loop <prompt>` turns it on and sends the prompt. On an active loop, `/loop <prompt>` replaces the prompt and a bare `/loop` ends it. `/loop off` always ends it.
 - `get_state.loop` is `null` when the loop is off, otherwise `{ state: "waiting" | "running" | "paused", limit?, condition? }`. Every change is also sent as `{ type: "loop_updated", loop }`. Why a loop ended (limit reached, condition halted or failed, session changed) is sent as a `notice` with `source: "loop"`.
 - `abort`, `abort_and_restore_queue` and `abort_and_prompt` pause the loop; the next host prompt becomes the loop prompt and resumes it. A provider error also pauses it.
-- While an iteration is decided but not yet started, the session is not reported as settled.
+- An iteration waits for any turn, compaction or session change in progress, and is counted only once. While it is decided but not yet started, the session is not reported as settled.
 - A loop belongs to one transcript: `new_session`, `switch_session`, `branch`, `fork`, `open_session` and the same changes made by extensions end it. A `reset` loop moves to its own new session and keeps going.
 - Goal continuation waits while a loop is on.
 

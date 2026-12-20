@@ -2,9 +2,17 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { RpcClient } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-client";
-import type { RpcLoopState } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-loop";
+import {
+	RpcLoopController,
+	type RpcLoopSend,
+	type RpcLoopSession,
+	type RpcLoopState,
+} from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-loop";
 import type { RpcSessionChangedFrame } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-types";
+import { cfgLoopMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
+import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { removeWithRetries, withTimeout } from "@oh-my-pi/pi-utils";
 
 /** The rejection of a request to the RPC child, settled before `expect` sees it. */
@@ -13,6 +21,15 @@ async function rejectionOf(request: Promise<unknown>): Promise<unknown> {
 		() => new Error("expected the request to fail"),
 		(error: unknown) => error,
 	);
+}
+
+/** Resolves once `check` holds; fails after five seconds. */
+async function eventually(check: () => boolean | Promise<boolean>, label: string): Promise<void> {
+	const deadline = Date.now() + 5_000;
+	while (!(await check())) {
+		if (Date.now() > deadline) throw new Error(`${label} never happened`);
+		await Bun.sleep(20);
+	}
 }
 
 /** Text of a user message, whether its content is a string or text blocks. */
@@ -106,6 +123,27 @@ describe("RPC /loop", () => {
 
 	async function userTexts(rpc: RpcClient): Promise<string[]> {
 		return (await rpc.getMessages()).map(message => userText(message)).filter(text => text !== undefined);
+	}
+
+	async function skillTurns(rpc: RpcClient): Promise<number> {
+		return (await rpc.getMessages()).filter(
+			message => message.role === "custom" && message.customType === "skill-prompt",
+		).length;
+	}
+
+	/** Resolves once the loop ended and the session settled after its last turn. */
+	async function loopEnded(rpc: RpcClient, action: () => Promise<unknown>): Promise<void> {
+		const ended = Promise.withResolvers<void>();
+		const unsubscribe = rpc.onLoopUpdated(loop => {
+			if (loop === null) ended.resolve();
+		});
+		try {
+			await action();
+			await withTimeout(ended.promise, 15_000, "The loop never ended");
+			await untilSettled(rpc, "Last turn", async () => {});
+		} finally {
+			unsubscribe();
+		}
 	}
 
 	test("a count limit re-sends the prompt that many times, then ends the loop", async () => {
@@ -284,6 +322,34 @@ describe("RPC /loop", () => {
 		expect(await userTexts(rpc)).toEqual(["b"]);
 	}, 30_000);
 
+	test("/loop 2 /skill:x runs the skill as a skill, then repeats it twice", async () => {
+		const { rpc } = await start({ script: "idle" });
+		await loopEnded(rpc, () => rpc.prompt("/loop 2 /skill:goaltest"));
+		expect(await skillTurns(rpc)).toBe(3);
+		expect(await userTexts(rpc)).toEqual([]);
+	}, 30_000);
+
+	test("a skill prompt sent to a waiting loop becomes its loop prompt", async () => {
+		const { rpc } = await start({ script: "idle" });
+		await rpc.promptAndWait("/loop 1");
+		await loopEnded(rpc, () => rpc.prompt("/skill:goaltest"));
+		expect(await skillTurns(rpc)).toBe(2);
+	}, 30_000);
+
+	test("a prompt its preflight refuses leaves the loop waiting for the next one", async () => {
+		const { rpc } = await start({ script: "idle" });
+		await rpc.promptAndWait("/loop 1");
+		await rpc.promptAndWait("/goaltest-drop-key");
+		await rpc.prompt("refused").catch(() => {});
+		await eventually(async () => (await rpc.getState()).loop?.state === "waiting", "The loop waiting again");
+		await rpc.promptAndWait("/goaltest-restore-key");
+
+		await loopEnded(rpc, () => rpc.prompt("task"));
+		const texts = await userTexts(rpc);
+		expect(texts.filter(text => text === "task")).toHaveLength(2);
+		expect(texts.filter(text => text === "refused").length).toBeLessThan(2);
+	}, 30_000);
+
 	test("a /loop with bad arguments is refused locally", async () => {
 		const { rpc } = await start({ script: "idle" });
 		await rpc.promptAndWait("/loop 0");
@@ -291,4 +357,218 @@ describe("RPC /loop", () => {
 		expect(state.loop).toBeNull();
 		expect(await userTexts(rpc)).toEqual([]);
 	}, 30_000);
+});
+
+/** Mutable state of the fake session a unit-tested loop drives. */
+interface FakeLoopState {
+	sessionId: string;
+	isCompacting: boolean;
+	hasAdmittedSubmission: boolean;
+	compactions: number;
+	/** `waitForIdle` calls: one per readiness check of the controller. */
+	idleChecks: number;
+	/** Iterations the controller abandoned before sending. */
+	drops: number;
+}
+
+/** A loop controller over a fake session, and what it sent and reported. */
+interface FakeLoop {
+	controller: RpcLoopController;
+	state: FakeLoopState;
+	sent: string[];
+	notices: string[];
+	/** The default send of `prompt`: it fails while another submission holds the session. */
+	send(prompt: string): RpcLoopSend;
+	/** Turns the loop on with `args` and lets its first prompt run and yield. */
+	begin(args: string, prompt: string): Promise<void>;
+}
+
+describe("RpcLoopController", () => {
+	const agentEnd = { type: "agent_end", messages: [] } as unknown as AgentSessionEvent;
+
+	/**
+	 * Builds a controller over a fake idle session whose busy fields the test flips.
+	 *
+	 * @param options the loop mode and the session steps a test overrides
+	 * @returns the controller, the fake's state and what the loop sent and reported
+	 */
+	async function fakeLoop(options: {
+		mode: "prompt" | "compact" | "reset";
+		waitForIdle?: (fake: FakeLoop) => void;
+		compact?: (fake: FakeLoop) => void;
+		resetSession?: (fake: FakeLoop, sessionId: string) => Promise<boolean>;
+		prepare?: (fake: FakeLoop, prompt: string) => Promise<RpcLoopSend>;
+	}): Promise<FakeLoop> {
+		const settings = await Settings.init({ inMemory: true, cwd: os.tmpdir() });
+		cfgLoopMode.set(settings, options.mode);
+		const state: FakeLoopState = {
+			sessionId: "first",
+			isCompacting: false,
+			hasAdmittedSubmission: false,
+			compactions: 0,
+			idleChecks: 0,
+			drops: 0,
+		};
+		const session = {
+			settings,
+			sessionManager: {
+				getSessionId: () => state.sessionId,
+				getCwd: () => os.tmpdir(),
+				getSessionFile: () => undefined,
+			},
+			isDisposed: false,
+			isStreaming: false,
+			isRunActive: false,
+			get isCompacting() {
+				return state.isCompacting;
+			},
+			get hasAdmittedSubmission() {
+				return state.hasAdmittedSubmission;
+			},
+			queuedMessageCount: 0,
+			isSessionTransitioning: false,
+			waitForIdle: async () => {
+				state.idleChecks++;
+				options.waitForIdle?.(fake);
+			},
+			compact: async () => {
+				state.compactions++;
+				options.compact?.(fake);
+			},
+		};
+		const controller = new RpcLoopController(session as unknown as RpcLoopSession, {
+			onUpdate: () => {},
+			onNotice: (_level, message) => fake.notices.push(message),
+			onIterationDropped: () => {
+				state.drops++;
+			},
+			resetSession: sessionId => options.resetSession?.(fake, sessionId) ?? Promise.resolve(false),
+			prepare: async prompt => (options.prepare ? options.prepare(fake, prompt) : fake.send(prompt)),
+		});
+		const fake: FakeLoop = {
+			controller,
+			state,
+			sent: [],
+			notices: [],
+			send: prompt => () => {
+				if (state.isCompacting || state.hasAdmittedSubmission) return Promise.reject(new Error("AgentBusyError"));
+				fake.sent.push(prompt);
+				return Promise.resolve(true);
+			},
+			begin: async (args, prompt) => {
+				controller.command(args);
+				await controller.capture(prompt, async onReachedAgent => {
+					onReachedAgent();
+					return true;
+				});
+				controller.observe(agentEnd);
+			},
+		};
+		return fake;
+	}
+
+	// The controller re-checks a compaction on a real timer, so these tests wait on its readiness checks.
+	test("a compaction that starts while the --until gate runs holds the iteration until it ends", async () => {
+		// The second readiness check is the one right after the gate.
+		const { controller, state, sent, begin } = await fakeLoop({
+			mode: "prompt",
+			waitForIdle: fake => {
+				if (fake.state.idleChecks === 2) fake.state.isCompacting = true;
+			},
+		});
+		await begin("--until 'exit 1' go", "go");
+
+		await eventually(() => state.idleChecks >= 4, "Two checks while compacting");
+		expect(sent).toEqual([]);
+		expect(controller.iterationPending).toBe(true);
+
+		state.isCompacting = false;
+		await eventually(() => sent.length === 1, "The held iteration");
+		expect(sent).toEqual(["go"]);
+		expect(controller.state?.state).toBe("running");
+	});
+
+	test("a host prompt admitted during a loop compaction runs first; the counted iteration follows it", async () => {
+		const { controller, state, sent, begin } = await fakeLoop({
+			mode: "compact",
+			compact: fake => {
+				fake.state.hasAdmittedSubmission = true;
+			},
+		});
+		await begin("1 go", "go");
+		await eventually(() => state.compactions === 1, "The loop compaction");
+		const checks = state.idleChecks;
+		await eventually(() => state.idleChecks >= checks + 2, "Two checks while the host prompt runs");
+		expect(sent).toEqual([]);
+
+		// The host turn yields; the iteration counted before it is sent, and only once.
+		state.hasAdmittedSubmission = false;
+		controller.observe(agentEnd);
+		await eventually(() => sent.length === 1, "The counted iteration");
+		controller.observe(agentEnd);
+		await eventually(() => controller.state === null, "The loop end");
+		expect(sent).toEqual(["go"]);
+		expect(state.compactions).toBe(1);
+	});
+
+	test("a reset that lands on another session than the one it created ends the loop", async () => {
+		const { controller, state, sent, notices, begin } = await fakeLoop({
+			mode: "reset",
+			resetSession: async fake => {
+				// Another session change commits while the reset runs.
+				fake.state.sessionId = "foreign";
+				fake.controller.checkSession();
+				return true;
+			},
+		});
+		await begin("3 go", "go");
+		await eventually(() => state.drops === 1, "The dropped iteration");
+		expect(controller.state).toBeNull();
+		expect(sent).toEqual([]);
+		expect(notices).toEqual(["Loop mode disabled: the session changed."]);
+	});
+
+	test("/loop off while a skill loop prompt is being built sends nothing", async () => {
+		const building = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const { controller, state, sent, begin } = await fakeLoop({
+			mode: "prompt",
+			prepare: async (fake, prompt) => {
+				building.resolve();
+				await release.promise;
+				return fake.send(prompt);
+			},
+		});
+		await begin("go", "/skill:x");
+		await withTimeout(building.promise, 5_000, "The skill build never started");
+		controller.command("off");
+		release.resolve();
+		await eventually(() => state.drops === 1, "The dropped iteration");
+		expect(sent).toEqual([]);
+		expect(controller.iterationPending).toBe(false);
+	});
+
+	test.each([
+		["an abort", "paused", (controller: RpcLoopController): void => controller.stopForHostAbort()],
+		["a new /loop prompt", "waiting", (controller: RpcLoopController): void => void controller.command("next")],
+	] as const)("a skill build that fails after %s leaves the loop it left behind alone", async (_label, expected, act) => {
+		const building = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const { controller, state, sent, notices, begin } = await fakeLoop({
+			mode: "prompt",
+			prepare: async () => {
+				building.resolve();
+				await release.promise;
+				throw new Error("skill file vanished");
+			},
+		});
+		await begin("go", "/skill:x");
+		await withTimeout(building.promise, 5_000, "The skill build never started");
+		act(controller);
+		release.resolve();
+		await eventually(() => state.drops === 1, "The dropped iteration");
+		expect(controller.state?.state).toBe(expected);
+		expect(notices).toEqual([]);
+		expect(sent).toEqual([]);
+	});
 });

@@ -50,7 +50,6 @@ export type RpcPlanSession = Pick<
 	| "setPlanReferencePath"
 	| "markPlanReferenceSent"
 	| "awaitUserBeforePlanDecision"
-	| "setSessionSwitchReconciler"
 	| "sendPlanModeContext"
 	| "getEnabledToolNames"
 	| "getMountedToolCommandNames"
@@ -92,20 +91,23 @@ export class RpcPlanController {
 	 *
 	 * @param session the session whose plan mode this controller drives
 	 * @param requestApproval shows a plan approval to the host
-	 * @param onSessionSwitch called first, synchronously, each time the session's switch reconciler runs: a
-	 *   transcript change has committed and no `session_switch` hook has run yet
 	 */
-	constructor(session: RpcPlanSession, requestApproval: RpcPlanApprovalPrompt, onSessionSwitch?: () => void) {
+	constructor(session: RpcPlanSession, requestApproval: RpcPlanApprovalPrompt) {
 		this.#session = session;
 		this.#requestApproval = requestApproval;
 		// A transcript reopened in plan mode starts outside it, as a new, switched or forked one does.
 		this.#leaveJournaledPlanMode();
-		// The session has one reconciler slot; it also carries the host's transcript-boundary hook.
-		session.setSessionSwitchReconciler(async () => {
-			onSessionSwitch?.();
-			await this.#reset();
-			this.#leaveJournaledPlanMode();
-		});
+	}
+
+	/**
+	 * Leaves plan mode after the session moved to another transcript; the host calls it from the session's switch
+	 * reconciler.
+	 *
+	 * @returns once plan mode and its tool set are reset
+	 */
+	async reconcileSessionSwitch(): Promise<void> {
+		await this.#reset();
+		this.#leaveJournaledPlanMode();
 	}
 
 	/**

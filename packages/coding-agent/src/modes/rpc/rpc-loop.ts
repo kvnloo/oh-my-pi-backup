@@ -10,6 +10,7 @@
 import { ManualCompactionNoOpError } from "@oh-my-pi/pi-agent-core/compaction";
 import { logger } from "@oh-my-pi/pi-utils";
 import type { AgentSession, AgentSessionEvent } from "../../session/agent-session";
+import { mintSessionId } from "../../session/session-manager";
 import type { LoopCommandResult } from "../../slash-commands/types";
 import { evaluateLoopCondition } from "../loop-condition";
 import {
@@ -29,7 +30,7 @@ export interface RpcLoopState {
 	condition?: LoopConditionConfig;
 }
 
-/** The session surface a loop drives: idle checks, prompting, compaction and the transcript it belongs to. */
+/** The session surface a loop drives: idle checks, compaction and the transcript it belongs to. */
 export type RpcLoopSession = Pick<
 	AgentSession,
 	| "settings"
@@ -42,9 +43,11 @@ export type RpcLoopSession = Pick<
 	| "queuedMessageCount"
 	| "isSessionTransitioning"
 	| "waitForIdle"
-	| "prompt"
 	| "compact"
 >;
+
+/** Sends one loop prompt; resolves true once it ran a turn, as `AgentSession.prompt` does. */
+export type RpcLoopSend = () => Promise<boolean>;
 
 /** What the controller asks of the RPC host. */
 export interface RpcLoopHooks {
@@ -54,11 +57,24 @@ export interface RpcLoopHooks {
 	onNotice(level: "info" | "warning", message: string): void;
 	/** A scheduled iteration was abandoned before it started a turn: re-check settlement. */
 	onIterationDropped(): void;
-	/** Start a new session for a `reset` loop; true when the transcript changed. */
-	resetSession(): Promise<boolean>;
+	/**
+	 * Start a new session for a `reset` loop with the given id; true when the transcript changed.
+	 *
+	 * @param sessionId the id the new session must have, so the loop can tell it from any other change
+	 */
+	resetSession(sessionId: string): Promise<boolean>;
+	/**
+	 * Builds the send of a loop prompt: a skill reads its file here, a plain prompt needs nothing. The send itself
+	 * must admit the prompt synchronously, so the readiness check just before it still holds.
+	 *
+	 * @param prompt the loop prompt
+	 */
+	prepare(prompt: string): Promise<RpcLoopSend>;
 }
 
 const LIMIT_REACHED = "Loop limit reached. Loop mode disabled.";
+/** How often a held iteration re-checks a compaction or session change, which end without `agent_end`. */
+const BLOCKED_RETRY_MS = 250;
 
 export class RpcLoopController {
 	readonly #session: RpcLoopSession;
@@ -74,8 +90,8 @@ export class RpcLoopController {
 	#generation = 0;
 	/** An iteration has been decided and has not yet started its turn or been dropped. */
 	#iterationScheduled = false;
-	/** The loop's own reset is changing the transcript. */
-	#resetting = false;
+	/** The session id the loop's own reset is creating; the only transcript change it survives. */
+	#resetId: string | undefined;
 	#conditionAbort: AbortController | undefined;
 
 	/**
@@ -144,14 +160,23 @@ export class RpcLoopController {
 	}
 
 	/**
-	 * Takes a host prompt as the loop prompt when the loop waits for one (just enabled, replaced or paused).
-	 * A running loop keeps its prompt: the host prompt runs once, as typed input does in the TUI.
-	 * Call only once the prompt reached the agent, never for one a local command handled.
+	 * Runs a host prompt that can become the loop prompt. A loop waiting for one (just enabled, replaced or paused)
+	 * takes it once it reaches the agent, never for a prompt a local command handled, and waits again if the prompt
+	 * then fails before its turn runs. A running loop keeps its prompt: the host prompt runs once, as typed input
+	 * does in the TUI.
 	 *
-	 * @param text the prompt text that reached the agent
+	 * @param text the prompt text, as the loop will re-send it
+	 * @param start starts the prompt; it calls `onReachedAgent` when the prompt reaches the agent
+	 * @returns the prompt's own result
 	 */
-	capturePrompt(text: string): void {
-		if (this.#enabled && this.#prompt === undefined) this.#setPrompt(text);
+	capture(text: string, start: (onReachedAgent: () => void) => Promise<boolean>): Promise<boolean> {
+		let undo: (() => void) | undefined;
+		return start(() => {
+			undo = this.#capture(text);
+		}).catch((error: unknown) => {
+			undo?.();
+			throw error;
+		});
 	}
 
 	/**
@@ -175,12 +200,12 @@ export class RpcLoopController {
 		this.#pause();
 	}
 
-	/** The transcript changed: a loop that did not change it itself ends. */
+	/** The transcript changed: a loop ends unless it is its own transcript or the one its reset is creating. */
 	checkSession(): void {
-		if (!this.#enabled || this.#resetting) return;
-		if (this.#session.sessionManager.getSessionId() !== this.#sessionId) {
-			this.#disable({ level: "info", message: "Loop mode disabled: the session changed." });
-		}
+		if (!this.#enabled) return;
+		const sessionId = this.#session.sessionManager.getSessionId();
+		if (sessionId === this.#sessionId || sessionId === this.#resetId) return;
+		this.#disable({ level: "info", message: "Loop mode disabled: the session changed." });
 	}
 
 	/** Stop for shutdown without reporting; output is closing. */
@@ -206,6 +231,27 @@ export class RpcLoopController {
 		this.#paused = false;
 		this.#invalidate();
 		this.#emit();
+	}
+
+	/**
+	 * Takes `text` as the loop prompt when the loop waits for one.
+	 *
+	 * @param text the prompt that reached the agent
+	 * @returns how to give it back, or nothing when the loop did not take it
+	 */
+	#capture(text: string): (() => void) | undefined {
+		if (!this.#enabled || this.#prompt !== undefined) return undefined;
+		const paused = this.#paused;
+		this.#setPrompt(text);
+		const generation = this.#generation;
+		return () => {
+			// Only while nothing changed the loop since it took the prompt.
+			if (!this.#enabled || generation !== this.#generation) return;
+			this.#prompt = undefined;
+			this.#paused = paused;
+			this.#invalidate();
+			this.#emit();
+		};
 	}
 
 	#setPrompt(prompt: string): void {
@@ -265,19 +311,40 @@ export class RpcLoopController {
 		this.#hooks.onIterationDropped();
 	}
 
-	/** One iteration, with the TUI's order of checks: budget, condition, re-check, consume, between-iteration action. */
+	/**
+	 * Waits until no turn, compaction or session change is in progress, as the TUI defers its iteration.
+	 *
+	 * @param stale true once the iteration no longer applies
+	 * @returns false when the iteration went stale while it waited
+	 */
+	async #waitUntilReady(stale: () => boolean): Promise<boolean> {
+		for (;;) {
+			// Let a yielding run unwind fully first.
+			const { promise, resolve } = Promise.withResolvers<void>();
+			setImmediate(resolve);
+			await promise;
+			await this.#session.waitForIdle();
+			if (stale()) return false;
+			if (!this.#busy()) return true;
+			// Compaction and session changes end without agent_end: check again shortly.
+			await Bun.sleep(BLOCKED_RETRY_MS);
+		}
+	}
+
+	/**
+	 * One iteration, with the TUI's order of checks: budget, condition, re-check, consume, between-iteration action.
+	 * It stays pending from its decision until its prompt is sent, waiting out any turn, compaction or session change.
+	 *
+	 * @param generation the loop generation the iteration was decided in
+	 */
 	async #iterate(generation: number): Promise<void> {
 		const session = this.#session;
 		const manager = session.sessionManager;
-		const stale = (): boolean => generation !== this.#generation || session.isDisposed;
+		// Void once the loop paused, changed or ended, or the session moved to a transcript the loop does not own.
+		const stale = (): boolean =>
+			generation !== this.#generation || session.isDisposed || manager.getSessionId() !== this.#sessionId;
 
-		// Wait for the yielding run to unwind fully.
-		const { promise, resolve } = Promise.withResolvers<void>();
-		setImmediate(resolve);
-		await promise;
-		await session.waitForIdle();
-		// A turn that started meanwhile ends with its own agent_end, which schedules again.
-		if (stale() || this.#busy()) return this.#drop(generation);
+		if (!(await this.#waitUntilReady(stale))) return this.#drop(generation);
 
 		// An exhausted budget ends the loop before the condition runs one last time for nothing.
 		if (isLoopLimitExhausted(this.#limit)) {
@@ -306,8 +373,8 @@ export class RpcLoopController {
 				return this.#drop(generation);
 			}
 		}
-		// The gate awaited a child process: a turn may have started meanwhile.
-		if (this.#busy()) return this.#drop(generation);
+		// The gate awaited a child process: a turn, compaction or session change may have started meanwhile.
+		if (!(await this.#waitUntilReady(stale))) return this.#drop(generation);
 
 		// Count the iteration.
 		if (!consumeLoopLimitIteration(this.#limit)) {
@@ -328,22 +395,39 @@ export class RpcLoopController {
 				}
 			}
 		} else if (mode === "reset") {
-			this.#resetting = true;
+			// The new session's id is fixed up front: any other transcript change, before or inside the reset, ends the loop.
+			const resetId = mintSessionId();
+			this.#resetId = resetId;
 			try {
-				if (await this.#hooks.resetSession()) this.#sessionId = manager.getSessionId();
+				if ((await this.#hooks.resetSession(resetId)) && manager.getSessionId() === resetId) {
+					this.#sessionId = resetId;
+				}
 			} finally {
-				this.#resetting = false;
+				this.#resetId = undefined;
 			}
 		}
 		if (stale()) return this.#drop(generation);
+
+		// Build the prompt (a skill reads its file), then send it once nothing else runs.
+		let send: RpcLoopSend;
+		try {
+			send = await this.#hooks.prepare(this.#prompt!);
+		} catch (error) {
+			// A failure of a build the loop already left behind (abort, new prompt, off) must not end the loop it is now.
+			if (stale()) return this.#drop(generation);
+			const reason = error instanceof Error ? error.message : String(error);
+			this.#disable({ level: "warning", message: `Loop prompt failed: ${reason}. Loop mode disabled.` });
+			return this.#drop(generation);
+		}
+		if (!(await this.#waitUntilReady(stale))) return this.#drop(generation);
 		if (isLoopDurationExpired(this.#limit)) {
 			this.#disable({ level: "info", message: "Loop time limit reached. Loop mode disabled." });
 			return this.#drop(generation);
 		}
 
-		// Admit the turn; `prompt` counts it as admitted synchronously, so settle reports see it from here on.
+		// Admit the turn; the send admits it synchronously, so settle reports see it from here on.
 		this.#iterationScheduled = false;
-		session.prompt(this.#prompt!).then(
+		send().then(
 			dispatched => {
 				if (!dispatched) this.#hooks.onIterationDropped();
 			},

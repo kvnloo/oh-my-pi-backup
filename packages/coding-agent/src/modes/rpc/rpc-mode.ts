@@ -360,6 +360,8 @@ export async function dispatchRpcSkillPrompt(input: {
 	extensionUserMessageTracker: RpcExtensionUserMessageTracker;
 	images?: ImageContent[];
 	isCurrent?: () => boolean | Promise<boolean>;
+	/** Lets a loop waiting for its prompt take this skill invocation (see `RpcLoopController.capture`). */
+	loopCapture?: (text: string, start: (onReachedAgent: () => void) => Promise<boolean>) => Promise<boolean>;
 }): Promise<RpcSkillCommandResult | "cancelled" | null> {
 	const invocation = resolveRpcSkillInvocation(input.session, input.message);
 	if (!invocation) return null;
@@ -375,16 +377,23 @@ export async function dispatchRpcSkillPrompt(input: {
 	// reports it separately as a prompt_result.
 	await watchAndReportPromptResult({
 		ticket: input.ticket,
-		startPrompt: onPromptAdmitted =>
-			runRpcSkillCommand(
-				input.session,
-				invocation,
-				input.streamingBehavior ?? "steer",
-				built,
-				onPromptAdmitted,
-				input.images,
-				queued => input.results.queued(input.ticket, queued),
-			),
+		startPrompt: onPromptAdmitted => {
+			// A skill prompt always goes to the model, so it reaches the agent when it is admitted.
+			const start = (onReachedAgent?: () => void) =>
+				runRpcSkillCommand(
+					input.session,
+					invocation,
+					input.streamingBehavior ?? "steer",
+					built,
+					() => {
+						onReachedAgent?.();
+						onPromptAdmitted();
+					},
+					input.images,
+					queued => input.results.queued(input.ticket, queued),
+				);
+			return input.loopCapture ? input.loopCapture(input.message, start) : start();
+		},
 		results: input.results,
 		onError: input.onError,
 		extensionUserMessageTracker: input.extensionUserMessageTracker,
@@ -1802,7 +1811,15 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		onUpdate: loop => output({ type: "loop_updated", loop }),
 		onNotice: (level, message) => output({ type: "notice", level, message, source: "loop" }),
 		onIterationDropped: () => void settleWatcher.check(),
-		resetSession: () => resetLoopSession(),
+		resetSession: sessionId => resetLoopSession(sessionId),
+		prepare: async prompt => {
+			// A skill loop prompt is built (its file read) before the send, so the send itself admits at once.
+			const invocation = resolveRpcSkillInvocation(session, prompt);
+			if (!invocation) return () => session.prompt(prompt);
+			const loaded = await loadSkillPrompt(invocation.skill, session);
+			const built = await session.renderUserSkillPrompt(loaded.skill, invocation, loaded.body);
+			return () => runRpcSkillCommand(session, invocation, "steer", built);
+		},
 	});
 	// A continuation abandoned while waiting leaves nothing to end the activity stretch: re-check settlement.
 	// An active loop owns the next turn, so goal continuation waits for it to end.
@@ -1844,20 +1861,22 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		loopController.checkSession();
 	};
 	// Plan approvals are approval-flagged selects that name the plan file, so the host can open it.
-	// The plan controller owns the session's switch reconciler, which also carries the transcript-boundary hook.
-	const planController = new RpcPlanController(
-		session,
-		(request, signal) =>
-			requestRpcDialog(
-				pendingExtensionRequests,
-				output,
-				{ signal },
-				undefined,
-				{ method: "select", approval: true, ...request },
-				response => parseValueDialogResponse(response, undefined),
-			),
-		announceTranscript,
+	const planController = new RpcPlanController(session, (request, signal) =>
+		requestRpcDialog(
+			pendingExtensionRequests,
+			output,
+			{ signal },
+			undefined,
+			{ method: "select", approval: true, ...request },
+			response => parseValueDialogResponse(response, undefined),
+		),
 	);
+	// The session's one switch reconciler runs once a transcript change commits: report the new transcript before
+	// any `session_switch` hook can start a turn in it, then reconcile plan mode.
+	session.setSessionSwitchReconciler(async () => {
+		announceTranscript();
+		await planController.reconcileSessionSwitch();
+	});
 	const hostToolBridge = new RpcHostToolBridge(output);
 	const hostUriBridge = new RpcHostUriBridge(output);
 	// Live frames go straight to `output`, so `set_event_filter` (session events only) never drops them.
@@ -2183,11 +2202,11 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				}
 			}
 		});
-	/** A `reset` loop's new session, made the way the host's `new_session` makes one. */
-	const resetLoopSession = async (): Promise<boolean> => {
+	/** A `reset` loop's new session with the id the loop chose, made the way the host's `new_session` makes one. */
+	const resetLoopSession = async (sessionId: string): Promise<boolean> => {
 		const result = await runCliSessionChange(
 			async () => {
-				const switched = await session.newSession();
+				const switched = await session.newSession({ sessionId });
 				if (switched) subagentRegistry?.clear();
 				return { cancelled: !switched };
 			},
@@ -2345,20 +2364,29 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			}
 			if (command.type === "prompt") {
 				if (!ticket) return "cancelled";
-				const skillResult = await dispatchRpcSkillPrompt({
-					ticket,
-					session,
-					message: text,
-					streamingBehavior: command.streamingBehavior,
-					results: promptResults,
-					onError: onPromptError(command.id, "prompt"),
-					extensionUserMessageTracker,
-					images,
-					isCurrent,
-				});
-				if (skillResult === "cancelled") return "cancelled";
-				if (skillResult) return "admitted";
-				if (!(await isCurrent())) return "cancelled";
+				const promptTicket = ticket;
+				const { streamingBehavior } = command;
+				// Runs `text` as a skill when it is one; nothing when it is not and the submission is still current.
+				const dispatchSkill = async (): Promise<OrderedInputOutcome | undefined> => {
+					const skillResult = await dispatchRpcSkillPrompt({
+						ticket: promptTicket,
+						session,
+						message: text,
+						streamingBehavior,
+						results: promptResults,
+						onError: onPromptError(command.id, "prompt"),
+						extensionUserMessageTracker,
+						images,
+						isCurrent,
+						loopCapture: (skillText, start) => loopController.capture(skillText, start),
+					});
+					if (skillResult === "cancelled") return "cancelled";
+					if (skillResult) return "admitted";
+					return (await isCurrent()) ? undefined : "cancelled";
+				};
+				const skillOutcome = await dispatchSkill();
+				if (skillOutcome) return skillOutcome;
+				let builtinPrompt = false;
 				const builtinAbort = new AbortController();
 				builtinCommandAborts.add(builtinAbort);
 				let backgroundedBuiltin = false;
@@ -2424,25 +2452,33 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 							return "local";
 						}
 						text = builtinResult.prompt;
+						builtinPrompt = true;
 					}
 				} finally {
 					releaseSettle();
+				}
+				// The prompt a builtin hands back (`/loop 2 /skill:x`) can itself be a skill.
+				if (builtinPrompt) {
+					const outcome = await dispatchSkill();
+					if (outcome) return outcome;
 				}
 			}
 			if (!(await isCurrent()) || !ticket) return "cancelled";
 			await watchAndReportPromptResult({
 				ticket,
+				// A loop waiting for its prompt takes this one only once it reaches the agent:
+				// a prompt an extension or custom command handles locally is never repeated.
 				startPrompt: onPromptAdmitted =>
-					session.prompt(text, {
-						images,
-						...(command.type === "prompt" ? { streamingBehavior: command.streamingBehavior } : {}),
-						onPromptAdmitted,
-						// A loop waiting for its prompt takes this one only once it reaches the agent:
-						// a prompt an extension or custom command handles locally is never repeated.
-						onPromptReachedAgent: () => loopController.capturePrompt(text),
-						onPromptQueued: queued => promptResults.queued(ticket, queued),
-						throwOnDrop: true,
-					}),
+					loopController.capture(text, onPromptReachedAgent =>
+						session.prompt(text, {
+							images,
+							...(command.type === "prompt" ? { streamingBehavior: command.streamingBehavior } : {}),
+							onPromptAdmitted,
+							onPromptReachedAgent,
+							onPromptQueued: queued => promptResults.queued(ticket, queued),
+							throwOnDrop: true,
+						}),
+					),
 				results: promptResults,
 				onError: onPromptError(command.id, command.type),
 				extensionUserMessageTracker,
