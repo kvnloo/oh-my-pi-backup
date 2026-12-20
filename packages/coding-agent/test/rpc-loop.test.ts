@@ -511,6 +511,37 @@ describe("RpcLoopController", () => {
 		expect(state.compactions).toBe(1);
 	});
 
+	test("a host prompt admitted just as the last readiness check returns holds the counted iteration", async () => {
+		let armed = false;
+		let busy = false;
+		const fake = await fakeLoop({
+			mode: "prompt",
+			prepare: async (fake, prompt) => {
+				armed = true;
+				return fake.send(prompt);
+			},
+		});
+		// The check after the build reads "idle"; a host prompt is admitted before the loop resumes from it.
+		Object.defineProperty(fake.state, "hasAdmittedSubmission", {
+			get: () => {
+				if (armed && !busy) {
+					armed = false;
+					queueMicrotask(() => {
+						busy = true;
+						setTimeout(() => {
+							busy = false;
+						}, 50);
+					});
+				}
+				return busy;
+			},
+		});
+		await fake.begin("1 go", "go");
+		await eventually(() => fake.sent.length === 1, "The held iteration");
+		expect(fake.sent).toEqual(["go"]);
+		expect(fake.state.drops).toBe(0);
+	});
+
 	test("a reset that lands on another session than the one it created ends the loop", async () => {
 		const { controller, state, sent, notices, begin } = await fakeLoop({
 			mode: "reset",

@@ -419,7 +419,11 @@ export class RpcLoopController {
 			this.#disable({ level: "warning", message: `Loop prompt failed: ${reason}. Loop mode disabled.` });
 			return this.#drop(generation);
 		}
-		if (!(await this.#waitUntilReady(stale))) return this.#drop(generation);
+		// Re-checked in this frame: the helper's verdict can go stale before this caller resumes after it.
+		for (;;) {
+			if (!(await this.#waitUntilReady(stale)) || stale()) return this.#drop(generation);
+			if (!this.#busy()) break;
+		}
 		if (isLoopDurationExpired(this.#limit)) {
 			this.#disable({ level: "info", message: "Loop time limit reached. Loop mode disabled." });
 			return this.#drop(generation);
