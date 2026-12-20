@@ -361,7 +361,10 @@ export async function dispatchRpcSkillPrompt(input: {
 	images?: ImageContent[];
 	isCurrent?: () => boolean | Promise<boolean>;
 	/** Lets a loop waiting for its prompt take this skill invocation (see `RpcLoopController.capture`). */
-	loopCapture?: (text: string, start: (onReachedAgent: () => void) => Promise<boolean>) => Promise<boolean>;
+	loopCapture?: (
+		text: string,
+		start: (onReachedAgent: () => void, giveBack: () => void) => Promise<boolean>,
+	) => Promise<boolean>;
 }): Promise<RpcSkillCommandResult | "cancelled" | null> {
 	const invocation = resolveRpcSkillInvocation(input.session, input.message);
 	if (!invocation) return null;
@@ -379,7 +382,7 @@ export async function dispatchRpcSkillPrompt(input: {
 		ticket: input.ticket,
 		startPrompt: onPromptAdmitted => {
 			// A skill prompt always goes to the model, so it reaches the agent when it is admitted.
-			const start = (onReachedAgent?: () => void) =>
+			const start = (onReachedAgent?: () => void, giveBack?: () => void) =>
 				runRpcSkillCommand(
 					input.session,
 					invocation,
@@ -390,7 +393,7 @@ export async function dispatchRpcSkillPrompt(input: {
 						onPromptAdmitted();
 					},
 					input.images,
-					queued => input.results.queued(input.ticket, queued),
+					queued => input.results.queued(input.ticket, queued, giveBack),
 				);
 			return input.loopCapture ? input.loopCapture(input.message, start) : start();
 		},
@@ -1811,11 +1814,12 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		onUpdate: loop => output({ type: "loop_updated", loop }),
 		onNotice: (level, message) => output({ type: "notice", level, message, source: "loop" }),
 		onIterationDropped: () => void settleWatcher.check(),
-		resetSession: sessionId => resetLoopSession(sessionId),
+		resetSession: (sessionId, stale) => resetLoopSession(sessionId, stale),
 		prepare: async prompt => {
 			// A skill loop prompt is built (its file read) before the send, so the send itself admits at once.
 			const invocation = resolveRpcSkillInvocation(session, prompt);
-			if (!invocation) return () => session.prompt(prompt);
+			// A drop rejects, so the loop sees that no turn will follow.
+			if (!invocation) return () => session.prompt(prompt, { throwOnDrop: true });
 			const loaded = await loadSkillPrompt(invocation.skill, session);
 			const built = await session.renderUserSkillPrompt(loaded.skill, invocation, loaded.body);
 			return () => runRpcSkillCommand(session, invocation, "steer", built);
@@ -2203,9 +2207,11 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			}
 		});
 	/** A `reset` loop's new session with the id the loop chose, made the way the host's `new_session` makes one. */
-	const resetLoopSession = async (sessionId: string): Promise<boolean> => {
+	const resetLoopSession = async (sessionId: string, stale: () => boolean): Promise<boolean> => {
 		const result = await runCliSessionChange(
 			async () => {
+				// The change awaited dictation, btw and goal first: the loop may have stopped meanwhile.
+				if (stale()) return { cancelled: true };
 				const switched = await session.newSession({ sessionId });
 				if (switched) subagentRegistry?.clear();
 				return { cancelled: !switched };
@@ -2469,13 +2475,14 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				// A loop waiting for its prompt takes this one only once it reaches the agent:
 				// a prompt an extension or custom command handles locally is never repeated.
 				startPrompt: onPromptAdmitted =>
-					loopController.capture(text, onPromptReachedAgent =>
+					loopController.capture(text, (onPromptReachedAgent, giveBack) =>
 						session.prompt(text, {
 							images,
 							...(command.type === "prompt" ? { streamingBehavior: command.streamingBehavior } : {}),
 							onPromptAdmitted,
 							onPromptReachedAgent,
-							onPromptQueued: queued => promptResults.queued(ticket, queued),
+							// A queued prompt the host takes back is no longer the loop prompt.
+							onPromptQueued: queued => promptResults.queued(ticket, queued, giveBack),
 							throwOnDrop: true,
 						}),
 					),

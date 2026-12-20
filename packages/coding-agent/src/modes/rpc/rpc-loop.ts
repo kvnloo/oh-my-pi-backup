@@ -53,7 +53,7 @@ export type RpcLoopSend = () => Promise<boolean>;
 export interface RpcLoopHooks {
 	/** A state change, sent as `loop_updated`. */
 	onUpdate(state: RpcLoopState | null): void;
-	/** Why the loop ended, sent as a `notice` with source "loop". */
+	/** Why the loop ended or paused on its own, sent as a `notice` with source "loop". */
 	onNotice(level: "info" | "warning", message: string): void;
 	/** A scheduled iteration was abandoned before it started a turn: re-check settlement. */
 	onIterationDropped(): void;
@@ -61,8 +61,10 @@ export interface RpcLoopHooks {
 	 * Start a new session for a `reset` loop with the given id; true when the transcript changed.
 	 *
 	 * @param sessionId the id the new session must have, so the loop can tell it from any other change
+	 * @param stale true once the iteration no longer applies; checked right before the session changes, so a reset
+	 *   the loop left behind while the host prepared the change is cancelled
 	 */
-	resetSession(sessionId: string): Promise<boolean>;
+	resetSession(sessionId: string, stale: () => boolean): Promise<boolean>;
 	/**
 	 * Builds the send of a loop prompt: a skill reads its file here, a plain prompt needs nothing. The send itself
 	 * must admit the prompt synchronously, so the readiness check just before it still holds.
@@ -92,6 +94,8 @@ export class RpcLoopController {
 	#iterationScheduled = false;
 	/** The session id the loop's own reset is creating; the only transcript change it survives. */
 	#resetId: string | undefined;
+	/** `agent_end` events seen; a send that fails before the next one never started its turn. */
+	#yields = 0;
 	#conditionAbort: AbortController | undefined;
 
 	/**
@@ -166,15 +170,23 @@ export class RpcLoopController {
 	 * does in the TUI.
 	 *
 	 * @param text the prompt text, as the loop will re-send it
-	 * @param start starts the prompt; it calls `onReachedAgent` when the prompt reaches the agent
+	 * @param start starts the prompt; it calls `onReachedAgent` when the prompt reaches the agent, and `giveBack`
+	 *   when the host takes the prompt back from a queue after that
 	 * @returns the prompt's own result
 	 */
-	capture(text: string, start: (onReachedAgent: () => void) => Promise<boolean>): Promise<boolean> {
+	capture(
+		text: string,
+		start: (onReachedAgent: () => void, giveBack: () => void) => Promise<boolean>,
+	): Promise<boolean> {
 		let undo: (() => void) | undefined;
+		const giveBack = (): void => {
+			undo?.();
+			undo = undefined;
+		};
 		return start(() => {
 			undo = this.#capture(text);
-		}).catch((error: unknown) => {
-			undo?.();
+		}, giveBack).catch((error: unknown) => {
+			giveBack();
 			throw error;
 		});
 	}
@@ -185,7 +197,9 @@ export class RpcLoopController {
 	 * @param event a session event, observed before the settle reports read settlement
 	 */
 	observe(event: AgentSessionEvent): void {
-		if (event.type !== "agent_end" || !this.#enabled || this.#prompt === undefined) return;
+		if (event.type !== "agent_end") return;
+		this.#yields++;
+		if (!this.#enabled || this.#prompt === undefined) return;
 		// A provider failure is not a loop yield: re-sending would only add failing turns.
 		const last = event.messages.findLast(message => message.role === "assistant");
 		if (last?.stopReason === "error") {
@@ -312,23 +326,19 @@ export class RpcLoopController {
 	}
 
 	/**
-	 * Waits until no turn, compaction or session change is in progress, as the TUI defers its iteration.
+	 * One wait step towards a free session, as the TUI defers its iteration. It gives no verdict: the caller checks
+	 * staleness and busy in its own frame, since anything can run between this step's end and the caller resuming.
 	 *
-	 * @param stale true once the iteration no longer applies
-	 * @returns false when the iteration went stale while it waited
+	 * @returns once the agent is idle, or after a short back-off while something else still holds the session
 	 */
-	async #waitUntilReady(stale: () => boolean): Promise<boolean> {
-		for (;;) {
-			// Let a yielding run unwind fully first.
-			const { promise, resolve } = Promise.withResolvers<void>();
-			setImmediate(resolve);
-			await promise;
-			await this.#session.waitForIdle();
-			if (stale()) return false;
-			if (!this.#busy()) return true;
-			// Compaction and session changes end without agent_end: check again shortly.
-			await Bun.sleep(BLOCKED_RETRY_MS);
-		}
+	async #settle(): Promise<void> {
+		// Let a yielding run unwind fully first.
+		const { promise, resolve } = Promise.withResolvers<void>();
+		setImmediate(resolve);
+		await promise;
+		await this.#session.waitForIdle();
+		// Compaction and session changes end without agent_end: check again shortly.
+		if (this.#busy()) await Bun.sleep(BLOCKED_RETRY_MS);
 	}
 
 	/**
@@ -344,7 +354,10 @@ export class RpcLoopController {
 		const stale = (): boolean =>
 			generation !== this.#generation || session.isDisposed || manager.getSessionId() !== this.#sessionId;
 
-		if (!(await this.#waitUntilReady(stale))) return this.#drop(generation);
+		do {
+			await this.#settle();
+			if (stale()) return this.#drop(generation);
+		} while (this.#busy());
 
 		// An exhausted budget ends the loop before the condition runs one last time for nothing.
 		if (isLoopLimitExhausted(this.#limit)) {
@@ -374,7 +387,11 @@ export class RpcLoopController {
 			}
 		}
 		// The gate awaited a child process: a turn, compaction or session change may have started meanwhile.
-		if (!(await this.#waitUntilReady(stale))) return this.#drop(generation);
+		// Checked in this frame, so nothing can run between the check and the count or compact/reset below.
+		do {
+			await this.#settle();
+			if (stale()) return this.#drop(generation);
+		} while (this.#busy());
 
 		// Count the iteration.
 		if (!consumeLoopLimitIteration(this.#limit)) {
@@ -399,7 +416,7 @@ export class RpcLoopController {
 			const resetId = mintSessionId();
 			this.#resetId = resetId;
 			try {
-				if ((await this.#hooks.resetSession(resetId)) && manager.getSessionId() === resetId) {
+				if ((await this.#hooks.resetSession(resetId, stale)) && manager.getSessionId() === resetId) {
 					this.#sessionId = resetId;
 				}
 			} finally {
@@ -419,11 +436,11 @@ export class RpcLoopController {
 			this.#disable({ level: "warning", message: `Loop prompt failed: ${reason}. Loop mode disabled.` });
 			return this.#drop(generation);
 		}
-		// Re-checked in this frame: the helper's verdict can go stale before this caller resumes after it.
-		for (;;) {
-			if (!(await this.#waitUntilReady(stale)) || stale()) return this.#drop(generation);
-			if (!this.#busy()) break;
-		}
+		// Checked in this frame, so nothing can run between the check and the send.
+		do {
+			await this.#settle();
+			if (stale()) return this.#drop(generation);
+		} while (this.#busy());
 		if (isLoopDurationExpired(this.#limit)) {
 			this.#disable({ level: "info", message: "Loop time limit reached. Loop mode disabled." });
 			return this.#drop(generation);
@@ -431,14 +448,31 @@ export class RpcLoopController {
 
 		// Admit the turn; the send admits it synchronously, so settle reports see it from here on.
 		this.#iterationScheduled = false;
+		const yields = this.#yields;
 		send().then(
 			dispatched => {
-				if (!dispatched) this.#hooks.onIterationDropped();
+				if (!dispatched) this.#sendFailed(generation, yields, "it was not sent");
 			},
-			error => {
+			(error: unknown) => {
 				logger.warn("RPC loop prompt failed", { error: String(error) });
-				this.#hooks.onIterationDropped();
+				this.#sendFailed(generation, yields, error instanceof Error ? error.message : String(error));
 			},
 		);
+	}
+
+	/**
+	 * An iteration's prompt failed or was dropped. Before its turn started no `agent_end` follows, so nothing would
+	 * schedule the loop again: pause it, as a provider error does, and tell the host why.
+	 *
+	 * @param generation the loop generation the iteration was sent in
+	 * @param yields the `agent_end` count when it was sent
+	 * @param reason why the prompt did not run
+	 */
+	#sendFailed(generation: number, yields: number, reason: string): void {
+		this.#hooks.onIterationDropped();
+		// A later yield already moved the loop on, or the loop changed since: nothing is stuck.
+		if (generation !== this.#generation || yields !== this.#yields) return;
+		this.#pause();
+		this.#hooks.onNotice("warning", `Loop prompt failed: ${reason}. Loop paused.`);
 	}
 }

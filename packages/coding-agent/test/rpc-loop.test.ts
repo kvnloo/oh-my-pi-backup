@@ -350,6 +350,22 @@ describe("RPC /loop", () => {
 		expect(texts.filter(text => text === "refused").length).toBeLessThan(2);
 	}, 30_000);
 
+	test("a queued prompt the host takes back is no longer the loop prompt", async () => {
+		const { rpc } = await start({ script: "slow-idle" });
+		// An unrelated turn streams, so the next prompt is queued behind it.
+		await rpc.prompt("work");
+		await rpc.promptAndWait("/goaltest-await-stall");
+		await rpc.promptAndWait("/loop 1");
+		await rpc.prompt("task", undefined, "followUp");
+		await eventually(async () => (await rpc.getState()).loop?.state === "running", "The loop taking the prompt");
+
+		await rpc.removeQueuedMessage("task", "followUp");
+		expect((await rpc.getState()).loop).toEqual({ state: "waiting", limit: expect.anything() });
+		await untilSettled(rpc, "Released turn", () => rpc.promptAndWait("/goaltest-release"));
+		expect(await userTexts(rpc)).toEqual(["work"]);
+		expect((await rpc.getState()).loop?.state).toBe("waiting");
+	}, 30_000);
+
 	test("a /loop with bad arguments is refused locally", async () => {
 		const { rpc } = await start({ script: "idle" });
 		await rpc.promptAndWait("/loop 0");
@@ -542,6 +558,42 @@ describe("RpcLoopController", () => {
 		expect(fake.state.drops).toBe(0);
 	});
 
+	test("/loop off just as the readiness check before a reset returns starts no reset", async () => {
+		let resets = 0;
+		let armed = true;
+		const fake = await fakeLoop({
+			mode: "reset",
+			resetSession: async () => {
+				resets++;
+				return false;
+			},
+		});
+		// The check right before the reset reads "idle"; /loop off lands before the loop resumes from it.
+		Object.defineProperty(fake.state, "hasAdmittedSubmission", {
+			get: () => {
+				if (armed && fake.state.idleChecks === 2) {
+					armed = false;
+					queueMicrotask(() => fake.controller.command("off"));
+				}
+				return false;
+			},
+		});
+		await fake.begin("3 go", "go");
+		await eventually(() => fake.state.drops === 1, "The dropped iteration");
+		expect(resets).toBe(0);
+		expect(fake.controller.state).toBeNull();
+	});
+
+	test("an iteration whose prompt fails before its turn pauses the loop and says why", async () => {
+		const { controller, notices, begin } = await fakeLoop({
+			mode: "prompt",
+			prepare: async () => () => Promise.reject(new Error("No API key for anthropic")),
+		});
+		await begin("3 go", "go");
+		await eventually(() => controller.state?.state === "paused", "The paused loop");
+		expect(notices).toEqual(["Loop prompt failed: No API key for anthropic. Loop paused."]);
+	});
+
 	test("a reset that lands on another session than the one it created ends the loop", async () => {
 		const { controller, state, sent, notices, begin } = await fakeLoop({
 			mode: "reset",
@@ -582,24 +634,27 @@ describe("RpcLoopController", () => {
 	test.each([
 		["an abort", "paused", (controller: RpcLoopController): void => controller.stopForHostAbort()],
 		["a new /loop prompt", "waiting", (controller: RpcLoopController): void => void controller.command("next")],
-	] as const)("a skill build that fails after %s leaves the loop it left behind alone", async (_label, expected, act) => {
-		const building = Promise.withResolvers<void>();
-		const release = Promise.withResolvers<void>();
-		const { controller, state, sent, notices, begin } = await fakeLoop({
-			mode: "prompt",
-			prepare: async () => {
-				building.resolve();
-				await release.promise;
-				throw new Error("skill file vanished");
-			},
-		});
-		await begin("go", "/skill:x");
-		await withTimeout(building.promise, 5_000, "The skill build never started");
-		act(controller);
-		release.resolve();
-		await eventually(() => state.drops === 1, "The dropped iteration");
-		expect(controller.state?.state).toBe(expected);
-		expect(notices).toEqual([]);
-		expect(sent).toEqual([]);
-	});
+	] as const)(
+		"a skill build that fails after %s leaves the loop it left behind alone",
+		async (_label, expected, act) => {
+			const building = Promise.withResolvers<void>();
+			const release = Promise.withResolvers<void>();
+			const { controller, state, sent, notices, begin } = await fakeLoop({
+				mode: "prompt",
+				prepare: async () => {
+					building.resolve();
+					await release.promise;
+					throw new Error("skill file vanished");
+				},
+			});
+			await begin("go", "/skill:x");
+			await withTimeout(building.promise, 5_000, "The skill build never started");
+			act(controller);
+			release.resolve();
+			await eventually(() => state.drops === 1, "The dropped iteration");
+			expect(controller.state?.state).toBe(expected);
+			expect(notices).toEqual([]);
+			expect(sent).toEqual([]);
+		},
+	);
 });
