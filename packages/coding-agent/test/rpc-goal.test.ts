@@ -1061,6 +1061,38 @@ describe("RpcGoalController continuation gate", () => {
 		expect(tools()).toEqual(["read"]);
 	});
 
+	test("a branch landing while /goal creates the goal never touches the tools", async () => {
+		const { session, controller, transcript, tools } = fakeSession();
+		session.setGoalModeState(undefined);
+		// createGoal installs the state, then awaits its goal_updated handlers.
+		const handlers = Promise.withResolvers<void>();
+		Object.assign(session.goalRuntime, {
+			createGoal: async ({ objective }: { objective: string }) => {
+				const state = goalState(objective, "active", "g2");
+				session.setGoalModeState(state);
+				await handlers.promise;
+				return state;
+			},
+		});
+		const result = controller.runCommand("ship it", { queued: false });
+		await nextMacrotask();
+		await controller.beginSessionChange();
+		transcript.id = "t2";
+		await controller.endSessionChange();
+		// From here on, any tool change comes from the stale setup.
+		const toolChanges: string[][] = [];
+		Object.assign(session, {
+			setActiveToolsByName: async (names: string[]) => {
+				toolChanges.push(names);
+			},
+		});
+		handlers.resolve();
+		await expect(result).rejects.toThrow("The session changed");
+		expect(toolChanges).toEqual([]);
+		expect(tools()).toEqual(["read"]);
+		expect(session.getGoalModeState()).toBeUndefined();
+	});
+
 	test("a /goal set hold from the old transcript does not block the goal a branch restores", async () => {
 		const { session, controller, transcript, admitted, journalGoal } = fakeSession();
 		const flush = Promise.withResolvers<void>();
