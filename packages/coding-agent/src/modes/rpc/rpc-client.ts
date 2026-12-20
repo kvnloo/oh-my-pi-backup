@@ -30,7 +30,6 @@ import {
 } from "./rpc-messages";
 import type {
 	RpcAbortAndRestoreQueueResult,
-	RpcSessionChangedFrame,
 	RpcAvailableCommandsUpdateFrame,
 	RpcBtwDeltaFrame,
 	RpcBtwHistoryRecord,
@@ -295,10 +294,6 @@ function isRpcLoopUpdatedFrame(value: unknown): value is RpcLoopUpdatedFrame {
 	return isRecord(value) && value.type === "loop_updated" && (value.loop === null || isRecord(value.loop));
 }
 
-function isRpcSessionChangedFrame(value: unknown): value is RpcSessionChangedFrame {
-	return isRecord(value) && value.type === "session_changed" && typeof value.sessionId === "string";
-}
-
 function isRpcBtwRecordFrame(value: unknown): value is RpcBtwRecordFrame {
 	return isRecord(value) && value.type === "btw_record" && isRecord(value.record);
 }
@@ -369,7 +364,6 @@ export class RpcClient {
 	#btwDeltaListeners = new Set<(frame: RpcBtwDeltaFrame) => void>();
 	#btwRecordListeners = new Set<(record: RpcBtwHistoryRecord, inject?: string) => void>();
 	#loopUpdatedListeners = new Set<(loop: RpcLoopUpdatedFrame["loop"]) => void>();
-	#sessionChangedListeners = new Set<(frame: RpcSessionChangedFrame) => void>();
 	#promptResultListeners = new Set<RpcPromptResultListener>();
 	#sessionSettledListeners = new Set<RpcSessionSettledListener>();
 	#liveListeners = new Set<RpcLiveListener>();
@@ -698,12 +692,6 @@ export class RpcClient {
 	onLoopUpdated(listener: (loop: RpcLoopUpdatedFrame["loop"]) => void): () => void {
 		this.#loopUpdatedListeners.add(listener);
 		return () => this.#loopUpdatedListeners.delete(listener);
-	}
-
-	/** Subscribe to `session_changed` frames: the session moved to another transcript. */
-	onSessionChanged(listener: (frame: RpcSessionChangedFrame) => void): () => void {
-		this.#sessionChangedListeners.add(listener);
-		return () => this.#sessionChangedListeners.delete(listener);
 	}
 
 	/**
@@ -1752,11 +1740,6 @@ export class RpcClient {
 
 		if (isRpcLoopUpdatedFrame(data)) {
 			for (const listener of this.#loopUpdatedListeners) listener(data.loop);
-			return;
-		}
-
-		if (isRpcSessionChangedFrame(data)) {
-			for (const listener of this.#sessionChangedListeners) listener(data);
 			return;
 		}
 

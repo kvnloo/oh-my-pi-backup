@@ -6163,34 +6163,6 @@ func (v LoopUpdatedEvent) MarshalJSON() ([]byte, error) {
 	return encodeObject(plain(v), `"type":"loop_updated"`, nil)
 }
 
-// The session moved to another transcript (a host session command, an extension command, a `/loop` reset, or a failed switch rolling back). Sent before any event of the new transcript; reload with `get_state` and `get_messages`.
-type SessionChangedEvent struct {
-	SessionID   string  `json:"sessionId"`
-	SessionFile *string `json:"sessionFile,omitempty"`
-}
-
-func (v *SessionChangedEvent) UnmarshalJSON(data []byte) error {
-	return decodeWith(data, "SessionChangedEvent", v.decodeFrom)
-}
-
-func (v *SessionChangedEvent) decodeFrom(raw map[string]json.RawMessage) error {
-	var out SessionChangedEvent
-	d := fieldDecoder{raw: raw, owner: "SessionChangedEvent"}
-	d.constant("type", "session_changed")
-	d.required("sessionId", &out.SessionID)
-	d.optional("sessionFile", &out.SessionFile)
-	if d.err != nil {
-		return d.err
-	}
-	*v = out
-	return nil
-}
-
-func (v SessionChangedEvent) MarshalJSON() ([]byte, error) {
-	type plain SessionChangedEvent
-	return encodeObject(plain(v), `"type":"session_changed"`, nil)
-}
-
 // A builtin slash command changed the session title.
 type SessionInfoUpdateEvent struct {
 	SessionID string  `json:"sessionId"`
@@ -7596,7 +7568,6 @@ func (CommandOutputEvent) isRpcNotification()           {}
 func (SessionInfoUpdateEvent) isRpcNotification()       {}
 func (ConfigUpdateEvent) isRpcNotification()            {}
 func (LoopUpdatedEvent) isRpcNotification()             {}
-func (SessionChangedEvent) isRpcNotification()          {}
 func (RpcFrameErrorEvent) isRpcNotification()           {}
 func (AgentStartEvent) isRpcNotification()              {}
 func (AgentEndEvent) isRpcNotification()                {}
@@ -7691,8 +7662,6 @@ func (v *RpcNotification) UnmarshalJSON(data []byte) error {
 		value, err = decodeVariant[ConfigUpdateEvent](raw)
 	case "loop_updated":
 		value, err = decodeVariant[LoopUpdatedEvent](raw)
-	case "session_changed":
-		value, err = decodeVariant[SessionChangedEvent](raw)
 	case "rpc_frame_error":
 		value, err = decodeVariant[RpcFrameErrorEvent](raw)
 	case "agent_start":
@@ -7813,7 +7782,6 @@ func (CommandOutputEvent) isRpcServerFrame()           {}
 func (SessionInfoUpdateEvent) isRpcServerFrame()       {}
 func (ConfigUpdateEvent) isRpcServerFrame()            {}
 func (LoopUpdatedEvent) isRpcServerFrame()             {}
-func (SessionChangedEvent) isRpcServerFrame()          {}
 func (RpcFrameErrorEvent) isRpcServerFrame()           {}
 func (AgentStartEvent) isRpcServerFrame()              {}
 func (AgentEndEvent) isRpcServerFrame()                {}
@@ -7918,8 +7886,6 @@ func (v *RpcServerFrame) UnmarshalJSON(data []byte) error {
 		value, err = decodeVariant[ConfigUpdateEvent](raw)
 	case "loop_updated":
 		value, err = decodeVariant[LoopUpdatedEvent](raw)
-	case "session_changed":
-		value, err = decodeVariant[SessionChangedEvent](raw)
 	case "rpc_frame_error":
 		value, err = decodeVariant[RpcFrameErrorEvent](raw)
 	case "agent_start":

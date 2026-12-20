@@ -5,7 +5,7 @@
 ### Added
 
 - Added `task.capEffortAtParent` (default on): turn it off to let subagents think at their own configured level, above the agent that spawned them, so a lead at `medium` can run a worker whose role is set to `:xhigh` ([#23614](https://github.com/can1357/oh-my-pi/pull/23614) by [@turgaybulut](https://github.com/turgaybulut)).
-- RPC hosts can run `/loop` as in the TUI: `/loop [off] [count|duration] [--while|--until '<cmd>'] [prompt]`, with the `prompt`, `compact` and `reset` loop modes. `get_state.loop` and a `loop_updated` frame report the loop, `abort` pauses it, and a session change ends it. A new `session_changed` frame tells hosts when the session moved to another transcript, sent before any event of that transcript ([#23610](https://github.com/can1357/oh-my-pi/pull/23610) by [@pasquale95](https://github.com/pasquale95)).
+- RPC hosts can run `/loop` as in the TUI: `/loop [off] [count|duration] [--while|--until '<cmd>'] [prompt]`, with the `prompt` and `compact` loop modes (`reset` is refused over RPC). `get_state.loop` and a `loop_updated` frame report the loop, `abort` pauses it, and a session change ends it ([#23610](https://github.com/can1357/oh-my-pi/pull/23610) by [@pasquale95](https://github.com/pasquale95)).
 
 ## [19.8.6] - 2026-12-20
 

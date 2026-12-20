@@ -1678,14 +1678,6 @@ class LoopUpdatedEvent:
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
-class SessionChangedEvent:
-    """The session moved to another transcript (a host session command, an extension command, a `/loop` reset, or a failed switch rolling back). Sent before any event of the new transcript; reload with `get_state` and `get_messages`."""
-    type: Literal["session_changed"] = "session_changed"
-    session_id: str
-    session_file: str | None = None
-
-
-@dataclass(slots=True, frozen=True, kw_only=True)
 class SessionInfoUpdateEvent:
     """A builtin slash command changed the session title."""
     type: Literal["session_info_update"] = "session_info_update"
@@ -2003,7 +1995,7 @@ RpcAgentEvent: TypeAlias = AgentStartEvent | AgentEndEvent | TurnStartEvent | Tu
 """A session event, discriminated by `type`; `set_event_filter` selects which are sent."""
 
 
-RpcNotification: TypeAlias = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | LoopUpdatedEvent | SessionChangedEvent | RpcFrameErrorEvent | RpcAgentEvent | UnknownNotification
+RpcNotification: TypeAlias = ReadyEvent | PromptResultEvent | SessionSettledEvent | ExtensionError | ExtensionUiRequest | AvailableCommandsUpdateEvent | SubagentLifecycleEvent | SubagentProgressEvent | SubagentEvent | LivePhaseEvent | LiveLevelsEvent | LiveTranscriptEvent | LiveEndEvent | DictationStateEvent | DictationTranscriptEvent | DictationEndEvent | BtwDeltaEvent | BtwRecordEvent | CommandOutputEvent | SessionInfoUpdateEvent | ConfigUpdateEvent | LoopUpdatedEvent | RpcFrameErrorEvent | RpcAgentEvent | UnknownNotification
 """Unsolicited outbound frame (everything except responses and host tool/URI requests), discriminated by `type`."""
 
 
@@ -3398,15 +3390,6 @@ def parse_loop_updated_event(value: object, path: str = "LoopUpdatedEvent") -> L
     )
 
 
-def parse_session_changed_event(value: object, path: str = "SessionChangedEvent") -> SessionChangedEvent:
-    payload = expect_object(value, path)
-    required(payload, "type", cast('Decoder[Literal["session_changed"]]', literal(frozenset({"session_changed"}))), path)
-    return SessionChangedEvent(
-        session_id=required(payload, "sessionId", decode_str, path),
-        session_file=optional(payload, "sessionFile", decode_str, path),
-    )
-
-
 def parse_session_info_update_event(value: object, path: str = "SessionInfoUpdateEvent") -> SessionInfoUpdateEvent:
     payload = expect_object(value, path)
     required(payload, "type", cast('Decoder[Literal["session_info_update"]]', literal(frozenset({"session_info_update"}))), path)
@@ -3822,7 +3805,6 @@ _RPC_NOTIFICATION_CASES: Final[dict[str, Decoder[RpcNotification]]] = {
         "session_info_update": parse_session_info_update_event,
         "config_update": parse_config_update_event,
         "loop_updated": parse_loop_updated_event,
-        "session_changed": parse_session_changed_event,
         "rpc_frame_error": parse_rpc_frame_error_event,
         "agent_start": parse_rpc_agent_event,
         "agent_end": parse_rpc_agent_event,
@@ -4443,10 +4425,6 @@ class WireClient:
         """Subscribe to `loop_updated`: Loop mode changed: enabled, prompt set, paused, an iteration counted, or ended (`null`)."""
         return self._listen("loop_updated", listener)
 
-    def on_session_changed(self, listener: Callable[[SessionChangedEvent], None]) -> Callable[[], None]:
-        """Subscribe to `session_changed`: The session moved to another transcript (a host session command, an extension command, a `/loop` reset, or a failed switch rolling back). Sent before any event of the new transcript; reload with `get_state` and `get_messages`."""
-        return self._listen("session_changed", listener)
-
     def on_rpc_frame_error(self, listener: Callable[[RpcFrameErrorEvent], None]) -> Callable[[], None]:
         """Subscribe to `rpc_frame_error`: An event could not fit within the transport limits and was dropped."""
         return self._listen("rpc_frame_error", listener)
@@ -4759,7 +4737,6 @@ __all__ = [
     "SelectOptionDetail",
     "SelectUiRequest",
     "SessionAiu",
-    "SessionChangedEvent",
     "SessionCredits",
     "SessionEntries",
     "SessionInfoUpdateEvent",
@@ -4962,7 +4939,6 @@ __all__ = [
     "parse_select_option_detail",
     "parse_select_ui_request",
     "parse_session_aiu",
-    "parse_session_changed_event",
     "parse_session_credits",
     "parse_session_entries",
     "parse_session_info_update_event",

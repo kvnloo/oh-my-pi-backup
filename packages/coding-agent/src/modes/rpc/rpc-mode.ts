@@ -104,7 +104,7 @@ import { claimRpcInput, readRpcInputFrames } from "./rpc-input";
 import { pageRpcMessages, RPC_MESSAGES_PAGE_BUSY_ERROR, RpcMessagesPageError } from "./rpc-messages";
 import { RpcBtwController } from "./rpc-btw";
 import { RpcGoalController } from "./rpc-goal";
-import { RpcLoopController, type RpcLoopResetOutcome } from "./rpc-loop";
+import { RpcLoopController } from "./rpc-loop";
 import { RpcPlanController } from "./rpc-plan";
 import { DEFAULT_MODEL_PICKER_LIMIT, RpcModelPicker } from "./rpc-model-picker";
 import { RpcDictationBridge, type RpcDictationControllerFactory } from "./rpc-dictation";
@@ -1818,7 +1818,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		},
 		onNotice: (level, message) => output({ type: "notice", level, message, source: "loop" }),
 		onIterationDropped: () => void settleWatcher.check(),
-		resetSession: (sessionId, stale) => resetLoopSession(sessionId, stale),
 		prepare: async prompt => {
 			// A skill loop prompt is built (its file read) before the send, so the send itself admits at once.
 			const invocation = resolveRpcSkillInvocation(session, prompt);
@@ -1856,18 +1855,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	const sessionEvents = new RpcSessionEventForwarder(output);
 
 	const pendingExtensionRequests = new RpcPendingExtensionRequests();
-	let announcedSessionId = session.sessionManager.getSessionId();
-	/**
-	 * Reports a transcript change once: from the session's switch reconciler (after the change commits, and again
-	 * after a failed switch rolls back) or before the first session event of the new transcript, whichever is first.
-	 */
-	const announceTranscript = (): void => {
-		const sessionId = session.sessionManager.getSessionId();
-		if (sessionId === announcedSessionId) return;
-		announcedSessionId = sessionId;
-		output({ type: "session_changed", sessionId, sessionFile: session.sessionFile });
-		loopController.checkSession();
-	};
 	// Plan approvals are approval-flagged selects that name the plan file, so the host can open it.
 	const planController = new RpcPlanController(session, (request, signal) =>
 		requestRpcDialog(
@@ -1879,10 +1866,10 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			response => parseValueDialogResponse(response, undefined),
 		),
 	);
-	// The session's one switch reconciler runs once a transcript change commits: report the new transcript before
-	// any `session_switch` hook can start a turn in it, then reconcile plan mode.
+	// The session's one switch reconciler runs once a transcript change commits, whoever started it: a loop on
+	// another transcript ends, and plan mode is reconciled.
 	session.setSessionSwitchReconciler(async () => {
-		announceTranscript();
+		loopController.checkSession();
 		await planController.reconcileSessionSwitch();
 	});
 	const hostToolBridge = new RpcHostToolBridge(output);
@@ -2175,66 +2162,43 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	};
 	inputRead.then(rejectStartupDialogs, rejectStartupDialogs);
 
-	// Session changes the CLI starts itself (extension commands, a loop reset) get the same goal
-	// quiesce/reattach as the host's session commands below.
-	const runCliSessionChange = <T extends { cancelled: boolean }>(
-		change: () => Promise<T>,
-		{ detachesRun }: { detachesRun: boolean },
-	): Promise<T> =>
-		withSessionChange(async () => {
-			await stopDictationForSessionChange();
-			await btw.close();
-			await goalController.beginSessionChange();
-			using runEnd = watchRunEnd(session);
-			let result: T | undefined;
-			try {
-				result = await change();
-				return result;
-			} finally {
-				// Reattaches only if the session actually changed, then re-checks settlement. A change that throws
-				// detached the run if it ended it or no turn streams any more; a refusal throws while it still streams.
-				await goalController.endSessionChange({
-					detachedRun: detachesRun && (result ? !result.cancelled : runEnd.ended || !session.isStreaming),
-				});
-				// A reconcile this change queued behind a running one can outlast every handler's hold:
-				// hold settlement until it has run. Never awaited here, since an extension hook inside
-				// that running reconcile may be what started this change.
-				const releaseTail = settleWatcher.hold();
-				void goalController.settled().then(releaseTail, releaseTail);
-				if (result && !result.cancelled) {
-					// As for the host's new/switch commands: a detached run never yields, so
-					// close the prompts it was answering. Branch and navigation leave a live
-					// run streaming to its normal yield.
-					if (detachesRun) promptResults.abortOpen();
-					void settleWatcher.check();
-				}
-			}
-		});
-	/** A `reset` loop's new session with the id the loop chose, made the way the host's `new_session` makes one. */
-	const resetLoopSession = async (sessionId: string, stale: () => boolean): Promise<RpcLoopResetOutcome> => {
-		try {
-			const result = await runCliSessionChange(
-				async () => {
-					// The change awaited dictation, btw and goal first: the loop may have stopped meanwhile.
-					if (stale()) return { cancelled: true };
-					// Host work admitted from here on is refused, not cut short: the loop waits for it and retries.
-					const switched = await session.newSession({ sessionId, requireIdle: true });
-					if (switched) subagentRegistry?.clear();
-					return { cancelled: !switched };
-				},
-				{ detachesRun: true },
-			);
-			return result.cancelled ? "cancelled" : "reset";
-		} catch (error) {
-			if (error instanceof SessionBusyError) return "busy";
-			throw error;
-		}
-	};
-
 	// Set up extensions with RPC-based UI context
 	await initializeExtensions(session, {
 		mode: "rpc",
-		wrapSessionChange: runCliSessionChange,
+		// Extension-initiated session changes get the same goal quiesce/reattach as the commands below.
+		wrapSessionChange: <T extends { cancelled: boolean }>(
+			change: () => Promise<T>,
+			{ detachesRun }: { detachesRun: boolean },
+		): Promise<T> =>
+			withSessionChange(async () => {
+				await stopDictationForSessionChange();
+				await btw.close();
+				await goalController.beginSessionChange();
+				using runEnd = watchRunEnd(session);
+				let result: T | undefined;
+				try {
+					result = await change();
+					return result;
+				} finally {
+					// Reattaches only if the session actually changed, then re-checks settlement. A change that throws
+					// detached the run if it ended it or no turn streams any more; a refusal throws while it still streams.
+					await goalController.endSessionChange({
+						detachedRun: detachesRun && (result ? !result.cancelled : runEnd.ended || !session.isStreaming),
+					});
+					// A reconcile this change queued behind a running one can outlast every handler's hold:
+					// hold settlement until it has run. Never awaited here, since an extension hook inside
+					// that running reconcile may be what started this change.
+					const releaseTail = settleWatcher.hold();
+					void goalController.settled().then(releaseTail, releaseTail);
+					if (result && !result.cancelled) {
+						// As for the host's new/switch commands: a detached run never yields, so
+						// close the prompts it was answering. Branch and navigation leave a live
+						// run streaming to its normal yield.
+						if (detachesRun) promptResults.abortOpen();
+						void settleWatcher.check();
+					}
+				}
+			}),
 		reportSendError: (action, err) => {
 			output(error(undefined, action, err.message));
 		},
@@ -2254,9 +2218,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 
 	// Output all agent events as JSON; prompt results follow the frame that settled them.
 	session.subscribe(event => {
-		// switch and branch run their hooks before the reconciler: a hook-started turn's first event must not
-		// reach the host before the transcript it belongs to.
-		announceTranscript();
 		sessionEvents.forward(event);
 		// Before the prompt-result and settle reports: a goal continuation or loop iteration decided at this
 		// agent_end is scheduled (and reported as pending) before either reads settlement.

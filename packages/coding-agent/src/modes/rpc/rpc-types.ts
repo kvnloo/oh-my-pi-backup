@@ -767,13 +767,6 @@ export interface RpcLoopUpdatedFrame {
 	loop: RpcLoopState | null;
 }
 
-/** The session moved to another transcript; sent before any event of the new transcript. */
-export interface RpcSessionChangedFrame {
-	type: "session_changed";
-	sessionId: string;
-	sessionFile?: string;
-}
-
 /** Full record snapshot on every lifecycle change: started, complete, cancelled, error. */
 export interface RpcBtwRecordFrame {
 	type: "btw_record";

@@ -5,12 +5,12 @@
  * counterpart. It re-sends the loop prompt after every yield, keyed to agent
  * lifecycle events instead of an editor idle timer, and reuses the shared
  * parser, budget and `--while`/`--until` evaluator. A host abort pauses the
- * loop, and a transcript change it did not make itself ends it.
+ * loop, and a transcript change ends it. The `reset` loop mode, which moves
+ * the loop to a new session each time, is not supported over RPC.
  */
 import { ManualCompactionNoOpError } from "@oh-my-pi/pi-agent-core/compaction";
 import { logger } from "@oh-my-pi/pi-utils";
 import type { AgentSession, AgentSessionEvent } from "../../session/agent-session";
-import { mintSessionId } from "../../session/session-manager";
 import { isSessionSettled } from "../../session/session-settle";
 import type { LoopCommandResult } from "../../slash-commands/types";
 import { evaluateLoopCondition } from "../loop-condition";
@@ -47,9 +47,6 @@ export type RpcLoopSession = Pick<
 	| "compact"
 >;
 
-/** How a loop reset ended: a new session, cancelled (the loop re-sends in place), or refused while work runs. */
-export type RpcLoopResetOutcome = "reset" | "cancelled" | "busy";
-
 /** Sends one loop prompt; resolves true once it ran a turn, as `AgentSession.prompt` does. */
 export type RpcLoopSend = () => Promise<boolean>;
 
@@ -62,15 +59,6 @@ export interface RpcLoopHooks {
 	/** A scheduled iteration was abandoned before it started a turn: re-check settlement. */
 	onIterationDropped(): void;
 	/**
-	 * Start a new session for a `reset` loop with the given id. It must refuse ("busy") rather than end a turn or
-	 * prompt that started while it prepared; the loop then waits for that work and tries again.
-	 *
-	 * @param sessionId the id the new session must have, so the loop can tell it from any other change
-	 * @param stale true once the iteration no longer applies; checked right before the session changes, so a reset
-	 *   the loop left behind while the host prepared the change is cancelled
-	 */
-	resetSession(sessionId: string, stale: () => boolean): Promise<RpcLoopResetOutcome>;
-	/**
 	 * Builds the send of a loop prompt: a skill reads its file here, a plain prompt needs nothing. The send itself
 	 * must admit the prompt synchronously, so the readiness check just before it still holds.
 	 *
@@ -80,6 +68,7 @@ export interface RpcLoopHooks {
 }
 
 const LIMIT_REACHED = "Loop limit reached. Loop mode disabled.";
+const RESET_UNSUPPORTED = 'The "reset" loop mode is not supported over RPC; set loop.mode to "prompt" or "compact".';
 /** How often a held iteration re-checks a compaction or session change, which end without `agent_end`. */
 const BLOCKED_RETRY_MS = 250;
 
@@ -97,8 +86,6 @@ export class RpcLoopController {
 	#generation = 0;
 	/** An iteration has been decided and has not yet started its turn or been dropped. */
 	#iterationScheduled = false;
-	/** The session id the loop's own reset is creating; the only transcript change it survives. */
-	#resetId: string | undefined;
 	/** `agent_end` events seen; a send that fails before the next one never started its turn. */
 	#yields = 0;
 	#conditionAbort: AbortController | undefined;
@@ -160,6 +147,7 @@ export class RpcLoopController {
 		}
 
 		// Turn the loop on, waiting for its prompt.
+		if (cfgLoopMode.get(this.#session.settings) === "reset") return { error: RESET_UNSUPPORTED };
 		this.#enabled = true;
 		this.#limit = createLoopLimitRuntime(parsed.limit);
 		this.#condition = parsed.condition;
@@ -219,11 +207,10 @@ export class RpcLoopController {
 		this.#pause();
 	}
 
-	/** The transcript changed: a loop ends unless it is its own transcript or the one its reset is creating. */
+	/** The transcript changed: a loop ends unless it is still on its own transcript. */
 	checkSession(): void {
 		if (!this.#enabled) return;
-		const sessionId = this.#session.sessionManager.getSessionId();
-		if (sessionId === this.#sessionId || sessionId === this.#resetId) return;
+		if (this.#session.sessionManager.getSessionId() === this.#sessionId) return;
 		this.#disable({ level: "info", message: "Loop mode disabled: the session changed." });
 	}
 
@@ -355,7 +342,7 @@ export class RpcLoopController {
 
 		// Wait, budget, gate. A turn that ran or started while the gate ran may have changed what it checks, so the
 		// whole step runs again, as the TUI defers and re-runs its iteration. It ends in this frame with nothing
-		// running, so nothing can run between it and the count or compact/reset below.
+		// running, so nothing can run between it and the count or compaction below.
 		for (;;) {
 			do {
 				await this.#settle();
@@ -401,6 +388,11 @@ export class RpcLoopController {
 
 		// The configured between-iteration action; the prompt is re-sent after a failed one, as in the TUI.
 		const mode = cfgLoopMode.get(session.settings);
+		if (mode === "reset") {
+			// The setting changed while the loop ran.
+			this.#disable({ level: "warning", message: RESET_UNSUPPORTED });
+			return this.#drop(generation);
+		}
 		if (mode === "compact") {
 			try {
 				await session.compact();
@@ -409,34 +401,6 @@ export class RpcLoopController {
 					const reason = error instanceof Error ? error.message : String(error);
 					this.#hooks.onNotice("warning", `Loop compaction failed: ${reason}`);
 				}
-			}
-		} else if (mode === "reset") {
-			// The new session's id is fixed up front: any other transcript change, before or inside the reset, ends the loop.
-			const resetId = mintSessionId();
-			const ownId = this.#sessionId;
-			this.#resetId = resetId;
-			try {
-				// Host work that started while the reset prepared runs to its end first; the iteration stays counted once.
-				let outcome: RpcLoopResetOutcome;
-				while ((outcome = await this.#hooks.resetSession(resetId, stale)) === "busy") {
-					do {
-						await this.#settle();
-						if (stale()) return this.#drop(generation);
-					} while (this.#busy());
-				}
-				if (outcome === "reset" && manager.getSessionId() === resetId) this.#sessionId = resetId;
-			} catch (error) {
-				// The reset can fail before or after its session commits; either is still the loop's own transcript.
-				const current = manager.getSessionId();
-				if (generation === this.#generation && !session.isDisposed && (current === ownId || current === resetId)) {
-					this.#sessionId = current;
-					this.#pause();
-					const reason = error instanceof Error ? error.message : String(error);
-					this.#hooks.onNotice("warning", `Loop reset failed: ${reason}. Loop paused.`);
-				}
-				return this.#drop(generation);
-			} finally {
-				this.#resetId = undefined;
 			}
 		}
 		if (stale()) return this.#drop(generation);

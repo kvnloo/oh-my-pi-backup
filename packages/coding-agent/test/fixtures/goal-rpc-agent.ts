@@ -1,5 +1,4 @@
 import * as path from "node:path";
-import { Effort } from "@oh-my-pi/pi-catalog/effort";
 import { createMockModel, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
@@ -14,7 +13,6 @@ import {
 } from "@oh-my-pi/pi-coding-agent/mnemopi/settings";
 import { getMnemopiSessionState } from "@oh-my-pi/pi-coding-agent/mnemopi/state";
 import { runRpcMode } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-mode";
-import { cfgLoopMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import { MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-hub-types";
 import { createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
@@ -30,7 +28,6 @@ import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manage
 // GOAL_RPC_SCRIPT="slow-idle": as "slow", but the released call replies with text only (no progress).
 // The stall holds the first model call of the process, whichever turn makes it; /goaltest-await-stall answers once
 // that call is stalled.
-// GOAL_RPC_LOOP_MODE="prompt" | "compact" | "reset": the `loop.mode` setting.
 // GOAL_RPC_PLAN="1": the session starts in plan mode.
 // GOAL_RPC_RESTRICT="1": a `--no-tools --tools read` session (restricted to `read`).
 // /goaltest-hold-job: a background job of the session runs until /goaltest-release-job, so a run whose model loop ends
@@ -40,21 +37,14 @@ import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manage
 // While the open session file is named `goaltest-prompt-fails*.jsonl`, the system prompt rebuild throws.
 // /skill:goaltest: a skill whose prompt is "goaltest skill body".
 // /goaltest-drop-key, /goaltest-restore-key: remove and restore the anthropic key, so prompts fail their preflight.
-// /goaltest-hold-before-switch: the next session_before_switch hook changes the thinking level (a session event sent
-// while the hook runs), then holds the switch until /goaltest-release-before-switch.
-// A prompt containing "goaltest stall me" stalls its model call until /goaltest-release-hook.
-// /goaltest-hook-turn: the next session_switch or session_branch hook changes the thinking level (a session event sent
-// while the hook runs) and starts a turn with a triggerTurn message; that turn's model call stalls until
-// /goaltest-release-hook.
+// /goaltest-hook-turn: the next session_switch hook starts a turn with a triggerTurn message; that turn's model call
+// stalls until /goaltest-release-hook.
 const cwd = process.cwd();
 const authStorage = await AuthStorage.create(path.join(cwd, "auth.db"));
 authStorage.keys.setRuntime("anthropic", "test-key");
 const modelRegistry = new ModelRegistry(authStorage, path.join(cwd, "models.yml"));
 const settings = await Settings.init({ inMemory: true, cwd });
 cfgGoalContinuationModes.set(settings, Bun.env.GOAL_RPC_CONTINUATION === "1" ? ["rpc"] : ["interactive"]);
-if (Bun.env.GOAL_RPC_LOOP_MODE) {
-	cfgLoopMode.set(settings, Bun.env.GOAL_RPC_LOOP_MODE as "prompt" | "compact" | "reset");
-}
 if (Bun.env.GOAL_RPC_MEMORY === "mnemopi") {
 	cfgMemoryBackend.set(settings, "mnemopi");
 	cfgMnemopiNoEmbeddings.set(settings, true);
@@ -68,8 +58,6 @@ const slowTurnStalled = Promise.withResolvers<void>();
 let hookTurnArmed = false;
 let hookStallPending = false;
 const hookRelease = Promise.withResolvers<void>();
-let beforeSwitchArmed = false;
-const beforeSwitchRelease = Promise.withResolvers<void>();
 const skillPath = path.join(cwd, "goaltest-skill", "SKILL.md");
 await Bun.write(skillPath, "---\nname: goaltest\ndescription: goaltest skill\n---\n\ngoaltest skill body\n");
 // GOAL_RPC_PERSIST=1: a file-backed session, so /goaltest-reload really reopens it.
@@ -204,33 +192,12 @@ const { session } = await createAgentSession({
 					hookRelease.resolve();
 				},
 			});
-			const startHookTurn = async (): Promise<void> => {
+			pi.on("session_switch", async () => {
 				if (!hookTurnArmed) return;
 				hookTurnArmed = false;
 				hookStallPending = true;
-				pi.setThinkingLevel(pi.getThinkingLevel() === Effort.Low ? Effort.High : Effort.Low);
 				const hookMessage = { customType: "goaltest-hook", content: "goaltest hook turn", display: false };
 				pi.sendMessage(hookMessage, { triggerTurn: true });
-			};
-			pi.on("session_switch", startHookTurn);
-			pi.on("session_branch", startHookTurn);
-			pi.registerCommand("goaltest-hold-before-switch", {
-				description: "hold the next session_before_switch hook until /goaltest-release-before-switch",
-				handler: async () => {
-					beforeSwitchArmed = true;
-				},
-			});
-			pi.registerCommand("goaltest-release-before-switch", {
-				description: "let the held session_before_switch hook finish",
-				handler: async () => {
-					beforeSwitchRelease.resolve();
-				},
-			});
-			pi.on("session_before_switch", async () => {
-				if (!beforeSwitchArmed) return;
-				beforeSwitchArmed = false;
-				pi.setThinkingLevel(pi.getThinkingLevel() === Effort.Low ? Effort.High : Effort.Low);
-				await beforeSwitchRelease.promise;
 			});
 		},
 	],
@@ -247,9 +214,8 @@ const turns: MockResponse[] =
 let slowTurnPending = Bun.env.GOAL_RPC_SCRIPT === "slow" || Bun.env.GOAL_RPC_SCRIPT === "slow-idle";
 const mock = createMockModel({
 	handler: async (context, options) => {
-		const last = JSON.stringify(context.messages.at(-1) ?? null);
-		if ((hookStallPending && last.includes("goaltest hook turn")) || last.includes("goaltest stall me")) {
-			if (last.includes("goaltest hook turn")) hookStallPending = false;
+		if (hookStallPending && JSON.stringify(context.messages.at(-1) ?? null).includes("goaltest hook turn")) {
+			hookStallPending = false;
 			const held = Promise.withResolvers<void>();
 			void hookRelease.promise.then(held.resolve);
 			if (options?.signal?.aborted) held.resolve();
