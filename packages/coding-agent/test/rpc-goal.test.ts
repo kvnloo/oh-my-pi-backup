@@ -1136,6 +1136,23 @@ describe("RpcGoalController continuation gate", () => {
 		}
 	});
 
+	test("/goal budget leaves continuation alone once the session changed during its update", async () => {
+		const { session, controller, transcript, admitted } = fakeSession();
+		// Continuation is stopped in the transcript the branch lands in.
+		controller.stopForHostAbort();
+		Object.assign(session.goalRuntime, {
+			onBudgetMutated: async () => {
+				// A branch lands while goal_updated handlers run; no budget-limit steer is due.
+				transcript.id = "t2";
+				return session.getGoalModeState();
+			},
+		});
+		expect((await controller.runCommand("budget 500")).message).toBe("Goal budget set to 500.");
+		await nextMacrotask();
+		expect(admitted).toEqual([]);
+		expect(controller.continuationPending).toBe(false);
+	});
+
 	test("a /goal set hold from the old transcript does not block the goal a branch restores", async () => {
 		const { session, controller, transcript, admitted, journalGoal } = fakeSession();
 		const flush = Promise.withResolvers<void>();

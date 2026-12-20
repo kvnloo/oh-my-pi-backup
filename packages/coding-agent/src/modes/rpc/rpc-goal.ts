@@ -487,8 +487,8 @@ export class RpcGoalController {
 		await this.#session.goalRuntime.onBudgetMutated(budget, {
 			assertCurrent: () => this.#assertSameTranscript(scope),
 		});
-		// A host abort stopped continuation: only host action re-arms it.
-		if (!this.#aborted(scope)) {
+		// A host abort stopped continuation (only host action re-arms it); a session change left the transcript.
+		if (!this.#transcriptChanged(scope) && !this.#aborted(scope)) {
 			this.#resetContinuation();
 			this.#scheduleContinuation();
 		}
