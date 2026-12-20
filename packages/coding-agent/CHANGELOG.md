@@ -4,6 +4,7 @@
 
 ### Added
 
+- `--no-tools` can now be combined with `--only-mcp <servers>` to run a restricted session exposing only the allowlisted MCP servers while keeping built-ins (unless named via `--tools`), extensions, custom tools, LSP, memory, and other MCP servers disabled ([#23694](https://github.com/can1357/oh-my-pi/pull/23694) by [@GBMilady](https://github.com/GBMilady)).
 - The Fireworks Tier setting now also applies to Fireworks Nexus models that have a Priority lane ([#23851](https://github.com/can1357/oh-my-pi/pull/23851) by [@eggpeat](https://github.com/eggpeat)).
 ### Fixed
 
