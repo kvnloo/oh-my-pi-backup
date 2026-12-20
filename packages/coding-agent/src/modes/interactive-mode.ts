@@ -606,6 +606,8 @@ const cfgLiveUiSettings = combine({
 	"tui.titleState": cfgTuiTitleState,
 	"tui.titleSpinner": cfgTuiTitleSpinner,
 	"tui.titlePrefix": cfgTuiTitlePrefix,
+	"tui.tmuxWindowName": cfgTuiTmuxWindowName,
+	"tui.tmuxWindowNameColor": cfgTuiTmuxWindowNameColor,
 	motion: cfgMotionResolved,
 	"statusLine.preset": cfgStatusLinePreset,
 	"statusLine.leftSegments": cfgStatusLineLeftSegments,
@@ -2640,7 +2642,6 @@ export class InteractiveMode implements InteractiveModeContext {
 			file: () => this.sessionManager.getSessionFile(),
 			cwd: () => this.sessionManager.getCwd(),
 		});
-		this.#tmuxWindow.setEnabled(cfgTuiTmuxWindowName.get(this.settings));
 		setSessionTerminalTitle(this.sessionManager.getSessionName(), this.sessionManager.getCwd());
 		this.#syncTmuxWindow();
 		this.#applyVimModeSetting();
@@ -4029,6 +4030,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (anyPrefixed("statusLine.") || any("git.enabled")) this.statusLine.reloadSettings();
 		if (any("git.childRepoDiscovery")) this.statusLine.invalidateVcs();
 		if (any("statusLine.sessionAccent")) this.#handleSessionAccentInputsChanged();
+		else if (any("tui.tmuxWindowName", "tui.tmuxWindowNameColor")) this.#syncTmuxWindow();
 		// Advisor runtime start/stop has no session event; repaint its status segment.
 		if (any("advisor.enabled", "advisor.maxNotesPerUpdate", "tier.advisor")) this.statusLine.refresh();
 
@@ -4213,6 +4215,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	/** Single point for tmux window name and accent updates. */
 	#syncTmuxWindow(): void {
+		this.#tmuxWindow.setEnabled(cfgTuiTmuxWindowName.get(this.settings));
 		this.#tmuxWindow.sync(
 			this.sessionManager.getSessionName(),
 			this.sessionManager.getCwd(),
