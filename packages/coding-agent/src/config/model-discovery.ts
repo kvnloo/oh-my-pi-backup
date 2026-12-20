@@ -1018,7 +1018,8 @@ function collectModalities(values: readonly unknown[]): Set<string> {
 /**
  * Read image-input support from an OpenAI-compatible `/v1/models` row. Handles
  * direct `input` arrays, Synthetic-style top-level `input_modalities`, and
- * OpenRouter-style `architecture.input_modalities`; returns undefined when none
+ * OpenRouter-style `architecture.input_modalities`; Radiance-style rows may
+ * send `capabilities.image` (boolean). Returns undefined when none
  * is present so the bundled reference (or the `["text"]` default) can take over.
  */
 function extractOpenAIModelsListInputCapabilities(item: {
@@ -1148,10 +1149,13 @@ function advertisedReasoningEnabled(providerConfig: DiscoveryProviderConfig): bo
  * other gateways may advertise the same fields top-level, along with
  * `reasoning_effort_map` (where an unserved request lands) and
  * `reasoning_required`. OpenRouter-style rows carry the ladder as an object,
- * `reasoning: { supported_efforts, default_effort, mandatory }`. A row sending
- * both shapes keeps the flat ladder and ignores the object, and each default
- * applies only to the ladder of its own shape. Returns undefined when the row
- * says nothing usable about reasoning.
+ * `reasoning: { supported_efforts, default_effort, mandatory }`. Radiance-style
+ * rows nest `reasoning: true|false` and `reasoning_efforts: [...]` under
+ * `capabilities`; that ladder is read only where the recognized top-level
+ * fields and the OpenRouter object are absent. Array-form `capabilities` is
+ * deliberately rejected (`isRecord`), so aiand-style tag lists stay text-only.
+ * A row sending both ladder shapes keeps the flat ladder and ignores the
+ * object, and each default applies only to the ladder of its own shape.
  *
  * An explicit non-reasoning declaration is reported as `{ kind: "none" }`
  * rather than `undefined`: the caller must be able to tell "this endpoint says
@@ -1176,13 +1180,18 @@ function extractAdvertisedReasoning(item: {
 	const capabilities = isRecord(item.capabilities) ? item.capabilities : undefined;
 	const capabilitiesReasoning =
 		capabilities?.reasoning === true || capabilities?.reasoning === false ? capabilities.reasoning : undefined;
-	const capabilitiesLadder = Array.isArray(capabilities?.reasoning_efforts) ? capabilities.reasoning_efforts : undefined;
+	const capabilitiesLadder = Array.isArray(capabilities?.reasoning_efforts)
+		? capabilities.reasoning_efforts
+		: undefined;
 	// codex-lb nests every reasoning field under `metadata`; read the denial from
 	// the same place the ladder below comes from, or a nested `reasoning: false`
 	// would keep the reference dial alive.
 	const reasoning = metadata?.reasoning ?? item.reasoning ?? capabilitiesReasoning;
 	if (reasoning === false) return { kind: "none" };
-	const flatLevels = metadata?.supported_reasoning_levels ?? item.supported_reasoning_levels ?? capabilitiesLadder;
+	const flatLevels =
+		metadata?.supported_reasoning_levels ??
+		item.supported_reasoning_levels ??
+		(isRecord(reasoning) ? undefined : capabilitiesLadder);
 	const reasoningObject = flatLevels == null && isRecord(reasoning) ? reasoning : undefined;
 	const raw = reasoningObject ? reasoningObject.supported_efforts : flatLevels;
 	// Like the OpenRouter catalog mapper, read only `mandatory: true`: a defaulted

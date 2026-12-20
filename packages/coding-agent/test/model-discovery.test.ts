@@ -388,7 +388,19 @@ describe("ModelRegistry runtime discovery", () => {
 			{
 				id: "flashnext",
 				max_model_len: 272000,
-				capabilities: { image: true, reasoning: true, reasoning_efforts: ["none", "low", "medium", "high"] },
+				capabilities: {
+					image: true,
+					reasoning: true,
+					reasoning_efforts: ["none", "minimal", "low", "high", "xhigh"],
+				},
+			},
+			// Precedence stays intact: a row carrying both the OpenRouter object and
+			// the nested capabilities ladder keeps the object's ladder and defaults.
+			{
+				id: "both-shapes",
+				max_model_len: 272000,
+				reasoning: { supported_efforts: ["medium"], default_effort: "medium", mandatory: true },
+				capabilities: { reasoning: true, reasoning_efforts: ["none", "low", "high"] },
 			},
 			{ id: "text-only" },
 		]);
@@ -397,7 +409,13 @@ describe("ModelRegistry runtime discovery", () => {
 		expect(flash?.input).toEqual(["text", "image"]);
 		expect(flash?.reasoning).toBe(true);
 		expect(flash?.thinking?.mode).toBe("effort");
-		expect(flash?.thinking?.efforts).toEqual(["low", "medium", "high"]);
+		// `none` is the off-switch; `minimal` is not a served tier and is filtered.
+		expect(flash?.thinking?.efforts).toEqual([Effort.Low, Effort.High, Effort.XHigh]);
+		expect(flash?.compat).toMatchObject({ reasoningDisableMode: "none-effort" });
+
+		const both = registry.find("gw", "both-shapes");
+		expect(both?.thinking?.efforts).toEqual([Effort.Medium]);
+
 		// A row without usable capability metadata keeps the fallback behavior.
 		const plain = registry.find("gw", "text-only");
 		expect(plain?.input).toEqual(["text"]);
