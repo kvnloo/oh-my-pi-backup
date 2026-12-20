@@ -731,8 +731,10 @@ describe("RpcGoalController continuation gate", () => {
 		expect(controller.continuationPending).toBe(false);
 		expect(admitted).toEqual([]);
 
+		// The loop ends after its last yield; no other yield follows.
 		loopActive = false;
-		await yields(agentEnd);
+		controller.continuationUnblocked();
+		await yields();
 		expect(admitted).toEqual([C]);
 	});
 

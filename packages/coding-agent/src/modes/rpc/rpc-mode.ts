@@ -1811,7 +1811,11 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	const btw = new RpcBtwController(session, output);
 	// Loop mode re-sends its prompt after each yield; an iteration abandoned while waiting re-checks settlement.
 	const loopController = new RpcLoopController(session, {
-		onUpdate: loop => output({ type: "loop_updated", loop }),
+		onUpdate: loop => {
+			output({ type: "loop_updated", loop });
+			// The loop's last yield held goal continuation back; with the loop gone, the goal may go on.
+			if (loop === null) goalController.continuationUnblocked();
+		},
 		onNotice: (level, message) => output({ type: "notice", level, message, source: "loop" }),
 		onIterationDropped: () => void settleWatcher.check(),
 		resetSession: (sessionId, stale) => resetLoopSession(sessionId, stale),

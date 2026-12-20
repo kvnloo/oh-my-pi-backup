@@ -414,11 +414,22 @@ export class RpcLoopController {
 		} else if (mode === "reset") {
 			// The new session's id is fixed up front: any other transcript change, before or inside the reset, ends the loop.
 			const resetId = mintSessionId();
+			const ownId = this.#sessionId;
 			this.#resetId = resetId;
 			try {
 				if ((await this.#hooks.resetSession(resetId, stale)) && manager.getSessionId() === resetId) {
 					this.#sessionId = resetId;
 				}
+			} catch (error) {
+				// The reset can fail before or after its session commits; either is still the loop's own transcript.
+				const current = manager.getSessionId();
+				if (generation === this.#generation && !session.isDisposed && (current === ownId || current === resetId)) {
+					this.#sessionId = current;
+					this.#pause();
+					const reason = error instanceof Error ? error.message : String(error);
+					this.#hooks.onNotice("warning", `Loop reset failed: ${reason}. Loop paused.`);
+				}
+				return this.#drop(generation);
 			} finally {
 				this.#resetId = undefined;
 			}

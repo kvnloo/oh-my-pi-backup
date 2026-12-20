@@ -415,6 +415,14 @@ export class RpcGoalController {
 	}
 
 	/**
+	 * The driver that blocked continuation (an active loop) let go: its last yield found continuation blocked, and
+	 * no later yield would ask again.
+	 */
+	continuationUnblocked(): void {
+		this.#scheduleContinuation();
+	}
+
+	/**
 	 * Whether goal continuation is wanted at all, independent of whether the session
 	 * is momentarily busy. Every gate is read from the live session.
 	 */

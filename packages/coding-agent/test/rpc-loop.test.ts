@@ -594,6 +594,27 @@ describe("RpcLoopController", () => {
 		expect(notices).toEqual(["Loop prompt failed: No API key for anthropic. Loop paused."]);
 	});
 
+	test.each([
+		["before", false],
+		["after", true],
+	] as const)("a reset that fails %s its session commits pauses the loop and says why", async (_label, committed) => {
+		const { controller, state, sent, notices, begin } = await fakeLoop({
+			mode: "reset",
+			resetSession: async (fake, sessionId) => {
+				if (committed) fake.state.sessionId = sessionId;
+				throw new Error("flush failed");
+			},
+		});
+		await begin("3 go", "go");
+		await eventually(() => controller.state?.state === "paused", "The paused loop");
+		expect(notices).toEqual(["Loop reset failed: flush failed. Loop paused."]);
+		expect(sent).toEqual([]);
+		// The paused loop still owns the transcript it is on: a host session check does not end it.
+		controller.checkSession();
+		expect(controller.state?.state).toBe("paused");
+		expect(state.drops).toBe(1);
+	});
+
 	test("a reset that lands on another session than the one it created ends the loop", async () => {
 		const { controller, state, sent, notices, begin } = await fakeLoop({
 			mode: "reset",
