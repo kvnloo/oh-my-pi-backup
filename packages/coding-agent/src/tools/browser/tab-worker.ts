@@ -2291,6 +2291,9 @@ export class WorkerCore {
 					this.#page = await createTrackedPage(this.#browser, attach, targetId => {
 						this.#transport.send({ type: "page-created", targetId });
 					});
+					// The relay claimed the created tab at `Target.createTarget`; the claim call carries the sweep
+					// preference for relays that claim only here, and refuses an old relay that cannot honor it.
+					if (payload.mode === "attach" && payload.relay === true) await this.#claimRelayTarget(this.#page);
 				} catch (error) {
 					if (!attach) throw error;
 					throw new ToolError(
@@ -2474,17 +2477,27 @@ export class WorkerCore {
 	 */
 	async #claimRelayTarget(page: Page): Promise<void> {
 		let session: CDPSession | undefined;
+		let result: unknown;
 		try {
 			session = await page.createCDPSession();
 			// Puppeteer's protocol map cannot express the relay-private method; the
 			// send signature is otherwise identical.
 			const raw = session as unknown as { send(method: string, params?: unknown): Promise<unknown> };
 			// An older relay claims only on this method; it reads the sweep preference from the params.
-			await raw.send("OMP.claimTarget", { preserveForeignFrames: this.#preserveForeignFrames });
+			result = await raw.send("OMP.claimTarget", { preserveForeignFrames: this.#preserveForeignFrames });
 		} catch {
 			// Not the omp relay; nothing to claim.
-		} finally {
 			await session?.detach().catch(() => undefined);
+			return;
+		}
+		await session?.detach().catch(() => undefined);
+		// A relay predating `browser.relayPreserveForeignFrames` accepts `OMP.claimTarget` but ignores the
+		// params and answers `{}`: it would still empty foreign frames while the caller believes it opted
+		// out. Refuse the open instead of silently going back on the setting.
+		if (this.#preserveForeignFrames && (result as { acknowledged?: boolean } | null)?.acknowledged !== true) {
+			throw new ToolError(
+				"The omp relay extension predates browser.relayPreserveForeignFrames: it would still empty other extensions' frames. Reload the omp extension at chrome://extensions (or update it), or turn the setting off.",
+			);
 		}
 	}
 

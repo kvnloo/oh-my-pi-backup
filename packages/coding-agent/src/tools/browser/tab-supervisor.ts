@@ -2689,7 +2689,9 @@ async function buildInitPayload(browser: PuppeteerBrowserHandle, opts: AcquireTa
 		mode: "attach",
 		browserWSEndpoint:
 			page.kind === "create"
-				? browserWSEndpoint
+				? // Created tabs have no target id yet — the relay claims them inside `Target.createTarget`.
+					// The sweep preference rides the websocket so the claim of the created tab honors it.
+					adoptEndpoint(browserWSEndpoint, browser, undefined, opts.preserveForeignFrames)
 				: adoptEndpoint(browserWSEndpoint, browser, page.targetId, opts.preserveForeignFrames),
 		safeDir,
 		uploadDir,
@@ -2717,12 +2719,12 @@ async function buildInitPayload(browser: PuppeteerBrowserHandle, opts: AcquireTa
 function adoptEndpoint(
 	endpoint: string,
 	browser: PuppeteerBrowserHandle,
-	targetId: string,
+	targetId?: string,
 	preserveForeignFrames?: boolean,
 ): string {
 	if (browser.kind.kind !== "relay") return endpoint;
 	const url = new URL(endpoint);
-	url.searchParams.set("claim", targetId);
+	if (targetId) url.searchParams.set("claim", targetId);
 	if (preserveForeignFrames) url.searchParams.set("preserveForeignFrames", "1");
 	return url.toString();
 }

@@ -1576,9 +1576,11 @@ export class RelayBridge {
 		// forwarded — real Chrome rejects the unknown method.
 		if (msg.method === "OMP.claimTarget") {
 			// A worker of an older relay-era version claims only here; it names its sweep preference in the params.
+			// `acknowledged` tells a worker that asked to preserve foreign frames that this relay read the
+			// preference: a relay predating the setting answers `{}` and the worker refuses the open instead.
 			if (msg.params?.preserveForeignFrames === true) conn.preserveForeignFrames = true;
 			this.#claimTab(conn, tabKey);
-			this.#reply(conn, msg, {});
+			this.#reply(conn, msg, { acknowledged: true });
 			return true;
 		}
 		// Relay-private: what the extension hid in this tab, for the worker driving it.

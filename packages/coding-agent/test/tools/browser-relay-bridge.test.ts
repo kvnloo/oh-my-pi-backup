@@ -1690,20 +1690,49 @@ describe("RelayBridge auto-attach gating", () => {
 		expect(ext.pending("attach").map(r => [r.tabId, r.clearForeignFrames])).toEqual([[1, false]]);
 	});
 
-	it("learns the sweep preference from OMP.claimTarget params on a relay that claims only there", async () => {
+	it("learns the sweep preference from OMP.claimTarget params on a real page session of a relay that claims only there", async () => {
 		const { bridge, ext } = relay([tab({ tabId: 1 })], GROUP);
-		const [, connId] = client(bridge);
+		const cdp = new FakeCdpSocket();
+		const connId = bridge.cdpConnected(cdp);
 		autoAttach(bridge, connId);
 		await ack(bridge, ext, "attach");
 		await fromExt(bridge, ext, { t: "detached", tabId: 1, reason: "target_closed" });
-		await request(bridge, connId, { method: "OMP.claimTarget", params: { preserveForeignFrames: true } });
+		// A real page session: without a sessionId the command lands on the browser handler, which
+		// returns method-not-found, and `#forwardToTab` never sees the claim.
+		const sessionId = await attachPage(bridge, ext, cdp, connId, 1);
+		const claimId = await request(bridge, connId, {
+			sessionId,
+			method: "OMP.claimTarget",
+			params: { preserveForeignFrames: true },
+		});
+		// `acknowledged` tells the worker the relay read the preference; a relay predating the setting
+		// answers `{}`, and the worker refuses the open instead of silently going back on it.
+		expect(cdp.reply(claimId)).toEqual({ id: claimId, sessionId, result: { acknowledged: true } });
 		await flush();
 		await request(bridge, connId, {
-			method: "Target.attachToTarget",
-			params: { targetId: pageId(1), flatten: true },
+			sessionId,
+			method: "Page.getFrameTree",
 		});
 		await flush();
-		expect(ext.pending("attach").map(r => [r.tabId, r.clearForeignFrames])).toEqual([[1, false]]);
+		expect(ext.rpcs("send").map(rpc => [rpc.method, rpc.clearForeignFrames])).toContainEqual([
+			"Page.getFrameTree",
+			false,
+		]);
+	});
+
+	it("carries the sweep preference to a created tab when the open had no target", async () => {
+		const { bridge, ext } = relay([], GROUP);
+		// The supervisor built `/cdp?preserveForeignFrames=1` for a no-`target` open: the relay claims
+		// the created tab inside `Target.createTarget`, so the preference must already be on the connection.
+		const [, connId] = client(bridge, undefined, true);
+		sendCdp(bridge, connId, { method: "Target.createTarget", params: { url: "https://example.com/" } });
+		await ack(bridge, ext, "createTab", { tab: tab({ tabId: 9 }) });
+		await request(bridge, connId, {
+			method: "Target.attachToTarget",
+			params: { targetId: pageId(9), flatten: true },
+		});
+		await flush();
+		expect(ext.pending("attach").map(r => [r.tabId, r.clearForeignFrames])).toEqual([[9, false]]);
 	});
 
 	it.each([
@@ -2251,7 +2280,7 @@ describe("RelayBridge foreign extension frames", () => {
 		const connId = bridge.cdpConnected(cdp);
 		const sessionId = await attachPage(bridge, ext, cdp, connId, 1);
 		const claimId = await request(bridge, connId, { sessionId, method: "OMP.claimTarget" });
-		expect(cdp.reply(claimId)).toEqual({ id: claimId, sessionId, result: {} });
+		expect(cdp.reply(claimId)).toEqual({ id: claimId, sessionId, result: { acknowledged: true } });
 		await request(bridge, connId, { sessionId, method: "Page.getFrameTree" });
 		expect(ext.rpcs("send").map(rpc => [rpc.method, rpc.clearForeignFrames])).toContainEqual([
 			"Page.getFrameTree",

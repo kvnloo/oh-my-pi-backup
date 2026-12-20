@@ -64,7 +64,7 @@ export const cfgBrowserRelayPreserveForeignFrames = register({
 		group: "Grep & Browser",
 		label: "Browser Relay Preserve Foreign Frames",
 		description:
-			"Leave other extensions' frames (a password manager's inline menu) alone in tabs the agent drives instead of emptying them to get past Chrome's debugger refusal. Off, the relay sweeps them as before and calls that Chrome refuses while such a frame is open may fail.",
+			"Leave other extensions' frames (a password manager's inline menu) alone in tabs the agent drives instead of emptying them to get past Chrome's debugger refusal. On, a call Chrome refuses while such a frame is open surfaces that refusal; off, the relay sweeps the frames as before and retries.",
 	},
 });
 
