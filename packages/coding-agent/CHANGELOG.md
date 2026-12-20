@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The resume picker's all-projects scope lists every project under a `--session-dir` override instead of always scanning the default sessions store, and a custom root's loose top-level transcripts join its project buckets.
+
 ## [19.8.6] - 2026-12-20
 
 ### Fixed
