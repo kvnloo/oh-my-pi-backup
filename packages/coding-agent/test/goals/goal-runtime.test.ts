@@ -253,4 +253,28 @@ describe("goal runtime", () => {
 		expect(next.goal.id).not.toBe("goal-1");
 		expect(h.persists.at(-1)?.state?.goal.objective).toBe("Second");
 	});
+
+	it("replaceGoal and onBudgetMutated write nothing once the caller's session changed during the usage flush", async () => {
+		for (const mutate of [
+			(runtime: GoalRuntime, assertCurrent: () => void) => runtime.replaceGoal({ objective: "Second", assertCurrent }),
+			(runtime: GoalRuntime, assertCurrent: () => void) => runtime.onBudgetMutated(500, { assertCurrent }),
+		]) {
+			const h = createHarness(goalState({ objective: "Existing", tokenBudget: 100 }));
+			h.runtime.onTurnStart("turn-1", usage());
+			h.setUsage({ input: 12 });
+			// The session switches while the flush awaits its goal_updated handlers.
+			let switched = false;
+			const assertCurrent = () => {
+				if (switched) throw new Error("session changed");
+			};
+			const flushed = h.events.length;
+			const pending = mutate(h.runtime, assertCurrent);
+			while (h.events.length === flushed) await Promise.resolve();
+			switched = true;
+			await expect(pending).rejects.toThrow("session changed");
+			// Only the flush of the old goal's usage was written.
+			expect(h.persists.map(p => p.state?.goal.objective)).toEqual(["Existing"]);
+			expect(h.getState()?.goal).toMatchObject({ objective: "Existing", tokenBudget: 100 });
+		}
+	});
 });

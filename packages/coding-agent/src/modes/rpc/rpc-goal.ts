@@ -331,6 +331,20 @@ export class RpcGoalController {
 	}
 
 	/**
+	 * Bind a goal runtime operation to the transcript open now: a session change (`branch`, `switch_session`)
+	 * that lands while the operation awaits must not receive its write.
+	 * @returns a check that throws once the open transcript differs from the one open at this call
+	 */
+	#assertSameTranscript(): () => void {
+		const transcript = this.#session.sessionManager.getSessionId();
+		return () => {
+			if (this.#session.sessionManager.getSessionId() !== transcript) {
+				throw new Error("The session changed while the goal was being updated. Nothing was changed.");
+			}
+		};
+	}
+
+	/**
 	 * Refuse to start a goal or interview while the previous goal is still exiting: its completion is
 	 * journaled and its mode-owned tool removed at the end of the running turn, which would overwrite
 	 * a new goal or take the tool from the interview.
@@ -397,7 +411,7 @@ export class RpcGoalController {
 		this.#continuationGeneration++;
 		const abortGeneration = this.#hostAbortGeneration;
 		// The runtime installs the new goal state itself.
-		await this.#session.goalRuntime.replaceGoal({ objective });
+		await this.#session.goalRuntime.replaceGoal({ objective, assertCurrent: this.#assertSameTranscript() });
 		// A host abort during the replace paused the goal and stopped continuation: leave both as the abort left them.
 		if (abortGeneration !== this.#hostAbortGeneration) return { prompt: objective };
 		this.#resetContinuation();
@@ -416,7 +430,7 @@ export class RpcGoalController {
 		if (!raw) throw new Error("Usage: /goal budget <N|off>");
 		const budget = parseGoalBudget(raw);
 		if (typeof budget === "object") throw new Error(budget.error);
-		await this.#session.goalRuntime.onBudgetMutated(budget);
+		await this.#session.goalRuntime.onBudgetMutated(budget, { assertCurrent: this.#assertSameTranscript() });
 		this.#resetContinuation();
 		this.#scheduleContinuation();
 		return { message: budget === undefined ? "Goal budget cleared." : `Goal budget set to ${budget}.` };
