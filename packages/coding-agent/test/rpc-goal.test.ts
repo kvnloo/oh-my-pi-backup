@@ -684,7 +684,7 @@ describe("RpcGoalController continuation gate", () => {
 		idle.resolve();
 		const journal: string[] = [];
 		let tools = ["read"];
-		let journaledGoal = false;
+		let journaledGoal: false | "goal" | "goal_paused" = false;
 		let resumed = Promise.withResolvers<void>();
 		resumed.resolve();
 		let threadResumes = 0;
@@ -700,7 +700,12 @@ describe("RpcGoalController continuation gate", () => {
 				getSessionId: () => transcript.id,
 				buildSessionContext: () =>
 					journaledGoal
-						? { mode: "goal_paused", modeData: { goal: goalState("journaled", "paused", "j1").goal } }
+						? {
+								mode: journaledGoal,
+								modeData: {
+									goal: goalState("journaled", journaledGoal === "goal" ? "active" : "paused", "j1").goal,
+								},
+							}
 						: { mode: "none" },
 				appendModeChange: (mode: string) => journal.push(`${transcript.id}:mode:${mode}`),
 				appendCustomEntry: (type: string) => journal.push(`${transcript.id}:${type}`),
@@ -810,8 +815,9 @@ describe("RpcGoalController continuation gate", () => {
 			threadResumes: () => threadResumes,
 			/** `preserveActiveGoal` of each `onThreadResumed` call, in order. */
 			preservedActive,
-			journalGoal: () => {
-				journaledGoal = true;
+			/** The transcript journals a goal: paused unless `mode` is "goal". */
+			journalGoal: (mode: "goal" | "goal_paused" = "goal_paused") => {
+				journaledGoal = mode;
 			},
 			holdResume: () => {
 				resumed = Promise.withResolvers<void>();
@@ -1002,6 +1008,87 @@ describe("RpcGoalController continuation gate", () => {
 		toolChange.resolve();
 		await result;
 		expect(session.getGoalModeState()).toBe(updated);
+	});
+
+	/** Hold the next tool change until the returned resolver runs; later changes apply at once. */
+	function holdNextToolChange(session: { setActiveToolsByName: (names: string[]) => Promise<void> }): () => void {
+		const apply = session.setActiveToolsByName;
+		const gate = Promise.withResolvers<void>();
+		let held = false;
+		Object.assign(session, {
+			setActiveToolsByName: async (names: string[]) => {
+				if (!held) {
+					held = true;
+					await gate.promise;
+				}
+				await apply(names);
+			},
+		});
+		return gate.resolve;
+	}
+
+	test("a branch landing while /goal enables the tool takes back the tool when the branch has no goal", async () => {
+		const { session, controller, transcript, tools } = fakeSession();
+		session.setGoalModeState(undefined);
+		const releaseToolChange = holdNextToolChange(session);
+		const result = controller.runCommand("ship it", { queued: false });
+		await nextMacrotask();
+		await controller.beginSessionChange();
+		transcript.id = "t2";
+		await controller.endSessionChange();
+		releaseToolChange();
+		await expect(result).rejects.toThrow("The session changed");
+		expect(session.getGoalModeState()).toBeUndefined();
+		expect(tools()).toEqual(["read"]);
+	});
+
+	test("a branch landing while /goal enables the tool leaves the tool to the branch's own goal", async () => {
+		const { session, controller, transcript, tools, journalGoal } = fakeSession();
+		session.setGoalModeState(undefined);
+		const releaseToolChange = holdNextToolChange(session);
+		const result = controller.runCommand("ship it", { queued: false });
+		await nextMacrotask();
+		await controller.beginSessionChange();
+		transcript.id = "t2";
+		journalGoal("goal");
+		await controller.endSessionChange();
+		releaseToolChange();
+		await expect(result).rejects.toThrow("The session changed");
+		expect(session.getGoalModeState()?.goal.objective).toBe("journaled");
+		expect(tools()).toContain("goal");
+		// Goal mode still owns the tool: ending the branch's goal gives it back.
+		await controller.handle({ op: "drop" });
+		expect(tools()).toEqual(["read"]);
+	});
+
+	test("a /goal set hold from the old transcript does not block the goal a branch restores", async () => {
+		const { session, controller, transcript, admitted, journalGoal } = fakeSession();
+		const flush = Promise.withResolvers<void>();
+		Object.assign(session.goalRuntime, {
+			replaceGoal: async ({ assertCurrent }: { assertCurrent: () => void }) => {
+				// The usage flush awaits a goal_updated handler.
+				await flush.promise;
+				assertCurrent();
+				throw new Error("replaceGoal must not write after a branch");
+			},
+		});
+		let release: (() => void) | undefined;
+		const result = controller.runCommand("set new", {
+			queued: false,
+			onFirstTurnReserved: next => {
+				release = next;
+			},
+		});
+		await nextMacrotask();
+		await controller.beginSessionChange();
+		transcript.id = "t2";
+		journalGoal("goal");
+		await controller.endSessionChange();
+		await nextMacrotask();
+		expect(admitted).toEqual([C]);
+		flush.resolve();
+		await expect(result).rejects.toThrow("The session changed");
+		release?.();
 	});
 
 	test("a continuation decided before the session closes is never admitted after it", async () => {
