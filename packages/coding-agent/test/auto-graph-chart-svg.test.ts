@@ -863,4 +863,23 @@ describe("chart label column", () => {
 		expect(end(head!.x, head!.content)).toBeLessThan(name!.x);
 		expect(end(name!.x, name!.content)).toBeLessThan(Number(bars[0]![1]));
 	});
+
+	// Issue #23654: a group head that misses the label column wrapped to one clipped line while
+	// member names and scorecard heads in the same column wrap over two lines.
+	it("wraps a long group head over two lines like the member names beside it", () => {
+		const table = analyzeTable(
+			["Category", "Process", "Memory"],
+			[
+				["background applications running", "Chrome Helper (Renderer)", "812"],
+				["background applications running", "Slack Helper (GPU process)", "410"],
+				["background applications running", "Telegram Desktop updater", "250"],
+				["message queue processing workers", "Chrome Helper (Renderer)", "200"],
+				["message queue processing workers", "Slack Helper (GPU process)", "120"],
+			],
+		);
+		const svg = renderChartSvg(buildChart(table, planChart(table)!)!);
+		const heads = [...svg.matchAll(/<text [^>]*font-weight="600"[^>]*>([^<]*)<\/text>/g)].map(match => match[1]!);
+		// two wrapped lines per group, the ellipsis only at the end of the second line
+		expect(heads).toEqual(["background", "applicatio…", "message queue", "process…"]);
+	});
 });

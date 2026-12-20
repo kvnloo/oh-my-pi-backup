@@ -5162,14 +5162,22 @@ function categoryLines(spec: ChartSpec): string[][] {
 	return labelLines(names, spec.categories.length <= MAX_WRAP_ROWS);
 }
 
-/** `row` grown to {@link WRAP_ROW} where a category's name wraps, so both lines fit its row. */
-function labelRow(spec: ChartSpec, row: number): number {
-	return row < WRAP_ROW && categoryLines(spec).some(lines => lines.length > 1) ? WRAP_ROW : row;
+/** `row` grown to {@link WRAP_ROW} where a category's name or a group head wraps, so both lines fit its row. */
+function labelRow(spec: ChartSpec, row: number, layout?: CategoryLayout): number {
+	const wrapped =
+		categoryLines(spec).some(lines => lines.length > 1) ||
+		(row < WRAP_ROW
+			? (layout ?? categoryLayout(spec, strongCategories(spec))).heads.some(lines => lines.length > 1)
+			: false);
+	return row < WRAP_ROW && wrapped ? WRAP_ROW : row;
 }
 
-/** Row height after the names of a horizontal value plot have been fitted to its marks. */
+/** Row height after the names and group heads of a horizontal value plot have been fitted to its marks. */
 function fittedLabelRow(layout: CategoryLayout, row: number): number {
-	return row < WRAP_ROW && layout.lines.some(lines => lines.length > 1) ? WRAP_ROW : row;
+	return row < WRAP_ROW &&
+		(layout.lines.some(lines => lines.length > 1) || layout.heads.some(lines => lines.length > 1))
+		? WRAP_ROW
+		: row;
 }
 
 /** A label's lines from `x`, centred on `y` as a block: one at {@link LABEL_SIZE}, two at {@link WRAP_SIZE}. */
@@ -5386,10 +5394,15 @@ function categoryLayout(spec: ChartSpec, strong: ReadonlySet<number>, maxWidth =
 		// Split the available width when both sides are wide; let headings use space short members leave.
 		const headRoom = Math.max((budget - gap) / 2, budget - gap - widest);
 		if (headWidth > headRoom) {
+			// Wrap the head over two lines like members and scorecard heads when the rows can make room;
+			// charts with more than MAX_WRAP_ROWS categories keep the one-line clip.
+			const wrap = spec.categories.length <= MAX_WRAP_ROWS;
 			heads = clipped.map(name =>
 				scorecard
 					? scorecardLabel(name, headRoom, true)
-					: [fitCategoryText(name, headRoom, LABEL_SIZE * SEMIBOLD_WIDTH)],
+					: wrap
+						? wrapLabel(name, headRoom, WRAP_SIZE * SEMIBOLD_WIDTH)
+						: [fitCategoryText(name, headRoom, LABEL_SIZE * SEMIBOLD_WIDTH)],
 			);
 			headWidth = Math.max(
 				0,
