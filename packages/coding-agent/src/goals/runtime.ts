@@ -453,8 +453,15 @@ export class GoalRuntime {
 		});
 	}
 
-	async resumeGoal(): Promise<GoalModeState> {
+	/**
+	 * Resume the paused goal.
+	 * @param options `assertCurrent` throws when the caller's session is no longer the host's: checked once the
+	 *   accounting lock is held, before anything is written
+	 * @returns the resumed state
+	 */
+	async resumeGoal(options?: { assertCurrent?: () => void }): Promise<GoalModeState> {
 		return await this.#withAccounting(async () => {
+			options?.assertCurrent?.();
 			const state = this.#getStateClone();
 			if (!state?.goal) throw new Error("No paused goal.");
 			if (state.goal.status === "complete") throw new Error("Goal is already complete.");
@@ -471,9 +478,18 @@ export class GoalRuntime {
 		});
 	}
 
-	async pauseGoal(): Promise<GoalModeState | undefined> {
+	/**
+	 * Pause the goal.
+	 * @param options `assertCurrent` throws when the caller's session is no longer the host's: checked once the
+	 *   accounting lock is held and again after the usage flush, before anything is written
+	 * @returns the paused state, or undefined when there is no goal
+	 */
+	async pauseGoal(options?: { assertCurrent?: () => void }): Promise<GoalModeState | undefined> {
 		return await this.#withAccounting(async () => {
+			options?.assertCurrent?.();
 			await this.#flushUsageLocked("suppressed");
+			// The flush awaits goal_updated handlers, during which the host may have switched sessions.
+			options?.assertCurrent?.();
 			const state = this.#getStateClone();
 			if (!state?.goal) return undefined;
 			state.enabled = false;
@@ -490,9 +506,19 @@ export class GoalRuntime {
 		});
 	}
 
-	async dropGoal(): Promise<Goal | undefined> {
+	/**
+	 * Drop the goal.
+	 * @param options `assertCurrent` throws when the caller's session is no longer the host's: checked once the
+	 *   accounting lock is held, after the usage flush, and after the `goal_updated(dropped)` handlers, before the
+	 *   goal is cleared
+	 * @returns the dropped goal, or undefined when there is no goal
+	 */
+	async dropGoal(options?: { assertCurrent?: () => void }): Promise<Goal | undefined> {
 		return await this.#withAccounting(async () => {
+			options?.assertCurrent?.();
 			await this.#flushUsageLocked("suppressed");
+			// The flush awaits goal_updated handlers, during which the host may have switched sessions.
+			options?.assertCurrent?.();
 			const state = this.#getStateClone();
 			if (!state?.goal) return undefined;
 			const dropped = { ...state.goal, status: "dropped" as const, updatedAt: this.#now() };
@@ -503,6 +529,8 @@ export class GoalRuntime {
 				goal: dropped,
 				state: { ...state, enabled: false, goal: dropped },
 			});
+			// A branch during those handlers may have restored another transcript's goal: never clear it.
+			options?.assertCurrent?.();
 			await this.#commitState(undefined, { persist: "none", emit: false });
 			return dropped;
 		});

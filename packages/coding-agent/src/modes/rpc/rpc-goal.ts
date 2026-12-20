@@ -300,15 +300,15 @@ export class RpcGoalController {
 				return { message: current ? formatGoalDetails(current) : "No goal set." };
 			case "pause":
 				if (!active) throw new Error("No active goal to pause.");
-				await this.#pause();
+				await this.#pause(scope);
 				return { message: "Goal paused." };
 			case "resume":
 				if (!paused) throw new Error("No paused goal to resume.");
-				await this.#resume();
+				await this.#resume(scope);
 				return { message: "Goal mode resumed." };
 			case "drop":
 				if (!current) throw new Error("No goal to drop.");
-				await this.#drop();
+				await this.#drop(scope);
 				return { message: "Goal dropped." };
 			case "budget":
 				return await this.#budget(current, rest, scope);
@@ -495,15 +495,26 @@ export class RpcGoalController {
 		return { message: budget === undefined ? "Goal budget cleared." : `Goal budget set to ${budget}.` };
 	}
 
-	/** Pause the goal and give back the goal tool if goal mode added it. */
-	async #pause(): Promise<void> {
-		await this.#session.goalRuntime.pauseGoal();
+	/**
+	 * Pause the goal and give back the goal tool if goal mode added it.
+	 * @param scope where the calling command started (defaults to now)
+	 * @returns nothing
+	 */
+	async #pause(scope = this.#openScope()): Promise<void> {
+		await this.#session.goalRuntime.pauseGoal({ assertCurrent: () => this.#assertSameTranscript(scope) });
+		// The pause is saved; a branch while it reached the extensions owns its own goal tool and continuation.
+		if (this.#transcriptChanged(scope)) return;
 		await this.#exit();
 	}
 
-	/** Drop the goal; the runtime's `goal_updated(dropped)` queues the exit, awaited here. */
-	async #drop(): Promise<void> {
-		await this.#session.goalRuntime.dropGoal();
+	/**
+	 * Drop the goal; the runtime's `goal_updated(dropped)` queues the exit, awaited here. A session change waits
+	 * for that exit before it switches, so the exit never lands in the next transcript.
+	 * @param scope where the calling command started (defaults to now)
+	 * @returns nothing
+	 */
+	async #drop(scope = this.#openScope()): Promise<void> {
+		await this.#session.goalRuntime.dropGoal({ assertCurrent: () => this.#assertSameTranscript(scope) });
 		await this.#exitTask;
 	}
 
@@ -536,12 +547,15 @@ export class RpcGoalController {
 		return this.#state;
 	}
 
-	async #resume(): Promise<RpcGoalResult> {
+	async #resume(scope = this.#openScope()): Promise<RpcGoalResult> {
 		this.#assertCanEnter();
 		const current = this.#session.getGoalModeState();
 		if (current?.enabled) return this.#state;
 		if (current?.goal.status !== "paused") throw new Error("No paused goal to resume.");
-		await this.#enter(() => this.#session.goalRuntime.resumeGoal());
+		await this.#enter(
+			() => this.#session.goalRuntime.resumeGoal({ assertCurrent: () => this.#assertSameTranscript(scope) }),
+			{ scope },
+		);
 		return this.#state;
 	}
 

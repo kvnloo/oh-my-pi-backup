@@ -619,6 +619,17 @@ describe("RPC goal command", () => {
 		expect(await userTexts(rpc)).toEqual(["first, stalls", "ship it"]);
 	}, 30_000);
 
+	test("a queued /goal is removed by the invocation the client sent", async () => {
+		const rpc = await start({ continuation: false, script: "slow" });
+		using stalled = nextEvent(rpc, event => event.type === "message_end" && event.message?.role === "user");
+		await rpc.prompt("first, stalls");
+		await withTimeout(stalled.promise, 10_000, "First run's model call never started");
+		await rpc.prompt("/goal ship it", undefined, "followUp");
+		expect((await rpc.removeQueuedMessage("/goal ship it", "followUp")).removed).toBe(true);
+		await untilSettled(rpc, "Stalled turn", () => rpc.promptAndWait("/goaltest-release"));
+		expect(await userTexts(rpc)).toEqual(["first, stalls"]);
+	}, 30_000);
+
 	test("plan mode refuses /goal and /guided-goal", async () => {
 		const rpc = await start({ continuation: false, plan: true });
 		await rpc.prompt("/goal ship it");
@@ -1061,6 +1072,33 @@ describe("RpcGoalController continuation gate", () => {
 		expect(tools()).toEqual(["read"]);
 	});
 
+	test("a branch landing while /goal pause reaches the extensions keeps the branch's goal tool and continuation", async () => {
+		const { session, controller, transcript, tools, admitted, journalGoal } = fakeSession();
+		session.setGoalModeState(undefined);
+		await controller.runCommand("ship it", { queued: false });
+		expect(tools()).toContain("goal");
+		// pauseGoal saves the paused state, then awaits its goal_updated handlers.
+		const handlers = Promise.withResolvers<void>();
+		Object.assign(session.goalRuntime, {
+			pauseGoal: async () => {
+				session.setGoalModeState(goalState("ship it", "paused"));
+				await handlers.promise;
+			},
+		});
+		const result = controller.runCommand("pause", { queued: false });
+		await nextMacrotask();
+		await controller.beginSessionChange();
+		transcript.id = "t2";
+		journalGoal("goal");
+		await controller.endSessionChange();
+		await nextMacrotask();
+		expect(admitted).toEqual([C]);
+		handlers.resolve();
+		expect((await result).message).toBe("Goal paused.");
+		expect(tools()).toContain("goal");
+		expect(session.getGoalModeState()?.goal.objective).toBe("journaled");
+	});
+
 	test("a branch landing while /goal creates the goal never touches the tools", async () => {
 		const { session, controller, transcript, tools } = fakeSession();
 		session.setGoalModeState(undefined);
@@ -1115,14 +1153,17 @@ describe("RpcGoalController continuation gate", () => {
 	test("a branch or abort landing while /guided-goal enables the tool takes the tool back", async () => {
 		for (const [supersede, error] of [
 			[
-				async (f: ReturnType<typeof fakeSession>) => {
+				async (f: { controller: RpcGoalController; transcript: { id: string } }) => {
 					await f.controller.beginSessionChange();
 					f.transcript.id = "t2";
 					await f.controller.endSessionChange();
 				},
 				"The session changed",
 			],
-			[async (f: ReturnType<typeof fakeSession>) => f.controller.stopForHostAbort(), "aborted"],
+			[
+				async (f: { controller: RpcGoalController; transcript: { id: string } }) => f.controller.stopForHostAbort(),
+				"aborted",
+			],
 		] as const) {
 			const f = fakeSession();
 			f.session.setGoalModeState(undefined);

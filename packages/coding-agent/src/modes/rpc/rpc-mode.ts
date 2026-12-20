@@ -2274,6 +2274,8 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 			if (!(await isCurrent())) return "cancelled";
 			let text = command.message;
 			let images = command.images;
+			// The slash invocation a builtin rewrote into its prompt; queued-message matching keeps using it.
+			let typedText: string | undefined;
 			// Set when `/goal` holds goal continuation back for the first turn this prompt carries.
 			let releaseGoalFirstTurn: (() => void) | undefined;
 			// The client's user is attending: peers this instance is talking to get a fresh wake budget.
@@ -2386,6 +2388,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 							}
 							return "local";
 						}
+						typedText = text;
 						text = builtinResult.prompt;
 						dispatchesBuiltinPrompt = true;
 					}
@@ -2402,6 +2405,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					startPrompt: onPromptAdmitted =>
 						session.prompt(text, {
 							images,
+							typedText,
 							...(command.type === "prompt" ? { streamingBehavior: command.streamingBehavior } : {}),
 							onPromptAdmitted,
 							onPromptQueued: queued => promptResults.queued(ticket, queued),

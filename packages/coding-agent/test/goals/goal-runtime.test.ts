@@ -269,11 +269,27 @@ describe("goal runtime", () => {
 		expect(h.hiddenMessages).toEqual([]);
 	});
 
-	it("replaceGoal and onBudgetMutated write nothing once the caller's session changed during the usage flush", async () => {
+	it("dropGoal clears nothing once the caller's session changed during its goal_updated(dropped) handlers", async () => {
+		const h = createHarness(goalState({ objective: "Existing" }));
+		let switched = false;
+		const pending = h.runtime.dropGoal({
+			assertCurrent: () => {
+				if (switched) throw new Error("session changed");
+			},
+		});
+		while (h.events.length === 0) await Promise.resolve();
+		switched = true;
+		await expect(pending).rejects.toThrow("session changed");
+		expect(h.getState()?.goal.objective).toBe("Existing");
+	});
+
+	it("replaceGoal, onBudgetMutated, pauseGoal and dropGoal write nothing once the caller's session changed during the usage flush", async () => {
 		for (const mutate of [
 			(runtime: GoalRuntime, assertCurrent: () => void) =>
 				runtime.replaceGoal({ objective: "Second", assertCurrent }),
 			(runtime: GoalRuntime, assertCurrent: () => void) => runtime.onBudgetMutated(500, { assertCurrent }),
+			(runtime: GoalRuntime, assertCurrent: () => void) => runtime.pauseGoal({ assertCurrent }),
+			(runtime: GoalRuntime, assertCurrent: () => void) => runtime.dropGoal({ assertCurrent }),
 		]) {
 			const h = createHarness(goalState({ objective: "Existing", tokenBudget: 100 }));
 			h.runtime.onTurnStart("turn-1", usage());
