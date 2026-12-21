@@ -840,6 +840,15 @@ function errorResult(name: string, message: string, exitCode: number): ToolCliRe
 	return { stdout: "", stderr: `${name}: ${message}\n`, exitCode };
 }
 
+/** Whether {@link parseToolArgs} reads stdin for `argv`: `-` before `--`, alone or as a flag's value (`--json=-`). */
+export function toolArgvReadsStdin(argv: readonly string[]): boolean {
+	for (const argument of argv) {
+		if (argument === "--") return false;
+		if (argument === "-" || (argument.startsWith("--") && argument.endsWith("=-"))) return true;
+	}
+	return false;
+}
+
 /** Whether the command line requests help before the end-of-options marker. */
 export function requestsToolHelp(argv: readonly string[]): boolean {
 	for (const argument of argv) {
