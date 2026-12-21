@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A login whose usage read is refused (401/403) is now asked again once an hour instead of on every poll, or at once after a re-login or token refresh. Claude logins refused with 403 are reported as `usage auth rejected` like other providers, and the `Claude usage fetch failed` log line names the account.
+
 ## [19.8.5] - 2026-12-20
 
 ### Changed

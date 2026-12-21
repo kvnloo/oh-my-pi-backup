@@ -510,6 +510,39 @@ describe("AuthStorage usage cache: explicit invalidation", () => {
 		expect(calls).toBe(2);
 	});
 
+	it("asks a rejected login for usage once an hour, and at once after a re-login", async () => {
+		let now = 1_800_000_000_000;
+		vi.spyOn(Date, "now").mockImplementation(() => now);
+		const probes: string[] = [];
+		const provider = fakeProvider("anthropic", async params => {
+			const token = params.credential.accessToken ?? "";
+			probes.push(token);
+			if (token === "oat-2") throw new ProviderHttpError("forbidden", 403);
+			return makeReport(params.credential.email ?? "");
+		});
+		const rows = [1, 2].map(id => oauthRow(id, `${id}@example.com`, now + 7 * 86_400_000));
+		const { storage } = await setup({ provider }, rows);
+		const probesOf = (token: string) => probes.filter(probe => probe === token).length;
+
+		// Half an hour of five-minute polls: the working login refreshes, the refused one is asked once.
+		for (let poll = 0; poll < 7; poll++) {
+			expect(await storage.usage.reports()).toHaveLength(1);
+			now += 5 * 60_000;
+		}
+		expect(probesOf("oat-1")).toBeGreaterThan(3);
+		expect(probesOf("oat-2")).toBe(1);
+		expect(storage.usage.authRejection("anthropic", 2)).toBe(403);
+
+		// A new token for the same account is not held by the old token's rejection.
+		const relogin = rows[1].credential;
+		if (relogin.type !== "oauth") throw new Error("expected an OAuth login");
+		relogin.access = "oat-2b";
+		await storage.credentials.reload();
+		expect(await storage.usage.reports()).toHaveLength(2);
+		expect(probesOf("oat-2b")).toBe(1);
+		expect(storage.usage.authRejection("anthropic", 2)).toBeUndefined();
+	});
+
 	it("retains a referenced row's auth rejection across storage recreation until the failed probe recovers", async () => {
 		let rejecting = true;
 		let calls = 0;

@@ -34,12 +34,14 @@ import type { KeyOverrides } from "./cascade";
 import {
 	buildUsageCredential,
 	oauthUsageRequest,
+	USAGE_AUTH_REJECTION_BACKOFF_MS,
 	USAGE_FAILURE_BACKOFF_MS,
 	USAGE_HEADER_INGEST_INTERVAL_MS,
 	usageCacheIdentity,
 	usageRequest,
+	usageSecretFingerprint,
 } from "./usage-cache";
-import type { UsageCache, UsageRequestDescriptor } from "./usage-cache";
+import type { UsageCache, UsageFailure, UsageRequestDescriptor } from "./usage-cache";
 import type { CredentialPool } from "./pool";
 import type { RankingStrategyResolver } from "../usage/registry";
 import { mergeRefreshedOrganizationScope, oauthRefreshSkewMs } from "./refresh";
@@ -187,10 +189,10 @@ export class UsageService implements UsageApi {
 	authRejection(provider: Provider, credentialId: number): number | undefined {
 		const key = this.#rowFailureKeys.get(`${provider}:${credentialId}`);
 		if (!key) return undefined;
-		const failure = this.#deps.cache.get<number | null>(key);
-		return failure && failure.expiresAt > Date.now() && (failure.value === 401 || failure.value === 403)
-			? failure.value
-			: undefined;
+		const failure = this.#deps.cache.get<UsageFailure>(key);
+		if (!failure || failure.expiresAt <= Date.now()) return undefined;
+		const status = typeof failure.value === "number" ? failure.value : failure.value?.status;
+		return status === 401 || status === 403 ? status : undefined;
 	}
 
 	/** Whether OAuth usage can be fetched via a provider or the store hook. */
@@ -560,8 +562,14 @@ export class UsageService implements UsageApi {
 			if (!this.#offProbeDue(request.provider, cacheKey, lastGood, now)) return lastGood;
 		}
 
-		const failure = this.#deps.cache.get<number | null>(failureKey);
-		if (failure && failure.expiresAt > now) {
+		const failure = this.#deps.cache.get<UsageFailure>(failureKey);
+		// A rejection holds only the token it rejected: a re-login probes at once.
+		const replaced =
+			failure !== undefined &&
+			failure.value !== null &&
+			typeof failure.value === "object" &&
+			failure.value.secret !== usageSecretFingerprint(request.credential);
+		if (failure && failure.expiresAt > now && !replaced) {
 			return this.#deps.cache.lastGood(cacheKey);
 		}
 		const throttle = this.#deps.cache.get<null>(this.#deps.cache.throttleKey(request));
@@ -592,6 +600,8 @@ export class UsageService implements UsageApi {
 				const report = result;
 				if (invalidated) return floor > 0 ? null : report;
 				this.#deps.blocks.reconcileRequest(request, report);
+				// The replacement token works: stop reporting the old one's rejection.
+				if (replaced) this.#deps.cache.set(failureKey, { value: null, expiresAt: 0 });
 				// Success: stagger per-credential cache expiry so all accounts don't
 				// refresh in the same window — Anthropic / OpenAI rate-limit `/usage`
 				// per source IP regardless of account, and synchronized 5-credential
@@ -618,9 +628,15 @@ export class UsageService implements UsageApi {
 			// can preserve unaffected windows while another account gets blocked.
 			const retainLastGood = providerImpl?.retainLastGoodOnFailure !== false;
 			const lastGood = retainLastGood ? this.#deps.cache.lastGood(cacheKey) : null;
-			const failureBackoffMs = providerImpl?.failureBackoffMs ?? USAGE_FAILURE_BACKOFF_MS;
+			const rejected = typeof result === "number";
+			const failureBackoffMs = rejected
+				? USAGE_AUTH_REJECTION_BACKOFF_MS
+				: (providerImpl?.failureBackoffMs ?? USAGE_FAILURE_BACKOFF_MS);
 			const backoffJitter = failureBackoffMs * (Math.random() * 0.5 - 0.25);
 			const coolDown = Date.now() + failureBackoffMs + backoffJitter;
+			const failure: UsageFailure = rejected
+				? { status: result, secret: usageSecretFingerprint(request.credential) }
+				: null;
 			// Dropping snapshots is not recovery from a failed endpoint. Persist its
 			// cooldown even if a manual refresh or block update raced this probe.
 			// A confirmed reset is the exception: the old failure cannot suppress
@@ -628,7 +644,7 @@ export class UsageService implements UsageApi {
 			if (recoveryEpoch === this.#deps.cache.recoveryEpoch(request.provider)) {
 				// The cooldown owns its reason. A subsequent process can explain a cached
 				// rejection without resolving the stored reference again for display.
-				this.#deps.cache.set(failureKey, { value: result, expiresAt: coolDown });
+				this.#deps.cache.set(failureKey, { value: failure, expiresAt: coolDown });
 			}
 			if (!invalidated) this.#deps.cache.set(cacheKey, { value: lastGood, expiresAt: coolDown });
 			return lastGood;
