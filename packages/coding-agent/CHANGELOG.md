@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Wrap long group headings in table charts with up to 12 rows and leave room for both lines ([#23684](https://github.com/can1357/oh-my-pi/pull/23684) by [@koeria](https://github.com/koeria))
+
 ## [19.8.8] - 2026-12-21
 
 ### Fixed
