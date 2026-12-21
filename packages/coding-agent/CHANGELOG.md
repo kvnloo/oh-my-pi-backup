@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Subagent commands receive `PI_PARENT_SESSION_ID` when the parent is known. RPC snapshots and `started` events report the child's `sessionId` and `model` ([#21339](https://github.com/can1357/oh-my-pi/pull/21339) by [@mattmireles](https://github.com/mattmireles))
+
 ## [19.8.10] - 2026-12-22
 
 ### Added
