@@ -117,8 +117,10 @@ export class TodoTracker {
 	#phases: TodoPhase[] = [];
 	#reminderCount = 0;
 	#reminderAwaitingProgress = false;
-	/** Open set named by the last completion reminder; survives {@link resetCycle} so a new prompt does not repeat it. */
+	/** Open set named by the last completion reminder; survives {@link resetCycle} until the list has no open tasks. */
 	#remindedOpenKey: string | undefined;
+	/** Whether a user turn arrived after the last reminder; only user turns re-arm an unchanged list. */
+	#reminderArmed = true;
 	#mutationsSinceLastTouch = 0;
 	#midRunNudgeCount = 0;
 
@@ -134,6 +136,16 @@ export class TodoTracker {
 	/** Replaces todo phases with a defensive clone. */
 	setPhases(phases: TodoPhase[]): void {
 		this.#phases = this.#clonePhases(phases);
+		// Clearing or settling the list forgets the reminder once the write lands, so a
+		// later list that happens to match the old one starts fresh.
+		if (
+			!this.#phases.some(phase =>
+				phase.tasks.some(task => task.status === "pending" || task.status === "in_progress"),
+			)
+		) {
+			this.#remindedOpenKey = undefined;
+			this.#reminderArmed = true;
+		}
 		// Every state write lands here — the native tool, a Cursor sync, or a
 		// bridged call — so the nudge budget re-arms on the progress it
 		// rations. Views, failed batches, and unchanged reads never arrive.
@@ -151,12 +163,17 @@ export class TodoTracker {
 		return this.#clonePhases(phases);
 	}
 
-	/** Resets per-prompt reminder and mutation budgets. */
-	resetCycle(): void {
+	/**
+	 * Resets per-prompt reminder and mutation budgets. `rearmReminder` is true for a
+	 * user turn and false for an agent-initiated prompt, which must not re-arm a
+	 * reminder the user's last input did not change.
+	 */
+	resetCycle(rearmReminder = true): void {
 		this.#reminderCount = 0;
 		this.#reminderAwaitingProgress = false;
 		this.#mutationsSinceLastTouch = 0;
 		this.#midRunNudgeCount = 0;
+		if (rearmReminder) this.#reminderArmed = true;
 	}
 
 	/** Records a completed tool result before asynchronous event processing begins. */
@@ -167,6 +184,8 @@ export class TodoTracker {
 			this.#mutationsSinceLastTouch++;
 		}
 		this.#reminderAwaitingProgress = false;
+		// Tool-level progress between stops may have changed what the reminder would say.
+		this.#reminderArmed = true;
 	}
 
 	/** Detects whether a successful todo result came from an init operation. */
@@ -286,6 +305,7 @@ export class TodoTracker {
 			this.#reminderCount = 0;
 			this.#reminderAwaitingProgress = false;
 			this.#remindedOpenKey = undefined;
+			this.#reminderArmed = true;
 			return false;
 		}
 		const incompleteByPhase = phases
@@ -304,6 +324,7 @@ export class TodoTracker {
 			this.#reminderCount = 0;
 			this.#reminderAwaitingProgress = false;
 			this.#remindedOpenKey = undefined;
+			this.#reminderArmed = true;
 			return false;
 		}
 		if (isAwaitingUserAnswer(message)) {
@@ -321,14 +342,18 @@ export class TodoTracker {
 		const todoList = incompleteByPhase
 			.map(phase => `- ${phase.name}\n${phase.tasks.map(task => `  - ${task.content}`).join("\n")}`)
 			.join("\n");
-		// Identity of the open set; status is part of it, so starting a task changes it.
-		const openKey = incompleteByPhase
-			.map(phase => `${phase.name}\n${phase.tasks.map(task => `${task.status}:${task.content}`).join("\n")}`)
-			.join("\n\n");
-		// A new prompt resets the cycle. Re-sending the reminder the agent already
-		// answered in an earlier cycle only makes it restate its blocker; stay silent
-		// until the open set changes.
-		if (this.#reminderCount === 0 && openKey === this.#remindedOpenKey) {
+		// Structured identity of the open set; status is part of it, so starting a task
+		// changes it, and task content cannot forge a separator.
+		const openKey = JSON.stringify(
+			incompleteByPhase.map(phase => ({
+				phase: phase.name,
+				tasks: phase.tasks.map(task => [task.status, task.content]),
+			})),
+		);
+		// An agent-initiated prompt re-sends the reminder the agent already answered only
+		// when the open set changed; a user turn re-arms it because new input can unblock
+		// unchanged work.
+		if (!this.#reminderArmed && openKey === this.#remindedOpenKey) {
 			logger.debug("Todo completion: open set unchanged since an earlier cycle's reminder; staying silent", {
 				incomplete: incomplete.length,
 			});
@@ -336,6 +361,7 @@ export class TodoTracker {
 		}
 		this.#reminderCount++;
 		this.#remindedOpenKey = openKey;
+		this.#reminderArmed = false;
 		const reminder = prompt.render(todoCompletionReminderPrompt, {
 			incompleteCount: incomplete.length,
 			todoList,
