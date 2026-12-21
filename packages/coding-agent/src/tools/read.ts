@@ -1984,8 +1984,6 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				if (includeAudio && range) {
 					audio = await extractVideoReadAudio(absolutePath, range.start, range.end, signal);
 					label += " + audio";
-				} else if (includeAudio) {
-					label += `\nFor frames with audio, read a time range such as ${resolvedDisplayPath}:0s-10s.`;
 				}
 			}
 		} catch (error) {

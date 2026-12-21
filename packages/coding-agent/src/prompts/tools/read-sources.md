@@ -14,8 +14,7 @@
   - Line ranges apply after the view (bin:main:10-40); bin:@x86_64:main analyzes a chosen universal slice.
   - For edits and Python scripting, use eval's `dsm` namespace → help://eval/dsm.
 {% endif %}
-- Video requires ffmpeg/ffprobe. A bare path previews the whole video. Use :412 for a frame or :1h5m42s/:90s/:01:23 for a timestamp.
-  - To hear a video when native `video_read` is unavailable, read a time range like `clip.mp4:10s-15s`. This returns a preview grid and the matching soundtrack on audio-capable models. Both endpoints need timestamps. Read long videos in sections of at most 20 minutes.
+- Video requires ffmpeg/ffprobe: bare preview grid+metadata, :412 frame, :1h5m42s/:90s/:01:23 time.
 - SVG/SVGZ default text; :img rasterizes an SVG/SVGZ into an image, :raw original.
   - Raster images (PNG, JPEG) need no selector; :img rejects them.
 - Merge conflicts: :conflicts lists one line per unresolved merge block.

@@ -342,6 +342,7 @@ describeMedia("client-side video_read and native audio understanding", () => {
 		const grid = clip.content.find(b => b.type === "image");
 		const sound = clip.content.find(b => b.type === "audio");
 		if (!grid || !sound) throw new Error("expected both a preview and audio");
+		expect(resultText(clip)).toContain("+ audio");
 		const gridPath = path.join(tmpDir, "interval.png");
 		await Bun.write(gridPath, Buffer.from(grid.data, "base64"));
 		const pixelPath = path.join(tmpDir, "pixel.rgb");
@@ -363,7 +364,8 @@ describeMedia("client-side video_read and native audio understanding", () => {
 		const tool = new ReadTool(toolSession(tmpDir, { getActiveModel: () => codexModel }));
 		const preview = await tool.execute("preview", { path: avVideoPath });
 		expect(preview.content.some(b => b.type === "audio")).toBe(false);
-		expect(resultText(preview)).toContain(":0s-");
+		const vision = new ReadTool(toolSession(tmpDir, { getActiveModel: () => nonMediaModel }));
+		expect(resultText(preview)).toBe(resultText(await vision.execute("preview", { path: avVideoPath })));
 
 		for (const target of [`${avVideoPath}:1s`, `${silentVideoPath}:0s-1s`]) {
 			const result = await tool.execute("visual", { path: target });
