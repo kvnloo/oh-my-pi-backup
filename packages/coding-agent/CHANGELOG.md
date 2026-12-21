@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep image omission notices stable across retries and text-only turns after multiple eviction batches ([#23687](https://github.com/can1357/oh-my-pi/pull/23687) by [@koeria](https://github.com/koeria))
+
 ## [19.8.8] - 2026-12-21
 
 ### Fixed

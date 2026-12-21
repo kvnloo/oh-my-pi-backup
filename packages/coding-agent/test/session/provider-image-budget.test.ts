@@ -53,6 +53,16 @@ const XAI_OAUTH_MODEL = getBundledModel("xai-oauth", "grok-4.7");
 const CURSOR_CLAUDE_MODEL = getBundledModel("cursor", "claude-opus-5-high");
 const CURSOR_GPT_MODEL = getBundledModel("cursor", "gpt-5.5");
 const DEEPSEEK_MODEL = getBundledModel("deepseek", "deepseek-flash");
+const VISION_MODEL = buildModel<"openai-codex-responses">({
+	...SPEC_BASE,
+	id: "vision",
+	name: "vision",
+	api: "openai-codex-responses",
+	provider: "custom",
+	baseUrl: "https://vision.example.com",
+	contextWindow: 128_000,
+	imageCountBudget: 5,
+});
 const MINIMAX_M4_MODEL = getBundledModel("minimax", "MiniMax-M4");
 const MINIMAX_CN_M4_MODEL = getBundledModel("minimax-cn", "MiniMax-M4");
 const GOOGLE_AI_ULTRA_MODEL = getBundledModel("google-ai-ultra", "gemini-4-neon");
@@ -356,6 +366,70 @@ describe("provider context image budgets", () => {
 			);
 			const bytes = clampProviderContextImageBytes(rebuilt, DEEPSEEK_MODEL, 0, evicted);
 			expect(bytes.messages[0].content).toEqual([text("first"), image("b"), text(omitted())]);
+		});
+
+		it("renders one omission note per result across eviction batches and keeps the prefix on a text-only turn", () => {
+			const memory = new ImageEvictionMemory();
+			const evicted = memory.for(VISION_MODEL, 0);
+			const results: Message[] = [];
+			const append = (n: number) => {
+				results.push(
+					toolResult(results.length, [
+						text(`result ${results.length}`),
+						...seq(n, i => image(`${results.length}:${i}`)),
+					]),
+				);
+				return clampProviderContextImages(ctx([...results]), VISION_MODEL, undefined, evicted).messages;
+			};
+			append(3);
+			append(3);
+			const before = append(2);
+			const after = append(0);
+			// The retained images are identical: the text-only turn evicts nothing new.
+			expect(imageData(ctx(after))).toEqual(imageData(ctx(before)));
+			// The whole sent prefix must not move once the evictions have finished.
+			expect(after.slice(0, before.length)).toEqual(before);
+			// One notice covers all evictions of the first result, not one per batch.
+			const texts = textData(ctx(after));
+			expect(texts).toContain(omitted(3));
+			expect(texts).not.toContain(omitted(1));
+			expect(texts).not.toContain(omitted(2));
+			// Re-clamping the same raw input with the same memory is idempotent.
+			const again = clampProviderContextImages(ctx([...results]), VISION_MODEL, undefined, evicted).messages;
+			expect(again).toEqual(after);
+			expect(imageData(ctx(before))).toHaveLength(5);
+		});
+
+		it("preserves remembered byte evictions on a body-limit host after shrinking and appending text", () => {
+			const evicted = new ImageEvictionMemory().for(ANTHROPIC_MODEL, 0);
+			const turns = seq(14, i => user([text(`turn ${i}`), image(`${i}${"A".repeat(9_500_000)}`)], i));
+			const clamp = (messages: Message[]) =>
+				clampProviderContextImageBytes(ctx(messages), ANTHROPIC_MODEL, undefined, evicted);
+			const first = clamp(turns);
+			expect(imageData(first)).toHaveLength(10);
+			const shorter = turns.slice(0, 10);
+			const next = clamp(shorter);
+			expect(imageData(next)).toHaveLength(6);
+			expect(next.messages).toEqual(first.messages.slice(0, 10));
+			expect(clamp([...shorter, user([text("next")], 14)]).messages.slice(0, 10)).toEqual(next.messages);
+		});
+
+		it("keeps the byte-clamped prefix stable on a text-only turn", () => {
+			const big = "A".repeat(19_000_000);
+			const byteMemory = new ImageEvictionMemory();
+			const byteEvicted = byteMemory.for(ANTHROPIC_MODEL, 0);
+			const turns: Message[] = [];
+			const appendBytes = (n: number) => {
+				turns.push(user([text(`turn ${turns.length}`), ...seq(n, i => image(`${i}${big}`))], turns.length));
+				return clampProviderContextImageBytes(ctx([...turns]), ANTHROPIC_MODEL, undefined, byteEvicted).messages;
+			};
+			appendBytes(3);
+			appendBytes(3);
+			const byteBefore = appendBytes(2);
+			expect(textData(ctx(byteBefore))).toContain(omitted(3));
+			const byteAfter = appendBytes(0);
+			expect(imageData(ctx(byteAfter))).toEqual(imageData(ctx(byteBefore)));
+			expect(byteAfter.slice(0, byteBefore.length)).toEqual(byteBefore);
 		});
 
 		it("keeps a byte-evicted image evicted when the context shrinks", () => {
