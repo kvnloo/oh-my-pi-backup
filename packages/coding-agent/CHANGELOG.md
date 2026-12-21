@@ -5,11 +5,11 @@
 ### Added
 
 - Added `task.capEffortAtParent` (default on): turn it off to let subagents think at their own configured level, above the agent that spawned them, so a lead at `medium` can run a worker whose role is set to `:xhigh` ([#23614](https://github.com/can1357/oh-my-pi/pull/23614) by [@turgaybulut](https://github.com/turgaybulut)).
-- Terminals that show program status over OSC 7501, such as Rex, now show what the agent is working on (the current tool's intent, or the background jobs and agents a paused run waits on) and list each running background job or agent as its own entry.
+- Terminals that show program status over OSC 7501, such as Rex, now show what the agent is working on (the current tool's intent, or the background jobs and agents a paused run waits on) and list each running background job or agent as its own entry ([#23712](https://github.com/can1357/oh-my-pi/pull/23712) by [@ryanskidmore](https://github.com/ryanskidmore)).
 ### Changed
 
 - Stdio MCP servers are now shared across concurrent omp sessions by default, including handshake-era servers, so sessions reuse one process instead of starting one per session.
-- In terminals that confirm OSC 7501 program status, the terminal title no longer carries the run-state separator or spinner, since the terminal shows that state itself.
+- In terminals that confirm OSC 7501 program status, the terminal title no longer carries the run-state separator or spinner, since the terminal shows that state itself ([#23712](https://github.com/can1357/oh-my-pi/pull/23712) by [@ryanskidmore](https://github.com/ryanskidmore)).
 
 ### Fixed
 
