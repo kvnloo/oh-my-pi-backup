@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Set `browser.relayPreserveForeignFrames: true` to keep the browser relay from emptying other extensions' frames (a password manager's inline menu) in tabs the agent drives ([#23653](https://github.com/can1357/oh-my-pi/pull/23653) by [@koeria](https://github.com/koeria)).
+
 ## [19.8.8] - 2026-12-21
 
 ### Fixed
