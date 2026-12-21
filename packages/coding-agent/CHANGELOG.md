@@ -16,7 +16,7 @@
 
 - Fixed thinking titles appearing cut off or unmarked when secret obfuscation is enabled; each title now arrives whole with secrets masked
 - Tern shows the live `Thinking…` row with Hide Thinking Blocks on, without showing reasoning text or leaving a row in history ([#23830](https://github.com/can1357/oh-my-pi/issues/23830)).
-- The category list in `/context` fills the panel in Tern instead of taking up a narrow column on the left.
+- The category list in `/context` fills the panel in Tern instead of taking up a narrow column on the left ([#23833](https://github.com/can1357/oh-my-pi/pull/23833) by [@a-glapinski](https://github.com/a-glapinski)).
 
 ## [19.8.8] - 2026-12-21
 
