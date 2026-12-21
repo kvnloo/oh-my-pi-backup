@@ -36,7 +36,7 @@ import { dropCutImages, holdsImage } from "../driver/images/anchor";
 import { DEFAULT_CELL, layoutCell } from "../driver/images/fit";
 import type { TerminalImages } from "../driver/images/store";
 import { KITTY_PLACEHOLDER } from "../driver/images/kitty";
-import { clipViewportImages, maskOverlayImages } from "../driver/images/viewport";
+import { clipViewportImages, hasImageDraw, maskOverlayImages } from "../driver/images/viewport";
 import { bubbleEvent, bubbleKey, bubblePaste, keypathOf, pathTo } from "../dispatch";
 import type { KeyEvent } from "../events";
 import type { ScrollRequest, UiNode } from "../node";
@@ -1508,7 +1508,11 @@ export class TermBackend {
 			else dropCutImages(viewport, start);
 			if (block.cursor && block.cursor.row >= from && this.#surface.focused())
 				cursor = { row: top + block.cursor.row, col: block.cursor.col };
-			for (const hit of block.hits ?? []) if (hit.row >= from) hits.push({ hit, top, left: 0 });
+			for (const hit of block.hits ?? []) {
+				const minRow = Math.max(start, top + hit.row);
+				const maxRow = Math.min(viewport.length, top + hit.row + hit.height);
+				if (minRow < maxRow) hits.push({ hit, top, left: 0, minRow, maxRow });
+			}
 		}
 		const clipped = Math.max(0, viewport.length - capacity);
 		if (clipped > 0) {
@@ -1516,7 +1520,18 @@ export class TermBackend {
 			dropCutImages(viewport, 0);
 			joinedEnd = 0;
 			if (cursor) cursor = cursor.row >= clipped ? { row: cursor.row - clipped, col: cursor.col } : null;
-			for (const entry of hits) (entry as { top: number }).top -= clipped;
+			for (const entry of hits) {
+				(entry as { top: number }).top -= clipped;
+				if (entry.minRow !== undefined) (entry as { minRow: number }).minRow = Math.max(0, entry.minRow - clipped);
+				if (entry.maxRow !== undefined) (entry as { maxRow: number }).maxRow -= clipped;
+			}
+		}
+		for (let i = hits.length - 1; i >= 0; i--) {
+			const entry = hits[i]!;
+			const minRow = entry.minRow ?? 0;
+			const maxRow = entry.maxRow ?? viewport.length;
+			if (minRow >= maxRow || (entry.hit.node.kind === "image" && !hasImageDraw(viewport, minRow, maxRow)))
+				hits.splice(i, 1);
 		}
 		// Once the viewport reached the bottom of the screen it keeps its height there when its content
 		// shrinks: blank rows between the live main rows and the dock (no live rows: retirement and
@@ -1743,6 +1758,14 @@ export class TermBackend {
 			}
 		}
 		dropCutImages(window, 0);
+		for (let i = hits.length - 1; i >= 0; i--) {
+			const entry = hits[i]!;
+			if (
+				entry.hit.node.kind === "image" &&
+				!hasImageDraw(window, entry.minRow ?? 0, entry.maxRow ?? window.length)
+			)
+				hits.splice(i, 1);
+		}
 		if (indicator) {
 			const theme = this.#options.theme();
 			window.push(truncate(theme.fg("dim", `↓ ${below} ${below === 1 ? "line" : "lines"} below`), width, ""));
