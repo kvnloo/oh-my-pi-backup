@@ -3471,6 +3471,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			ensureGoalRegistered: config.ensureGoalRegistered,
 			reconcileSettingsGatedTools: config.reconcileSettingsGatedTools,
 			rebuildSystemPrompt: config.rebuildSystemPrompt,
+			modelInstructions: config.modelInstructions,
 			getMcpServerInstructions: config.getMcpServerInstructions,
 			bindsMcpToEval: config.bindsMcpToEval,
 			mcpNamespaceThreshold: config.mcpNamespaceThreshold,
@@ -9076,6 +9077,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.rawSseDebugBuffer.clear();
 		this.requests.dispose();
 		this.sessionManager.releaseRetainedEntries();
+		// Holds the released branch view and its entries.
+		this.#branchMessageIndex = undefined;
 		// Native snapshots (up to 64 MiB per store) behind a small JS wrapper that
 		// never pressures a collection into freeing them; nothing reads them after dispose.
 		// Closed, and created closed when no call made one yet, so a call still in
@@ -9311,6 +9314,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 */
 	get servingModel(): ServingModel | undefined {
 		return this.#recovery.servingModel;
+	}
+
+	/** The primary model an active retry fallback stands in for; undefined outside a fallback. */
+	retryFallbackPrimary(): Model | undefined {
+		return this.#recovery.retryFallbackPrimary();
 	}
 
 	/** Install the interactive decision surface for reserve-triggered model changes; it waits for the user mid-turn. */
