@@ -2844,6 +2844,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			settings: this.settings,
 			extensionRunner: () => this.#extensionRunner,
 			isStreaming: () => this.isStreaming,
+			parentSessionId: () => this.parentSessionId,
 		};
 		this.#bash = new BashRunner(bashHost);
 		// Power assertions are taken per turn (see #beginInFlight); nothing acquired here.
@@ -19161,6 +19162,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				.join("");
 		}
 		return "";
+	}
+
+	/** Id of the spawning session (`PI_PARENT_SESSION_ID`); undefined for a top-level session. */
+	get parentSessionId(): string | undefined {
+		return this.#evalToolSession?.parentSessionId;
 	}
 
 	/**
