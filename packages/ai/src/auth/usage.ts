@@ -41,7 +41,7 @@ import {
 	usageRequest,
 	usageSecretFingerprint,
 } from "./usage-cache";
-import type { UsageCache, UsageFailure, UsageRequestDescriptor } from "./usage-cache";
+import type { UsageAuthRejection, UsageCache, UsageFailure, UsageRequestDescriptor } from "./usage-cache";
 import type { CredentialPool } from "./pool";
 import type { RankingStrategyResolver } from "../usage/registry";
 import { mergeRefreshedOrganizationScope, oauthRefreshSkewMs } from "./refresh";
@@ -190,9 +190,7 @@ export class UsageService implements UsageApi {
 		const key = this.#rowFailureKeys.get(`${provider}:${credentialId}`);
 		if (!key) return undefined;
 		const failure = this.#deps.cache.get<UsageFailure>(key);
-		if (!failure || failure.expiresAt <= Date.now()) return undefined;
-		const status = typeof failure.value === "number" ? failure.value : failure.value?.status;
-		return status === 401 || status === 403 ? status : undefined;
+		return failure && failure.expiresAt > Date.now() ? failure.value?.status : undefined;
 	}
 
 	/** Whether OAuth usage can be fetched via a provider or the store hook. */
@@ -372,7 +370,7 @@ export class UsageService implements UsageApi {
 	async #fetchUsageUncached(
 		request: UsageRequestDescriptor,
 		timeoutMs?: number,
-	): Promise<UsageReport | 401 | 403 | null> {
+	): Promise<UsageReport | UsageAuthRejection | null> {
 		const providerImpl = this.providerFor(request.provider);
 		if (!providerImpl) return null;
 
@@ -487,7 +485,8 @@ export class UsageService implements UsageApi {
 					value: null,
 					expiresAt: 0,
 				});
-				return error.status;
+				// The probe may have refreshed the login: the rejection is of the token sent.
+				return { status: error.status, secret: usageSecretFingerprint(params.credential) };
 			}
 			return null;
 		}
@@ -596,7 +595,7 @@ export class UsageService implements UsageApi {
 			// predate it, so it answers this probe but is neither cached nor used
 			// to heal blocks.
 			const invalidated = usageCacheEpoch !== this.#deps.cache.probeEpoch(floor > 0);
-			if (result !== null && typeof result !== "number") {
+			if (result !== null && !("secret" in result)) {
 				const report = result;
 				if (invalidated) return floor > 0 ? null : report;
 				this.#deps.blocks.reconcileRequest(request, report);
@@ -628,15 +627,12 @@ export class UsageService implements UsageApi {
 			// can preserve unaffected windows while another account gets blocked.
 			const retainLastGood = providerImpl?.retainLastGoodOnFailure !== false;
 			const lastGood = retainLastGood ? this.#deps.cache.lastGood(cacheKey) : null;
-			const rejected = typeof result === "number";
+			const rejected = result !== null;
 			const failureBackoffMs = rejected
 				? USAGE_AUTH_REJECTION_BACKOFF_MS
 				: (providerImpl?.failureBackoffMs ?? USAGE_FAILURE_BACKOFF_MS);
-			const backoffJitter = failureBackoffMs * (Math.random() * 0.5 - 0.25);
+			const backoffJitter = failureBackoffMs * (rejected ? Math.random() * 0.25 : Math.random() * 0.5 - 0.25);
 			const coolDown = Date.now() + failureBackoffMs + backoffJitter;
-			const failure: UsageFailure = rejected
-				? { status: result, secret: usageSecretFingerprint(request.credential) }
-				: null;
 			// Dropping snapshots is not recovery from a failed endpoint. Persist its
 			// cooldown even if a manual refresh or block update raced this probe.
 			// A confirmed reset is the exception: the old failure cannot suppress
@@ -644,9 +640,11 @@ export class UsageService implements UsageApi {
 			if (recoveryEpoch === this.#deps.cache.recoveryEpoch(request.provider)) {
 				// The cooldown owns its reason. A subsequent process can explain a cached
 				// rejection without resolving the stored reference again for display.
-				this.#deps.cache.set(failureKey, { value: failure, expiresAt: coolDown });
+				this.#deps.cache.set(failureKey, { value: result, expiresAt: coolDown });
 			}
-			if (!invalidated) this.#deps.cache.set(cacheKey, { value: lastGood, expiresAt: coolDown });
+			// A rejection's cooldown lives in the failure record alone, which knows its
+			// token: a report entry fresh for the hour would hide a re-login from it.
+			if (!invalidated && !rejected) this.#deps.cache.set(cacheKey, { value: lastGood, expiresAt: coolDown });
 			return lastGood;
 		})().finally(() => {
 			this.#usageRequestInFlight.delete(cacheKey);
