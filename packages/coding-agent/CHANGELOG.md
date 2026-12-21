@@ -4,6 +4,7 @@
 
 ### Added
 
+- Commands run for a subagent now receive `PI_PARENT_SESSION_ID` (empty for top-level sessions, autoresearch runs, or when a parent subagent is no longer live), and RPC `get_subagents` snapshots and `started` lifecycle frames include the child's `sessionId` and `model` ([#21339](https://github.com/can1357/oh-my-pi/pull/21339) by [@mattmireles](https://github.com/mattmireles)).
 - In Tern, Switch model on an agent card accepts suffixes such as `:high:fast`. Select several running or queued agents to steer, stop, kill, or switch their models together.
 - Added `task.capEffortAtParent` (default on): turn it off to let subagents think at their own configured level, above the agent that spawned them, so a lead at `medium` can run a worker whose role is set to `:xhigh` ([#23614](https://github.com/can1357/oh-my-pi/pull/23614) by [@turgaybulut](https://github.com/turgaybulut)).
 - Set `modelRoleStorage: session` to keep `/models` role edits and preset switches local to the current session (resuming it brings them back) without changing config or what new sessions start on ([#23675](https://github.com/can1357/oh-my-pi/pull/23675) by [@brymko](https://github.com/brymko)).

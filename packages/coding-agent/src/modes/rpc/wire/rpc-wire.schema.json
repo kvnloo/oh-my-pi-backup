@@ -3801,6 +3801,10 @@
 				"status": {
 					"$ref": "#/$defs/SubagentStatus"
 				},
+				"sessionId": {
+					"type": "string",
+					"description": "The child's own session id (its `PI_SESSION_ID`)."
+				},
 				"lastUpdate": {
 					"type": "integer"
 				},
@@ -3815,6 +3819,10 @@
 				},
 				"sessionFile": {
 					"type": "string"
+				},
+				"model": {
+					"type": "string",
+					"description": "The child's model as `provider/modelId`."
 				},
 				"progress": {
 					"type": "object",
@@ -3832,6 +3840,7 @@
 				"agent",
 				"agentSource",
 				"status",
+				"sessionId",
 				"lastUpdate"
 			]
 		},
@@ -5210,6 +5219,14 @@
 				},
 				"sessionFile": {
 					"type": "string"
+				},
+				"sessionId": {
+					"type": "string",
+					"description": "The child's own session id (its `PI_SESSION_ID`); set on start."
+				},
+				"model": {
+					"type": "string",
+					"description": "The child's model as `provider/modelId`; set on start."
 				},
 				"parentToolCallId": {
 					"type": "string"
