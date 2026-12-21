@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Sloppy edit mismatch and no-op diagnostics include an unnumbered literal copy of the nearest region, so `@@:find` text can be pasted straight from the error without line-number prefixes ([#23612](https://github.com/can1357/oh-my-pi/pull/23612) by [@koeria](https://github.com/koeria)).
+
 ## [19.8.8] - 2026-12-21
 
 ### Fixed
