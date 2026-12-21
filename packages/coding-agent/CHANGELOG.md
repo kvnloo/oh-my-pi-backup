@@ -5,6 +5,11 @@
 ### Added
 
 - Added `extensionHandlers.sessionStopTimeoutMs` so `session_stop` handlers can run longer than the default 30-second budget ([#23812](https://github.com/can1357/oh-my-pi/pull/23812) by [@bowe0145](https://github.com/bowe0145)).
+## [19.8.8] - 2026-12-21
+
+### Fixed
+
+- Models that cannot turn thinking off no longer offer Off as a thinking level; choosing it applies their lowest effort
 
 ## [19.8.7] - 2026-12-21
 
