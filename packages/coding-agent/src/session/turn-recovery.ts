@@ -3858,7 +3858,6 @@ export class TurnRecovery {
 				}
 				switchedModel = await this.#tryRetryModelFallback(currentSelector, message, {
 					exhaustedQuotaProvider: longUsageLimitFallback ? currentModel.provider : undefined,
-					pinFallback: classifierRefusal,
 					refusalCreditOnly: classifierRefusal,
 					refusalWalk: classifierRefusal,
 					preserveFailedTurn,
