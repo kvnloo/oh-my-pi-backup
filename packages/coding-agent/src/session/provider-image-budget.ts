@@ -54,18 +54,23 @@ const REQUEST_ENVELOPE_BYTES = 64_000;
  *
  * A computer result on a route that sends its metadata screenshot counts as
  * that one image, whatever its content holds ({@link sentScreenshotBytes}).
+ * Images the clamps can drop, excluding those an eviction memory already holds: remembered evictions drop without
+ * consuming a step, so budget math counts only the images that still have to go.
  */
-function countImages(context: Context, metadataWire: boolean): number {
+function countImages(context: Context, metadataWire: boolean, evicted?: ReadonlySet<string>): number {
 	let count = 0;
 	for (const message of context.messages) {
 		if (message.role === "assistant") continue;
+		const scope = evicted === undefined ? undefined : evictionMessageKey(message);
 		if (sentScreenshotBytes(message, metadataWire) !== undefined) {
-			count++;
+			if (scope === undefined || !evicted?.has(screenshotImageKey(scope))) count++;
 			continue;
 		}
 		if (!Array.isArray(message.content)) continue;
 		for (const part of message.content) {
-			if (part.type === "image") count++;
+			if (part.type !== "image") continue;
+			if (scope !== undefined && evicted?.has(contentImageKey(scope, part))) continue;
+			count++;
 		}
 	}
 	return count;
@@ -108,13 +113,18 @@ function sentScreenshotBytes(message: Message, metadataWire: boolean): number | 
 }
 
 /** Inline image bytes a user, developer or tool-result message puts on the wire. */
-function sentImageBytes(message: Message, model: Model, metadataWire: boolean): number {
+function sentImageBytes(message: Message, model: Model, metadataWire: boolean, evicted?: ReadonlySet<string>): number {
+	const scope = evicted === undefined ? undefined : evictionMessageKey(message);
 	const screenshot = sentScreenshotBytes(message, metadataWire);
-	if (screenshot !== undefined) return screenshot;
+	if (screenshot !== undefined) {
+		return scope !== undefined && evicted?.has(screenshotImageKey(scope)) ? 0 : screenshot;
+	}
 	if (!Array.isArray(message.content)) return 0;
 	let bytes = 0;
 	for (const part of message.content) {
-		if (part.type === "image") bytes += inlineImageBytes(part, model);
+		if (part.type !== "image") continue;
+		if (scope !== undefined && evicted?.has(contentImageKey(scope, part))) continue;
+		bytes += inlineImageBytes(part, model);
 	}
 	return bytes;
 }
@@ -199,37 +209,20 @@ function screenshotImageKey(scope: string): string {
 }
 
 /**
- * Forgets keys whose message left `context`, then drops the images `evicted` still holds, with the usual omission
- * notes. Pruning goes by message, not block: a later clamp of the same request no longer sees the images an earlier one
- * dropped.
+ * Forgets keys whose message left `context`. Pruning goes by message, not block: a later clamp of the same request no
+ * longer sees the images an earlier one dropped. Images the memory still holds are dropped by the clamps' single
+ * clamping pass, so a message evicted in several batches renders its omission note once and the sent prefix stays.
  */
-function dropEvictedImages(context: Context, model: Model, metadataWire: boolean, evicted: Set<string>): Context {
-	if (evicted.size === 0) return context;
+function pruneEvictedKeys(context: Context, evicted: Set<string>): void {
+	if (evicted.size === 0) return;
 	const present = new Set<string>();
-	let anyEvicted = false;
 	for (const message of context.messages) {
 		const key = evictionMessageKey(message);
-		if (key === undefined) continue;
-		present.add(key);
-		if (anyEvicted) continue;
-		if (sentScreenshotBytes(message, metadataWire) !== undefined) {
-			anyEvicted = evicted.has(screenshotImageKey(key));
-		} else if (Array.isArray(message.content)) {
-			anyEvicted = message.content.some(part => part.type === "image" && evicted.has(contentImageKey(key, part)));
-		}
+		if (key !== undefined) present.add(key);
 	}
 	for (const key of evicted) {
 		if (!present.has(key.slice(0, key.lastIndexOf("#")))) evicted.delete(key);
 	}
-	if (!anyEvicted) return context;
-	return clampImages(context, {
-		remainingDrops: 0,
-		inlineBytes: 0,
-		byteBudget: Number.POSITIVE_INFINITY,
-		model,
-		metadataWire,
-		evicted,
-	});
 }
 
 interface ImageBudgetState {
@@ -245,6 +238,18 @@ interface ImageBudgetState {
 	fallbackTextBytes?: number;
 	/** Image keys always dropped; every image this clamp drops joins them ({@link ImageEvictionMemory}). */
 	evicted?: Set<string>;
+}
+
+function rememberedOnly(context: Context, model: Model, metadataWire: boolean, evicted?: Set<string>): Context {
+	if (!evicted?.size) return context;
+	return clampImages(context, {
+		remainingDrops: 0,
+		inlineBytes: 0,
+		byteBudget: Number.POSITIVE_INFINITY,
+		model,
+		metadataWire,
+		evicted,
+	});
 }
 
 function needsImageDrop(state: ImageBudgetState): boolean {
@@ -401,13 +406,15 @@ export function clampProviderContextImages(
 	evicted?: Set<string>,
 ): Context {
 	if (!model.input.includes("image")) return context;
+	if (evicted?.size) pruneEvictedKeys(context, evicted);
 	const metadataWire = sendsComputerScreenshotMetadata(model);
-	const base = evicted ? dropEvictedImages(context, model, metadataWire, evicted) : context;
-	const totalImages = countImages(base, metadataWire);
+	// One pass applies remembered and new evictions together, so a result evicted in several batches renders its
+	// omission note once instead of a notice per batch: the note text of an earlier pass is not content to rewrite.
+	const totalImages = countImages(context, metadataWire, evicted);
 	const budget = providerImageBudget(model);
-	if (totalImages <= budget) return base;
+	if (totalImages <= budget) return rememberedOnly(context, model, metadataWire, evicted);
 	const remainingDrops = Math.min(totalImages, steppedExcess(totalImages - budget, budget, evictionStepPercent));
-	return clampImages(base, {
+	return clampImages(context, {
 		remainingDrops,
 		inlineBytes: 0,
 		byteBudget: Number.POSITIVE_INFINITY,
@@ -544,32 +551,36 @@ export function clampProviderContextImageBytes(
 	evicted?: Set<string>,
 ): Context {
 	if (!model.input.includes("image")) return context;
+	if (evicted?.size) pruneEvictedKeys(context, evicted);
 	const budgetedHost = reachesBudgetedHost(model);
 	const byteBudget = resolveInlineImageByteBudget(model, budgetedHost);
 	if (byteBudget === undefined) return context;
 	const metadataWire = sendsComputerScreenshotMetadata(model);
-	const base = evicted ? dropEvictedImages(context, model, metadataWire, evicted) : context;
+	// One pass applies remembered and new evictions together (see clampProviderContextImages): a result evicted in
+	// several batches renders its omission note once, and the sent prefix does not move after evictions finish.
 	let inlineBytes = 0;
 	// Assistant images are model outputs no serializer replays (see countImages): never charged.
-	for (const message of base.messages) {
-		if (message.role !== "assistant") inlineBytes += sentImageBytes(message, model, metadataWire);
+	for (const message of context.messages) {
+		if (message.role !== "assistant") inlineBytes += sentImageBytes(message, model, metadataWire, evicted);
 	}
-	if (inlineBytes === 0) return base;
+	if (inlineBytes === 0) return rememberedOnly(context, model, metadataWire, evicted);
 	const bodyLimit = resolveRequestBodyByteLimit(model, budgetedHost);
 	if (bodyLimit === undefined) {
-		if (inlineBytes <= byteBudget) return base;
+		if (inlineBytes <= byteBudget) return rememberedOnly(context, model, metadataWire, evicted);
 		const target = Math.max(
 			0,
 			inlineBytes - steppedExcess(inlineBytes - byteBudget, byteBudget, evictionStepPercent),
 		);
-		return clampImages(base, { remainingDrops: 0, inlineBytes, byteBudget: target, model, metadataWire, evicted });
+		return clampImages(context, { remainingDrops: 0, inlineBytes, byteBudget: target, model, metadataWire, evicted });
 	}
 	// Only what the other bytes leave of the body limit may hold images, whatever the image budget allows.
-	let imageRoom = bodyLimit - REQUEST_ENVELOPE_BYTES - otherRequestBytes(base, model, metadataWire);
-	let clamped = base;
+	// Measure the actual fallback text and select protected messages only after remembered drops.
+	let clamped = rememberedOnly(context, model, metadataWire, evicted);
+	let imageRoom = bodyLimit - REQUEST_ENVELOPE_BYTES - otherRequestBytes(clamped, model, metadataWire);
+	const remembered = evicted?.size ?? 0;
 	for (;;) {
 		const budget = Math.min(byteBudget, imageRoom);
-		if (inlineBytes <= budget) return clamped;
+		if (inlineBytes <= budget) break;
 		const kept = newestImageMessages(clamped, model, metadataWire, imageRoom);
 		const state: ImageBudgetState = {
 			remainingDrops: 0,
@@ -583,10 +594,14 @@ export function clampProviderContextImageBytes(
 		};
 		clamped = clampImages(clamped, state);
 		// Text that evicted computer screenshots send instead shrinks the room: evict again while it crowds the rest.
-		if (!state.fallbackTextBytes) return clamped;
+		if (!state.fallbackTextBytes) break;
 		imageRoom -= state.fallbackTextBytes;
 		inlineBytes = state.inlineBytes;
 	}
+	// If batches overlap, render from the original blocks, never from earlier omission notes.
+	return remembered > 0 && evicted && evicted.size > remembered
+		? rememberedOnly(context, model, metadataWire, evicted)
+		: clamped;
 }
 
 /**
