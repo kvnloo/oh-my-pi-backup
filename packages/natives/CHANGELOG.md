@@ -5,6 +5,8 @@
 ### Fixed
 
 - Fixed `bash.gitGuard` refusals in a worktree of a bare repository recommending `git worktree add`, which only creates another shared checkout; they now recommend a non-bare clone with a worktree added from it ([#22657](https://github.com/can1357/oh-my-pi/pull/22657) by [@Bensonluo](https://github.com/Bensonluo)).
+- Fixed a background job that outlives the command that started it sometimes finishing with its last output missing.
+- Fixed an EXIT trap set at the start of a `;` / `&&` command list running before the rest of the list when shell output minimization is on ([#23554](https://github.com/can1357/oh-my-pi/issues/23554), [#23741](https://github.com/can1357/oh-my-pi/pull/23741) by [@woustachemaxd](https://github.com/woustachemaxd)).
 
 ## [19.8.9] - 2026-12-22
 
