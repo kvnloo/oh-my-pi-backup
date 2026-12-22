@@ -99,7 +99,13 @@ const OWN_CLONE_STASH: &str =
 	 branch, instead add a separate worktree at the entry's base (git worktree add -b \
 	 <stash-base-branch> <stash-worktree-path> <stash-branch>~1) and run git stash apply --index \
 	 <stash-commit> there to restore its index state. That applies the change only: the entry \
-	 stays in this repository's stash list.";
+	 stays in this repository's stash list. For git stash store, push its supplied stash commit \
+	 into the clone as above, then run git stash store <stash-commit> in the new worktree; it \
+	 stores the entry in the clone's list, not this repository's list. The stored entry keeps its \
+	 subject, which names the branch that saved it (git log -1 --format=%s <stash-commit>): in a \
+	 worktree on a branch of another name, pop, drop and branch of it are refused as another \
+	 branch's entry, so to use it that way name <new-branch> after that branch, or apply the entry \
+	 by commit id.";
 
 /// Where to take a command the guard refuses in a worktree of a bare
 /// repository whose branch has no commit yet: there is no HEAD to push into the
@@ -128,15 +134,22 @@ const OWN_CLONE_UNBORN_STASH: &str =
 	 branch  (git switch --orphan <new-branch>); there is no HEAD commit to push. Uncommitted \
 	 changes stay in this worktree.  The stash list is not copied to the clone, and a branch with \
 	 no commit cannot save a stash: to save changes, first configure the intended commit identity \
-	 and signing settings in the clone if needed and create an initial commit in the new worktree, \
-	 then copy the changes and index state over by hand and run the stash command there. A branch \
-	 with no commit also has no base to apply a stash onto: an entry that only  adds files applies \
-	 there, one that changes files of its base does not. To apply an entry, push its commit from  \
-	 here (git push <clone-path> <stash-commit>:refs/heads/<stash-branch>; git rev-parse \
-	 refs/stash gives the  newest), instead add a separate worktree from the clone at the base of \
-	 that entry (git worktree add -b <stash-base-branch> <stash-worktree-path> <stash-branch>~1), \
-	 then in that worktree run git stash apply <stash-commit> (add --index if requested or for git \
-	 stash branch). That applies the change only: the entry stays in this repository's stash list.";
+	 and signing settings in the clone if needed and create an initial commit in the new worktree \
+	 (git commit --allow-empty -m init; an empty worktree has nothing to commit), then copy the \
+	 changes and index state over by hand and run the stash command there. A branch with no commit \
+	 also has no base to apply a stash onto: an entry that only  adds files applies there, one \
+	 that changes files of its base does not. To apply an entry, push its commit from  here (git \
+	 push <clone-path> <stash-commit>:refs/heads/<stash-branch>; git rev-parse refs/stash gives \
+	 the  newest), instead add a separate worktree from the clone at the base of that entry (git \
+	 worktree add -b <stash-base-branch> <stash-worktree-path> <stash-branch>~1), then in that \
+	 worktree run git stash apply <stash-commit> (add --index if requested or for git stash \
+	 branch). That applies the change only: the entry stays in this repository's stash list. For \
+	 git stash store, push its supplied stash commit into the clone as above, then run git stash \
+	 store <stash-commit> in a worktree of the clone; it stores the entry in the clone's list, not \
+	 this repository's list. The stored entry keeps its subject, which names the branch that saved \
+	 it (git log -1 --format=%s <stash-commit>): in a worktree on a branch of another name, pop, \
+	 drop and branch of it are refused as another branch's entry, so to use it that way name \
+	 <stash-base-branch> after that branch, or apply the entry by commit id.";
 
 /// Which checkout the recovery hint sends the user to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,11 +215,12 @@ fn own_stash_hint(ovnfs: Option<&str>, own: Own) -> Cow<'static, str> {
 /// Where to take `git stash drop` or `git stash clear` the guard refuses in a
 /// worktree of a bare repository: nowhere. Every worktree of a bare repository
 /// may be shared, and a clone does not carry the stash list.
-const OWN_CLONE_REMOVE: &str =
-	"This checkout is a worktree of a bare repository, and every worktree of that repository may \
-	 be shared, so no worktree of it is a private checkout. The stash list is not copied to a \
-	 clone (a clone has no stash entries), so drop and clear have no recovery through a clone: \
-	 removing entries from the shared list stays refused in every worktree of this repository.";
+const OWN_CLONE_REMOVE: &str = "This checkout is a worktree of a bare repository, and every \
+                                worktree of that repository may be shared, so no worktree of it \
+                                is a private checkout. The stash list is not copied to a clone (a \
+                                clone starts without stash entries), so drop and clear have no \
+                                recovery through a clone: removing entries from the shared list \
+                                stays refused in every worktree of this repository.";
 
 /// The hint for a refused `stash drop` or `stash clear`: no clone carries the
 /// shared list, so a worktree of a bare repository has no recovery to point to.
@@ -2496,7 +2510,9 @@ mod tests {
 		// A stash entry lives in this repository's stash list, which a clone
 		// does not copy: the refused stash command is not what runs in the
 		// recovery worktree, so the hint names what does.
-		for command in ["git stash", "git stash pop", "git stash branch restored"] {
+		for command in
+			["git stash", "git stash pop", "git stash branch restored", "git stash store deadbeef"]
+		{
 			let (code, output) = guarded(&worktree, command).await;
 			assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{command}: {output}");
 			assert!(output.contains("git clone <repository> <clone-path>"), "{command}: {output}");
@@ -2521,6 +2537,12 @@ mod tests {
 				"{command}: {output}"
 			);
 			assert!(output.contains("To save changes"), "{command}: {output}");
+			assert!(output.contains("git stash store <stash-commit>"), "{command}: {output}");
+			assert!(output.contains("keeps its subject"), "{command}: {output}");
+			assert!(
+				output.contains("name <new-branch> after that branch, or apply the entry by commit id"),
+				"{command}: {output}"
+			);
 			assert!(output.contains("stays in this repository's stash list"), "{command}: {output}");
 			assert!(!output.contains("Run the command in that worktree."), "{command}: {output}");
 		}
@@ -2581,6 +2603,8 @@ mod tests {
 		git(&worktree, &["stash", "push", "-qm", "test stash"]);
 		let stash = git(&worktree, &["rev-parse", "refs/stash"]);
 		let stash = stash.trim();
+		let (stored, _) = git_result(&remedy, &["stash", "store", stash]);
+		assert!(!stored, "the clone lacks the untransferred stash commit");
 		let (listed, output) = git_result(&remedy, &["rev-parse", "--verify", "refs/stash"]);
 		assert!(!listed, "the clone must not carry the stash list: {output}");
 		// The refused command itself cannot be what runs there.
@@ -2596,6 +2620,30 @@ mod tests {
 			&clone.to_string_lossy(),
 			&format!("{stash}:refs/heads/saved-stash"),
 		]);
+		let (code, output) = guarded(&remedy, &format!("git stash store {stash}")).await;
+		assert_eq!(code, Some(0), "{output}");
+		assert_eq!(git(&remedy, &["rev-parse", "refs/stash"]).trim(), stash);
+		assert_eq!(git(&worktree, &["rev-parse", "refs/stash"]).trim(), stash);
+		// The stored entry keeps the subject of the branch that saved it: on a
+		// branch of another name the guard refuses to pop it, and the refusal
+		// names applying by commit id, which names no position.
+		let (code, output) = guarded(&remedy, "git stash pop").await;
+		assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{output}");
+		assert!(output.contains("was saved on topic"), "{output}");
+		assert!(output.contains("this worktree is on next"), "{output}");
+		// Named after the branch that saved the entry, the worktree pops it;
+		// applying by commit id is what the worktree below on remedy does.
+		let named = parent.join("named-worktree");
+		git(&worktree, &["push", "-q", &clone.to_string_lossy(), "HEAD:refs/heads/topic"]);
+		git(&clone, &["worktree", "add", "-q", &named.to_string_lossy(), "topic"]);
+		let (code, output) = guarded(&named, &format!("git stash store {stash}")).await;
+		assert_eq!(code, Some(0), "{output}");
+		let (code, output) = guarded(&named, "git stash pop").await;
+		assert_eq!(code, Some(0), "{output}");
+		assert_eq!(read(&named), "stashed change\n");
+		// The pop dropped the stored entry; the original list keeps its own.
+		assert_eq!(git(&named, &["stash", "list"]), "");
+		assert_eq!(git(&worktree, &["rev-parse", "refs/stash"]).trim(), stash);
 		// A stash branch starts at the entry's original base, not the current
 		// tip: applying to a conflicting newer tip fails, but its base works.
 		let diverged = parent.join("stash-diverged");
@@ -2693,6 +2741,15 @@ mod tests {
 		assert!(output.contains("no base to apply a stash onto"), "{output}");
 		assert!(output.contains("using an absolute clone path"), "{output}");
 		assert!(output.contains("To save changes, add a worktree"), "{output}");
+		assert!(output.contains("git commit --allow-empty -m init"), "{output}");
+		assert!(output.contains("git stash store <stash-commit>"), "{output}");
+		assert!(output.contains("keeps its subject"), "{output}");
+		assert!(
+			output.contains(
+				"name <stash-base-branch> after that branch, or apply the entry by commit id"
+			),
+			"{output}"
+		);
 		assert!(
 			output.contains("<stash-base-branch> <stash-worktree-path> <stash-branch>~1"),
 			"{output}"
@@ -2723,6 +2780,21 @@ mod tests {
 		assert!(!git_result(&remedy, &["rev-parse", "--verify", "HEAD"]).0);
 		let (code, output) = guarded(&remedy, "git switch -c next").await;
 		assert_eq!(code, Some(0), "{output}");
+		// Saving changes there starts from an initial commit: the empty
+		// worktree has nothing to commit without --allow-empty.
+		git(&remedy, &["config", "user.name", "t"]);
+		git(&remedy, &["config", "user.email", "t@t"]);
+		git(&remedy, &["config", "commit.gpgSign", "false"]);
+		let (plain, output) = git_result(&remedy, &["commit", "-qam", "init"]);
+		assert!(!plain, "an empty worktree has nothing to commit: {output}");
+		let (code, output) = guarded(&remedy, "git commit --allow-empty -m init").await;
+		assert_eq!(code, Some(0), "{output}");
+		std::fs::write(remedy.join("tracked.txt"), "copied change\n").expect("copy edit");
+		git(&remedy, &["add", "tracked.txt"]);
+		let (code, output) = guarded(&remedy, "git stash").await;
+		assert_eq!(code, Some(0), "{output}");
+		assert_eq!(git(&remedy, &["stash", "list"]).lines().count(), 1);
+		assert!(!remedy.join("tracked.txt").exists(), "the stash took the copy");
 
 		// An orphan worktree of a populated bare repository must not inherit
 		// the clone's default-branch commit or its tracked files.
@@ -2772,6 +2844,18 @@ mod tests {
 			&populated_clone.to_string_lossy(),
 			&format!("{orphan_stash}:refs/heads/saved-stash"),
 		]);
+		let (code, output) =
+			guarded(&populated_remedy, &format!("git stash store {orphan_stash}")).await;
+		assert_eq!(code, Some(0), "{output}");
+		assert_eq!(git(&populated_remedy, &["rev-parse", "refs/stash"]).trim(), orphan_stash);
+		// The entry was saved on a detached HEAD, so no branch worktree may pop
+		// it; the worktree at its base applies it by commit id, as the hint says.
+		let (code, output) = guarded(&populated_remedy, "git stash pop").await;
+		assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{output}");
+		assert!(output.contains("was saved on a detached HEAD"), "{output}");
+		let (code, output) = guarded(&populated_remedy, "git stash drop").await;
+		assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{output}");
+		assert!(output.contains("was saved on a detached HEAD"), "{output}");
 		let (applied, output) = git_result(&populated_remedy, &["stash", "apply", &orphan_stash]);
 		assert!(
 			!applied,
