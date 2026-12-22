@@ -2,6 +2,7 @@
  * The chat model behind the reviewer: the `guard` model role, which follows the `judge` role
  * and its fallback chain when unset, then the session's own model.
  */
+import { scheduler } from "node:timers/promises";
 import { type AssistantMessage, completeSimple, retryTransientCompletion } from "@oh-my-pi/pi-ai";
 import * as AIError from "@oh-my-pi/pi-ai/error";
 import { Effort, THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
@@ -19,6 +20,7 @@ import type { Settings } from "../config/settings";
 import { allowedJudgeCandidates } from "../judgment";
 import { journalCompletion, type ModelUsageLedger } from "../session/model-usage-journal";
 import { type GuardCompletion, type GuardCompletionRequest, type GuardModel, guardNote } from "./reviewer";
+import { guardOperator } from "./settings";
 import type { GuardModelStatus } from "./types";
 
 export interface GuardModelDeps {
@@ -71,13 +73,13 @@ function replyText(message: AssistantMessage): string {
 
 /** The reviewer model a session's guard consults. */
 export function createGuardModel(deps: GuardModelDeps): GuardModel {
-	const completeOn = async (
+	const ask = async (
 		candidate: RoleChainCandidate,
 		request: GuardCompletionRequest,
+		sessionId: string | undefined,
 		signal: AbortSignal,
 	): Promise<GuardCompletion> => {
 		const { model } = candidate;
-		const sessionId = deps.sessionId();
 		// The prompt carries the user's messages and instruction files: bill it, but keep it out of the journal.
 		const journal = journalCompletion(deps.usageLedger(), {
 			purpose: "guard",
@@ -114,6 +116,29 @@ export function createGuardModel(deps: GuardModelDeps): GuardModel {
 			});
 		}
 		return { text: replyText(response), model: formatModelString(model) };
+	};
+
+	/**
+	 * A provider can leave one request queued for a minute while others pass in seconds. After a sixth of the time
+	 * limit, ask again under a new session id, which can reach another account or server, and take the first answer.
+	 */
+	const completeOn = async (
+		candidate: RoleChainCandidate,
+		request: GuardCompletionRequest,
+		signal: AbortSignal,
+	): Promise<GuardCompletion> => {
+		const answered = new AbortController();
+		const open = AbortSignal.any([signal, answered.signal]);
+		try {
+			const first = ask(candidate, request, deps.sessionId(), open);
+			const patience = scheduler.wait(guardOperator.timeoutMs.get(deps.settings) / 6, { signal: open });
+			const answer = await Promise.race([first, patience]);
+			return answer ?? (await Promise.any([first, ask(candidate, request, Bun.randomUUIDv7(), open)]));
+		} catch (error) {
+			throw error instanceof AggregateError ? error.errors[0] : error;
+		} finally {
+			answered.abort();
+		}
 	};
 
 	return {

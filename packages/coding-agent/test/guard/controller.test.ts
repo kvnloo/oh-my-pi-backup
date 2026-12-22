@@ -198,8 +198,6 @@ describe("the reviewer's answer", () => {
 		["a high risk, then an allow", denial("Risky."), full, { outcome: "allow", rationale: "Full." }],
 		["a high risk, then a deny", denial("Risky."), denial("Full."), { outcome: "deny", rationale: "Full." }],
 		["an invalid answer, then an allow", invalid, full, { outcome: "allow", rationale: "Full." }],
-		["a high risk, then an invalid answer", denial("Risky."), invalid, { outcome: "ask", source: "failure" }],
-		["two invalid answers", invalid, invalid, { outcome: "ask", source: "failure" }],
 	])("lets the full assessment decide after %s", async (_name, risk, assessment, expected) => {
 		const replies = [risk, assessment];
 		const model = scriptedModel(() => replies.shift()!);
@@ -210,6 +208,19 @@ describe("the reviewer's answer", () => {
 		expect(second.context).toBe(first.context);
 		expect(second.system).not.toBe(first.system);
 		expect(more).toEqual([]);
+	});
+
+	it.each([
+		["takes the second answer", full, { outcome: "allow", rationale: "Full." }],
+		["asks the user when that is invalid too", invalid, { outcome: "ask", source: "failure" }],
+	])("repeats an invalid full assessment once and %s", async (_name, repeated, expected) => {
+		const replies = [denial("Risky."), invalid, repeated];
+		const model = scriptedModel(() => replies.shift()!);
+
+		expect(await guard(model).controller.review(action())).toMatchObject(expected);
+
+		expect(model.requests).toHaveLength(3);
+		expect(model.requests[2]).toEqual(model.requests[1]);
 	});
 
 	it.each([
@@ -289,6 +300,76 @@ describe("the reviewer's answer", () => {
 });
 
 describe("guard fail-closed reviews", () => {
+	it("keeps the original deadline when it rechecks a stale allow", async () => {
+		const deadline = new AbortController();
+		const cancel = new AbortController();
+		const first = Promise.withResolvers<string>();
+		const recheck = Promise.withResolvers<AbortSignal>();
+		const timeout = spyOn(AbortSignal, "timeout")
+			.mockReturnValueOnce(deadline.signal)
+			.mockImplementation(() => new AbortController().signal);
+		try {
+			const started = Promise.withResolvers<void>();
+			const model = scriptedModel((_request, signal) => {
+				if (!model.requests[1]) {
+					started.resolve();
+					return first.promise;
+				}
+				recheck.resolve(signal);
+				return never<string>();
+			});
+			const { controller, session } = guard(model);
+			const review = controller.review(action(), cancel.signal);
+			void review.catch(() => {});
+			await started.promise;
+			userSays(session, "Do not deploy.");
+			first.resolve(answer());
+			const signal = await recheck.promise;
+			deadline.abort();
+
+			expect(signal.aborted).toBe(true);
+			expect(await review).toMatchObject({ outcome: "ask", source: "timeout" });
+		} finally {
+			cancel.abort();
+			timeout.mockRestore();
+		}
+	});
+
+	it("counts the full assessment against the time spent on triage", async () => {
+		const deadline = new AbortController();
+		const full = Promise.withResolvers<AbortSignal>();
+		const timeout = spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+		try {
+			const model = scriptedModel((_request, signal) => {
+				if (model.requests.length === 1) return denial();
+				full.resolve(signal);
+				return never<string>();
+			});
+			const { controller } = guard(model);
+			const review = controller.review(action());
+			const signal = await full.promise;
+			deadline.abort();
+
+			expect(signal.aborted).toBe(true);
+			expect(await review).toMatchObject({ outcome: "ask", source: "timeout" });
+		} finally {
+			deadline.abort();
+			timeout.mockRestore();
+		}
+	});
+
+	it("reads an assessment wrapped in prose without treating an extra score as a verdict", async () => {
+		const model = scriptedModel(
+			`Assessment:\n${JSON.stringify({
+				...JSON.parse(answer()),
+				p_deny: 100,
+			})}\nEnd of assessment.`,
+		);
+		const { controller } = guard(model);
+
+		expect(await controller.review(action())).toMatchObject({ outcome: "allow", risk: "low" });
+	});
+
 	it("escalates when the review outlasts guard.timeoutMs", async () => {
 		// The model also ignores its abort signal: the deadline alone ends the review.
 		const model = scriptedModel(() => never<string>());

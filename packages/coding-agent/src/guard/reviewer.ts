@@ -109,7 +109,7 @@ export function guardFailure(note: GuardNote, model?: string): GuardJudgment {
 }
 
 /**
- * Ask `model` to review the action `context` describes. An invalid answer returns a `failure` verdict.
+ * Ask `model` to review the action `context` describes. Two invalid assessments return a `failure` verdict.
  *
  * Most actions are settled by their risk, and a model asked for nothing else answers in half the time. Only an
  * action that its risk does not clear gets the full assessment, which also weighs what the user approved.
@@ -134,5 +134,7 @@ export async function runGuardReview(model: GuardModel, context: string, signal:
 		};
 	};
 	const triage = await assess(true);
-	return triage.outcome === "allow" ? triage : assess(false);
+	if (triage.outcome === "allow") return triage;
+	const assessment = await assess(false);
+	return assessment.source === "failure" ? assess(false) : assessment;
 }
