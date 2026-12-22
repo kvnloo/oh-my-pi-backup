@@ -737,11 +737,7 @@ export class AskTool implements AgentTool<typeof askSchema, AskToolDetails>, Fil
 			...(answered.timedOut ? { timedOut: true } : {}),
 		};
 		let submission: AskSubmission | undefined;
-		if (
-			!answered.timedOut &&
-			!context.autoApprove &&
-			configuredApprovalMode(this.session.settings) === "auto-review"
-		) {
+		if (!answered.timedOut && !context.autoApprove && configuredApprovalMode(this.session.settings) === "guard") {
 			const mask = this.session.obfuscate ?? (text => text);
 			submission = {
 				toolCallId,

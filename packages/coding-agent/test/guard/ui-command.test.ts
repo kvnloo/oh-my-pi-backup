@@ -1,41 +1,32 @@
 /**
- * Approval mode changes and notices for `/auto-review`, `/permissions`, and the cycle key.
+ * Approval mode changes and notices for `/guard`, `/permissions`, and the cycle key.
  */
 import { describe, expect, test } from "bun:test";
 import { KEYBINDINGS } from "../../src/config/keybindings/app-keybindings";
 import { KeybindingsManager } from "../../src/config/keybindings/keybindings";
 import { Settings } from "../../src/config/settings";
 import { cfgToolsApprovalMode } from "../../src/tools/settings";
-import type {
-	AutoReviewDenial,
-	AutoReviewModelStatus,
-	AutoReviewStateView,
-	AutoReviewStats,
-} from "../../src/auto-review/types";
+import type { GuardDenial, GuardModelStatus, GuardStateView, GuardStats } from "../../src/guard/types";
 import { executeAcpBuiltinSlashCommand } from "../../src/slash-commands/acp-builtins";
 import { executeBuiltinSlashCommand, lookupBuiltinSlashCommand } from "../../src/slash-commands/builtin-registry";
-import {
-	type AutoReviewSession,
-	autoReviewReply,
-	cycleApprovalMode,
-} from "../../src/slash-commands/helpers/auto-review";
+import { type GuardSession, guardReply, cycleApprovalMode } from "../../src/slash-commands/helpers/guard";
 import type { SlashCommandRuntime, TuiSlashCommandRuntime } from "../../src/slash-commands/types";
 import type { ApprovalMode } from "../../src/tools/approval";
 
-const NO_STATS: AutoReviewStats = { reviews: 0, allowed: 0, denied: 0, escalated: 0, failures: 0, meanLatencyMs: 0 };
-const NO_REVIEWER: AutoReviewModelStatus = { kind: "unavailable", reason: "no model configured" };
+const NO_STATS: GuardStats = { reviews: 0, allowed: 0, denied: 0, escalated: 0, failures: 0, meanLatencyMs: 0 };
+const NO_REVIEWER: GuardModelStatus = { kind: "unavailable", reason: "no model configured" };
 
 interface SessionInit {
 	/** The mode the session starts in: the configured one unless `--approval-mode` overrode it. */
 	mode: ApprovalMode;
 	/** `tools.approvalMode` as the user's configuration sets it; `mode` when omitted. */
 	configured?: ApprovalMode;
-	stats?: AutoReviewStats;
-	denials?: AutoReviewDenial[];
-	/** The reviewer's status as the session keeps it while in auto review. */
-	modelStatus?: AutoReviewModelStatus;
-	/** The reviewer a review would run on, asked for outside auto review. */
-	reviewer?: AutoReviewModelStatus;
+	stats?: GuardStats;
+	denials?: GuardDenial[];
+	/** The reviewer's status as the session keeps it while in guard mode. */
+	modelStatus?: GuardModelStatus;
+	/** The reviewer a review would run on, asked for outside guard mode. */
+	reviewer?: GuardModelStatus;
 	/** Started with `--auto-approve`: the session is pinned to yolo. */
 	autoApprove?: boolean;
 }
@@ -53,7 +44,7 @@ function session(init: SessionInit) {
 	if (!pinned && init.mode !== configured) cfgToolsApprovalMode.override(settings, init.mode);
 	const approved: string[] = [];
 	const requested: ApprovalMode[] = [];
-	const autoReview: AutoReviewStateView = {
+	const guard: GuardStateView = {
 		pendingReviews: 0,
 		stats: init.stats ?? NO_STATS,
 		recentDenials: init.denials ?? [],
@@ -65,7 +56,7 @@ function session(init: SessionInit) {
 		},
 		subscribe: () => () => {},
 	};
-	const stand: AutoReviewSession = {
+	const stand: GuardSession = {
 		get approvalMode() {
 			return pinned ? "yolo" : cfgToolsApprovalMode.get(settings);
 		},
@@ -76,14 +67,14 @@ function session(init: SessionInit) {
 			cfgToolsApprovalMode.override(settings, next);
 			return true;
 		},
-		autoReview,
+		guard,
 		settings,
 	};
 	return { stand, approved, requested };
 }
 
 /** Run `text` through the builtin dispatcher as ACP and text hosts do; returns the result and the output. */
-async function dispatch(text: string, stand: AutoReviewSession) {
+async function dispatch(text: string, stand: GuardSession) {
 	const output: string[] = [];
 	const runtime = {
 		session: stand,
@@ -95,7 +86,7 @@ async function dispatch(text: string, stand: AutoReviewSession) {
 
 async function dispatchTui(
 	text: string,
-	stand: AutoReviewSession,
+	stand: GuardSession,
 	showHookSelector: TuiSlashCommandRuntime["ctx"]["showHookSelector"],
 ) {
 	const messages: string[] = [];
@@ -115,7 +106,7 @@ async function dispatchTui(
 }
 
 describe("/permissions", () => {
-	const modes = ["always-ask", "always-ask-cached", "auto-review", "write", "yolo"] as const;
+	const modes = ["always-ask", "always-ask-cached", "guard", "write", "yolo"] as const;
 
 	test.each(["yolo", undefined] as const)("opens the TUI picker and handles selection %s", async choice => {
 		const { stand } = session({ mode: "write", configured: "always-ask" });
@@ -171,20 +162,20 @@ describe("/permissions", () => {
 		expect(stand.approvalMode).toBe("write");
 	});
 
-	test("auto-review off restores the mode permissions replaced even after selecting auto again", async () => {
+	test("guard off restores the mode permissions replaced even after selecting guard again", async () => {
 		const { stand } = session({ mode: "write", configured: "always-ask" });
-		await dispatch("/permissions auto-review", stand);
-		await dispatch("/permissions auto-review", stand);
-		expect(stand.approvalMode).toBe("auto-review");
+		await dispatch("/permissions guard", stand);
+		await dispatch("/permissions guard", stand);
+		expect(stand.approvalMode).toBe("guard");
 
-		await dispatch("/auto-review off", stand);
+		await dispatch("/guard off", stand);
 		expect(stand.approvalMode).toBe("write");
 		expect(stand.settings.underlyingValue(cfgToolsApprovalMode)).toBe("always-ask");
 	});
 
 	test("a pinned session remains in yolo through both dispatchers and the picker", async () => {
 		const { stand } = session({ mode: "yolo", configured: "always-ask", autoApprove: true });
-		expect((await dispatch("/permissions auto-review", stand)).output).toContain("yolo");
+		expect((await dispatch("/permissions guard", stand)).output).toContain("yolo");
 		const noPicker = async () => {
 			throw new Error("Pinned sessions cannot change mode");
 		};
@@ -195,41 +186,41 @@ describe("/permissions", () => {
 	});
 });
 
-describe("/auto-review", () => {
-	test("bare toggles auto review on, then back to the mode it replaced", async () => {
+describe("/guard", () => {
+	test("bare toggles guard on, then back to the mode it replaced", async () => {
 		const { stand } = session({ mode: "write", configured: "yolo" });
-		const on = await dispatch("/auto-review", stand);
-		expect(stand.approvalMode).toBe("auto-review");
+		const on = await dispatch("/guard", stand);
+		expect(stand.approvalMode).toBe("guard");
 		expect(on.result).toEqual({ consumed: true });
-		expect(on.output).toStartWith("Auto review on");
+		expect(on.output).toStartWith("Guard on");
 
-		const off = await dispatch("/auto-review", stand);
+		const off = await dispatch("/guard", stand);
 		expect(stand.approvalMode).toBe("write");
-		expect(off.output).toStartWith("Auto review off. Approval mode: write");
+		expect(off.output).toStartWith("Guard off. Approval mode: write");
 	});
 
 	test("on and off are idempotent and ignore case and padding", async () => {
 		const { stand } = session({ mode: "always-ask-cached", configured: "yolo" });
-		await dispatch("/auto-review  ON ", stand);
-		await dispatch("/auto-review on", stand);
-		expect(stand.approvalMode).toBe("auto-review");
-		await dispatch("/auto-review Off", stand);
-		await dispatch("/auto-review off", stand);
+		await dispatch("/guard  ON ", stand);
+		await dispatch("/guard on", stand);
+		expect(stand.approvalMode).toBe("guard");
+		await dispatch("/guard Off", stand);
+		await dispatch("/guard off", stand);
 		expect(stand.approvalMode).toBe("always-ask-cached");
 	});
 
-	test("off in a session that started in auto review returns to the configured mode, or always-ask when that is auto too", async () => {
-		const configured = session({ mode: "auto-review", configured: "write" });
-		await dispatch("/auto-review off", configured.stand);
+	test("off in a session that started in guard mode returns to the configured mode, or always-ask when that is guard too", async () => {
+		const configured = session({ mode: "guard", configured: "write" });
+		await dispatch("/guard off", configured.stand);
 		expect(configured.stand.approvalMode).toBe("write");
 
-		const autoEverywhere = session({ mode: "auto-review", configured: "auto-review" });
-		await dispatch("/auto-review off", autoEverywhere.stand);
-		expect(autoEverywhere.stand.approvalMode).toBe("always-ask");
+		const guardEverywhere = session({ mode: "guard", configured: "guard" });
+		await dispatch("/guard off", guardEverywhere.stand);
+		expect(guardEverywhere.stand.approvalMode).toBe("always-ask");
 	});
 
 	test("off cannot restore a project yolo override over the operator's configured mode", async () => {
-		const { stand } = session({ mode: "auto-review", configured: "write" });
+		const { stand } = session({ mode: "guard", configured: "write" });
 		const operator = stand.settings;
 		const settings = Settings.mirror(
 			{
@@ -240,7 +231,7 @@ describe("/auto-review", () => {
 			{ ...operator.mirrorState(), project: { tools: { approvalMode: "yolo" } } },
 		);
 		expect(settings.underlyingValue(cfgToolsApprovalMode)).toBe("yolo");
-		await dispatch("/auto-review off", {
+		await dispatch("/guard off", {
 			...stand,
 			settings,
 			get approvalMode() {
@@ -250,52 +241,50 @@ describe("/auto-review", () => {
 		expect(stand.approvalMode).toBe("write");
 	});
 
-	test("off returns to the mode the cycle key left for auto", async () => {
+	test("off returns to the mode the cycle key left for guard", async () => {
 		const { stand } = session({ mode: "write", configured: "yolo" });
 		cycleApprovalMode(stand);
-		expect(stand.approvalMode).toBe("auto-review");
-		await dispatch("/auto-review off", stand);
+		expect(stand.approvalMode).toBe("guard");
+		await dispatch("/guard off", stand);
 		expect(stand.approvalMode).toBe("write");
 	});
 
 	test("status reports the reviewer model and the session's review counts without changing the mode", async () => {
 		const { stand } = session({
-			mode: "auto-review",
+			mode: "guard",
 			modelStatus: { kind: "ok", model: "anthropic/claude-haiku" },
 			stats: { reviews: 12, allowed: 9, denied: 2, escalated: 1, failures: 0, meanLatencyMs: 840 },
 		});
-		const { output } = await dispatch("/auto-review status", stand);
-		expect(stand.approvalMode).toBe("auto-review");
+		const { output } = await dispatch("/guard status", stand);
+		expect(stand.approvalMode).toBe("guard");
 		expect(output.split("\n")).toEqual([
-			"Auto review: on",
+			"Guard: on",
 			"Reviewer: anthropic/claude-haiku",
 			"Reviews: 12 · allowed 9 · denied 2 · escalated 1 · failed 0",
 			"Mean review time: 840ms",
 		]);
 
 		const off = session({ mode: "yolo", reviewer: { kind: "unavailable", reason: "no credentials" } });
-		const text = (await dispatch("/auto-review status", off.stand)).output;
-		expect(text).toContain("Auto review: off (approval mode yolo)");
+		const text = (await dispatch("/guard status", off.stand)).output;
+		expect(text).toContain("Guard: off (approval mode yolo)");
 		expect(text).toContain("Reviewer: unavailable (no credentials)");
 	});
 
-	test("status names the reviewer a review would run on before auto review is on", async () => {
+	test("status names the reviewer a review would run on before guard is on", async () => {
 		const { stand } = session({ mode: "write", reviewer: { kind: "ok", model: "anthropic/claude-haiku" } });
-		const { output } = await dispatch("/auto-review status", stand);
+		const { output } = await dispatch("/guard status", stand);
 		expect(output.split("\n")[1]).toBe("Reviewer: anthropic/claude-haiku");
 		expect(stand.approvalMode).toBe("write");
 	});
 
-	test("a missing reviewer model is named when auto review turns on outside the TUI", async () => {
+	test("a missing reviewer model is named when guard turns on outside the TUI", async () => {
 		const { stand } = session({ mode: "write", modelStatus: { kind: "unavailable", reason: "no credentials" } });
-		expect((await dispatch("/auto-review on", stand)).output).toContain(
-			"no reviewer model is available (no credentials)",
-		);
-		expect(stand.approvalMode).toBe("auto-review");
+		expect((await dispatch("/guard on", stand)).output).toContain("no reviewer model is available (no credentials)");
+		expect(stand.approvalMode).toBe("guard");
 	});
 
 	test("denials lists the recently blocked calls, newest first", async () => {
-		const denials: AutoReviewDenial[] = [
+		const denials: GuardDenial[] = [
 			{
 				id: "d1",
 				toolCallId: "t1",
@@ -313,10 +302,10 @@ describe("/auto-review", () => {
 				at: 2,
 			},
 		];
-		const { stand, approved } = session({ mode: "auto-review", denials });
-		const { output } = await dispatch("/auto-review denials", stand);
+		const { stand, approved } = session({ mode: "guard", denials });
+		const { output } = await dispatch("/guard denials", stand);
 		expect(output.split("\n")).toEqual([
-			"Recently blocked by auto review:",
+			"Recently blocked by guard:",
 			"  git push --force origin main",
 			"    Not requested. Second line.",
 			"  rm -rf ~/old",
@@ -325,14 +314,12 @@ describe("/auto-review", () => {
 		// Listing approves nothing.
 		expect(approved).toEqual([]);
 
-		const none = session({ mode: "auto-review" });
-		expect((await dispatch("/auto-review denials", none.stand)).output).toBe(
-			"Auto review has not blocked anything recently.",
-		);
+		const none = session({ mode: "guard" });
+		expect((await dispatch("/guard denials", none.stand)).output).toBe("Guard has not blocked anything recently.");
 	});
 
 	test("the denial picker allows the row picked, even when two blocked calls read the same", async () => {
-		const blocked = (id: string, at: number): AutoReviewDenial => ({
+		const blocked = (id: string, at: number): GuardDenial => ({
 			id,
 			toolCallId: `call-${id}`,
 			toolName: "bash",
@@ -340,7 +327,7 @@ describe("/auto-review", () => {
 			rationale: "Not requested.",
 			at,
 		});
-		const { stand, approved } = session({ mode: "auto-review", denials: [blocked("older", 1), blocked("newer", 2)] });
+		const { stand, approved } = session({ mode: "guard", denials: [blocked("older", 1), blocked("newer", 2)] });
 		const statuses: string[] = [];
 		let offered: { label: string }[] = [];
 		/** Open the picker and choose its `row`th row. */
@@ -357,8 +344,8 @@ describe("/auto-review", () => {
 					showWarning: (message: string) => void statuses.push(message),
 				},
 			} as unknown as TuiSlashCommandRuntime;
-			await lookupBuiltinSlashCommand("auto-review")!.handleTui!(
-				{ name: "auto-review", args: "denials", text: "/auto-review denials" },
+			await lookupBuiltinSlashCommand("guard")!.handleTui!(
+				{ name: "guard", args: "denials", text: "/guard denials" },
 				runtime,
 			);
 		};
@@ -373,15 +360,15 @@ describe("/auto-review", () => {
 
 	test("an unknown argument changes nothing and fails with the usage", async () => {
 		const { stand } = session({ mode: "write" });
-		const { result, output } = await dispatch("/auto-review maybe", stand);
+		const { result, output } = await dispatch("/guard maybe", stand);
 		expect(result).toEqual({ consumed: true, failed: true });
-		expect(output).toBe("Usage: /auto-review [on|off|status|denials]");
+		expect(output).toBe("Usage: /guard [on|off|status|denials]");
 		expect(stand.approvalMode).toBe("write");
-		expect(autoReviewReply("status please", stand, true)).toBeUndefined();
+		expect(guardReply("status please", stand, true)).toBeUndefined();
 	});
 
 	test("completes its subcommands, and the bare command stays submittable", () => {
-		const spec = lookupBuiltinSlashCommand("auto-review");
+		const spec = lookupBuiltinSlashCommand("guard");
 		expect(spec?.subcommands?.map(sub => sub.name)).toEqual(["on", "off", "status", "denials"]);
 		expect(spec?.subcommandOptional).toBe(true);
 		expect(spec?.allowArgs).toBe(true);
@@ -389,21 +376,21 @@ describe("/auto-review", () => {
 });
 
 describe("approval mode cycle key", () => {
-	test("steps always-ask, always-ask-cached, write, auto, yolo and wraps", () => {
+	test("steps always-ask, always-ask-cached, write, guard, yolo and wraps", () => {
 		const { stand } = session({ mode: "always-ask" });
 		const seen: ApprovalMode[] = [];
 		for (let i = 0; i < 6; i++) {
 			expect(cycleApprovalMode(stand)).toStartWith(`Approval mode: ${stand.approvalMode} (`);
 			seen.push(stand.approvalMode);
 		}
-		expect(seen).toEqual(["always-ask-cached", "write", "auto-review", "yolo", "always-ask", "always-ask-cached"]);
+		expect(seen).toEqual(["always-ask-cached", "write", "guard", "yolo", "always-ask", "always-ask-cached"]);
 	});
 
 	test("a session pinned to yolo by --auto-approve is asked for no other mode", async () => {
 		const { stand, requested } = session({ mode: "yolo", configured: "write", autoApprove: true });
 		const cycled = cycleApprovalMode(stand);
-		const turnedOn = (await dispatch("/auto-review on", stand)).output;
-		const toggled = (await dispatch("/auto-review", stand)).output;
+		const turnedOn = (await dispatch("/guard on", stand)).output;
+		const toggled = (await dispatch("/guard", stand)).output;
 		expect(requested).toEqual([]);
 		expect(cfgToolsApprovalMode.get(stand.settings)).toBe("write");
 		expect(stand.approvalMode).toBe("yolo");

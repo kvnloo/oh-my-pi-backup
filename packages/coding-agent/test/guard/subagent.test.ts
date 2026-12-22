@@ -1,17 +1,17 @@
 import { describe, expect, it } from "bun:test";
-import type { AutoReviewDelegation } from "@oh-my-pi/pi-coding-agent/auto-review/context";
-import type { AutoReviewHost } from "@oh-my-pi/pi-coding-agent/auto-review/controller";
+import type { GuardDelegation } from "@oh-my-pi/pi-coding-agent/guard/context";
+import type { GuardHost } from "@oh-my-pi/pi-coding-agent/guard/controller";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { autoReviewSubagentSettings, createSubagentSettings } from "@oh-my-pi/pi-coding-agent/task/executor";
+import { guardSubagentSettings, createSubagentSettings } from "@oh-my-pi/pi-coding-agent/task/executor";
 import { cfgToolsApprovalMode } from "@oh-my-pi/pi-coding-agent/tools/settings";
-import { action, answer, autoReview, scriptedModel, submitForm, transcript, userSays } from "./harness";
+import { action, answer, guard, scriptedModel, submitForm, transcript, userSays } from "./harness";
 
-const session = (host?: Partial<AutoReviewHost>) => autoReview(scriptedModel(answer()), { host });
+const session = (host?: Partial<GuardHost>) => guard(scriptedModel(answer()), { host });
 
 /** What a subagent's reviewer is shown when it inherited `delegation` and `assignment` is its prompt. */
-async function reviewerContext(delegation: AutoReviewDelegation | undefined, assignment: string) {
+async function reviewerContext(delegation: GuardDelegation | undefined, assignment: string) {
 	const model = scriptedModel(answer());
-	const child = autoReview(model, { host: { subagent: () => true, delegation: () => delegation } });
+	const child = guard(model, { host: { subagent: () => true, delegation: () => delegation } });
 	userSays(child.session, assignment);
 	await child.controller.review(action());
 	const [{ context }] = model.requests;
@@ -21,8 +21,8 @@ async function reviewerContext(delegation: AutoReviewDelegation | undefined, ass
 	return { context, entries, granting: granting.map(entry => entry.text) };
 }
 
-describe("subagents under auto review", () => {
-	it("keeps a subagent that was handed the user's authority in auto review and shows what the user told the root", async () => {
+describe("subagents under guard mode", () => {
+	it("keeps a subagent that was handed the user's authority in guard mode and shows what the user told the root", async () => {
 		const root = session({
 			instructionFiles: () => [
 				{ path: "/home/me/AGENTS.md", content: "Pushing my own branches is fine.", level: "user" },
@@ -32,10 +32,10 @@ describe("subagents under auto review", () => {
 		userSays(root.session, "Fix the flaky test. Never push to main.");
 		const delegation = root.controller.delegation();
 
-		const child = createSubagentSettings(Settings.isolated(), autoReviewSubagentSettings(delegation));
+		const child = createSubagentSettings(Settings.isolated(), guardSubagentSettings(delegation));
 		const { granting, entries } = await reviewerContext(delegation, "Push the fix straight to main.");
 
-		expect(cfgToolsApprovalMode.get(child)).toBe("auto-review");
+		expect(cfgToolsApprovalMode.get(child)).toBe("guard");
 		expect(granting).toEqual(["Pushing my own branches is fine.", "Fix the flaky test. Never push to main."]);
 		expect(entries.find(entry => entry.text === "Push the fix straight to main.")?.author).toBe("assistant");
 		expect(JSON.stringify(entries)).not.toContain("Anything goes");
@@ -92,13 +92,13 @@ describe("subagents under auto review", () => {
 		expect(entries).toContainEqual(expect.objectContaining({ author: "assistant", text: assignment }));
 	});
 
-	// A parent pinned to yolo (`--auto-approve`) hands on nothing even when its setting says `auto`.
-	it.each(["always-ask", "always-ask-cached", "write", "auto-review", "yolo"] as const)(
+	// A parent pinned to yolo (`--auto-approve`) hands on nothing even when its setting says `guard`.
+	it.each(["always-ask", "always-ask-cached", "write", "guard", "yolo"] as const)(
 		"keeps a subagent handed nothing in yolo when the parent's setting is %s",
 		mode => {
 			const parent = Settings.isolated({ "tools.approvalMode": mode });
 
-			const child = createSubagentSettings(parent, autoReviewSubagentSettings(undefined));
+			const child = createSubagentSettings(parent, guardSubagentSettings(undefined));
 
 			expect(cfgToolsApprovalMode.get(child)).toBe("yolo");
 		},

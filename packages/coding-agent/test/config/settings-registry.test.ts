@@ -154,7 +154,7 @@ describe("settings registry", () => {
 		await writeYaml(box.configPath, { tools: { approvalMode: "always-ask" } });
 		await writeYaml(path.join(box.cwd, ".omp", "config.yml"), { tools: { approvalMode: "yolo" } });
 		const settings = await Settings.loadReadOnly({ cwd: box.cwd, agentDir: box.agentDir });
-		cfgToolsApprovalMode.override(settings, "auto-review");
+		cfgToolsApprovalMode.override(settings, "guard");
 		expect(settings.underlyingValue(cfgToolsApprovalMode)).toBe("yolo");
 		expect(settings.operatorUnderlyingValue(cfgToolsApprovalMode)).toBe("always-ask");
 	});

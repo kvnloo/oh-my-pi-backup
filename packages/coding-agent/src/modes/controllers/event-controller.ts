@@ -485,10 +485,10 @@ export class EventController {
 	#streamingReveal: StreamingRevealController;
 	#toolArgsReveal: ToolArgsRevealController;
 	#prevHideThinking = false;
-	/** The session whose first auto review denial said how to allow a blocked call; its later ones stay quiet. */
-	#autoReviewDenialHintedFor: string | undefined;
+	/** The session whose first guard denial said how to allow a blocked call; its later ones stay quiet. */
+	#guardDenialHintedFor: string | undefined;
 	/** The denial limit's notice is up; it shows again once the reviewer model has judged a call in between. */
-	#autoReviewLimitNoticed = false;
+	#guardLimitNoticed = false;
 	#handlers: AgentSessionEventHandlers;
 	#terminalProgressActive = false;
 	/**
@@ -637,7 +637,7 @@ export class EventController {
 				}
 			},
 			tool_execution_end: e => this.#handleToolExecutionEnd(e),
-			auto_review: async e => this.#handleAutoReview(e),
+			guard_review: async e => this.#handleGuardReview(e),
 			auto_compaction_start: e => this.#handleAutoCompactionStart(e),
 			auto_compaction_end: e => this.#handleAutoCompactionEnd(e),
 			// `/compact` drives its own loader (command-controller); these exist for RPC hosts.
@@ -2961,30 +2961,30 @@ export class EventController {
 		this.#startToolApprovalPreview(event.toolCallId);
 	}
 
-	/** An auto review began or ended: the call's card shows the review, then its verdict. */
-	#handleAutoReview(event: Extract<AgentSessionEvent, { type: "auto_review" }>): void {
+	/** A guard review began or ended: the call's card shows the review, then its verdict. */
+	#handleGuardReview(event: Extract<AgentSessionEvent, { type: "guard_review" }>): void {
 		const card = (this.ctx.pendingTools.get(event.toolCallId) ?? this.#toolTimelineComponents.get(event.toolCallId))
 			?.call;
 		if (event.phase === "start") {
-			card?.setAutoReview("reviewing");
+			card?.setGuardState("reviewing");
 			return;
 		}
 		const { verdict } = event;
 		// An escalated call is the approval prompt's: its card carries no verdict.
-		card?.setAutoReview(verdict.outcome === "ask" ? undefined : verdict);
+		card?.setGuardState(verdict.outcome === "ask" ? undefined : verdict);
 		const sessionId = this.ctx.session.sessionId;
-		if (verdict.outcome === "deny" && this.#autoReviewDenialHintedFor !== sessionId) {
-			this.#autoReviewDenialHintedFor = sessionId;
-			this.ctx.showStatus("Auto review blocked a call. /auto-review denials lets you allow it once.");
+		if (verdict.outcome === "deny" && this.#guardDenialHintedFor !== sessionId) {
+			this.#guardDenialHintedFor = sessionId;
+			this.ctx.showStatus("Guard blocked a call. /guard denials lets you allow it once.");
 		}
 		if (verdict.source === "breaker") {
-			if (!this.#autoReviewLimitNoticed)
+			if (!this.#guardLimitNoticed)
 				this.ctx.showWarning(
-					"Auto review reached its denial limit. It asks you about each call it would otherwise review until you approve one or send a message.",
+					"Guard reached its denial limit. It asks you about each call it would otherwise review until you approve one or send a message.",
 				);
-			this.#autoReviewLimitNoticed = true;
+			this.#guardLimitNoticed = true;
 		} else if (verdict.source === "model") {
-			this.#autoReviewLimitNoticed = false;
+			this.#guardLimitNoticed = false;
 		}
 	}
 

@@ -138,7 +138,7 @@ import {
 import type { LocalProtocolOptions } from "../internal-urls";
 import { SPECIAL_TOOL_NAMES, specialToolApplies } from "../tools/special-tools";
 
-const AUTO_REVIEW_PERMISSION_OPTIONS = PERMISSION_OPTIONS.filter(option => option.kind !== "allow_always");
+const GUARD_PERMISSION_OPTIONS = PERMISSION_OPTIONS.filter(option => option.kind !== "allow_always");
 
 /**
  * Registered tools a mode may activate mid-session that `active` leaves out, for {@link Agent.setStandbyTools}:
@@ -1608,8 +1608,8 @@ export class SessionTools {
 						ctx,
 					);
 					if (acpResolved.policy === "deny") throw denyError(acpResolved, target.name);
-					const autoReview = mode === "auto-review" && target instanceof ExtensionToolWrapper;
-					if (target.name === "bash" && !autoReview && acpResolved.policy === "allow") {
+					const guarded = mode === "guard" && target instanceof ExtensionToolWrapper;
+					if (target.name === "bash" && !guarded && acpResolved.policy === "allow") {
 						return await target.execute(toolCallId, args as never, signal, onUpdate, ctx as never);
 					}
 					// A prompt forced by a critical command or an explicit pattern remains per-call.
@@ -1626,12 +1626,12 @@ export class SessionTools {
 					if (signal?.aborted) {
 						throw new ToolAbortError("Permission request cancelled");
 					}
-					// An older grant cannot skip auto review or an explicit human prompt.
-					const granted = !autoReview && persisted === "allow_always";
+					// An older grant cannot skip a guard review or an explicit human prompt.
+					const granted = !guarded && persisted === "allow_always";
 					// The inner broker reviews the final arguments and asks ACP on handoff.
 					// Implicit yolo has no corresponding inner prompt.
 					if (
-						(autoReview && acpResolved.policy === "allow") ||
+						(guarded && acpResolved.policy === "allow") ||
 						(!granted &&
 							target instanceof ExtensionToolWrapper &&
 							mode === approvalMode &&
@@ -1708,7 +1708,7 @@ export class SessionTools {
 												permissionIntent.paths,
 											),
 										},
-										autoReview ? AUTO_REVIEW_PERMISSION_OPTIONS : PERMISSION_OPTIONS,
+										guarded ? GUARD_PERMISSION_OPTIONS : PERMISSION_OPTIONS,
 										requestSignal,
 									),
 								),
@@ -1725,7 +1725,7 @@ export class SessionTools {
 						);
 						if (outcome.outcome === "cancelled") throw new ToolAbortError("Permission request cancelled");
 						const selectedOption = PERMISSION_OPTIONS_BY_ID.get(outcome.optionId);
-						if (!selectedOption || (autoReview && selectedOption.kind === "allow_always")) {
+						if (!selectedOption || (guarded && selectedOption.kind === "allow_always")) {
 							throw new ToolError(`Tool permission response used unknown option ID: ${outcome.optionId}`);
 						}
 						if (cacheable && selectedOption.kind === "allow_always") {

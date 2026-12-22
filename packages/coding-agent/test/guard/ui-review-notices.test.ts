@@ -1,10 +1,10 @@
 /**
- * What the TUI tells the user as auto reviews end: how to allow a blocked call, once per
+ * What the TUI tells the user as guard reviews end: how to allow a blocked call, once per
  * session, and that the denial limit took over, once each time it does. Driven through the event
- * controller with the session's `auto_review` events.
+ * controller with the session's `guard_review` events.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { AutoReviewVerdict } from "../../src/auto-review/types";
+import type { GuardVerdict } from "../../src/guard/types";
 import { resetSettingsForTest, Settings } from "../../src/config/settings";
 import { EventController } from "../../src/modes/controllers/event-controller";
 import { InputController } from "../../src/modes/controllers/input-controller";
@@ -13,7 +13,7 @@ import { initTheme } from "../../src/ui/theme/service";
 import { attachTerminal, createInteractiveModeContext } from "../helpers/interactive-mode-context";
 import { feed } from "../helpers/tcodingagen17";
 
-const DENY: AutoReviewVerdict = {
+const DENY: GuardVerdict = {
 	outcome: "deny",
 	source: "model",
 	rationale: "Not requested.",
@@ -21,16 +21,16 @@ const DENY: AutoReviewVerdict = {
 	authorization: "unknown",
 	durationMs: 900,
 };
-const ALLOW: AutoReviewVerdict = { outcome: "allow", source: "model", rationale: "Routine action.", durationMs: 300 };
-const CACHED_ALLOW: AutoReviewVerdict = { ...ALLOW, source: "cache", durationMs: 0 };
-const LIMIT: AutoReviewVerdict = {
+const ALLOW: GuardVerdict = { outcome: "allow", source: "model", rationale: "Routine action.", durationMs: 300 };
+const CACHED_ALLOW: GuardVerdict = { ...ALLOW, source: "cache", durationMs: 0 };
+const LIMIT: GuardVerdict = {
 	outcome: "ask",
 	source: "breaker",
-	rationale: "Auto review denial limit reached.",
+	rationale: "Guard denial limit reached.",
 	durationMs: 0,
 };
 
-describe("auto review notices", () => {
+describe("guard notices", () => {
 	beforeEach(async () => {
 		resetSettingsForTest();
 		await Settings.init({ inMemory: true });
@@ -58,9 +58,9 @@ describe("auto review notices", () => {
 			new InputController(ctx).setupKeyHandlers();
 			term.press("alt+shift+a");
 			term.press("alt+shift+a", { kind: "release" });
-			expect(ctx.session.approvalMode).toBe("auto-review");
+			expect(ctx.session.approvalMode).toBe("guard");
 			expect(ctx.composer.text()).toBe("keep my draft");
-			expect(ctx.showStatus).toHaveBeenCalledWith(expect.stringContaining("auto-review"), { key: "approval-mode" });
+			expect(ctx.showStatus).toHaveBeenCalledWith(expect.stringContaining("guard"), { key: "approval-mode" });
 		} finally {
 			term.dispose();
 		}
@@ -77,9 +77,9 @@ describe("auto review notices", () => {
 		});
 		const controller = new EventController(ctx);
 		let calls = 0;
-		const reviewed = (verdict: AutoReviewVerdict) =>
+		const reviewed = (verdict: GuardVerdict) =>
 			feed(controller, {
-				type: "auto_review",
+				type: "guard_review",
 				phase: "end",
 				toolCallId: `call-${calls++}`,
 				toolName: "bash",

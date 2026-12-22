@@ -18,7 +18,7 @@ import * as hindsightSettings from "../hindsight/settings";
 import * as exportTtsrSettings from "../export/ttsr-settings";
 import * as editSettings from "../edit/settings";
 import * as toolsSettings from "../tools/settings";
-import * as autoReviewSettings from "../auto-review/settings";
+import * as guardSettings from "../guard/settings";
 import * as sshSettings from "../ssh/settings";
 import * as lspSettings from "../lsp/settings";
 import * as execSettings from "../exec/settings";
@@ -99,7 +99,7 @@ const DOMAINS: readonly Readonly<Record<string, unknown>>[] = [
 const PLACED_DOMAINS: readonly { domain: Readonly<Record<string, unknown>>; before: AnySetting }[] = [
 	{ domain: liveSettings, before: sessionSettings.cfgProvidersFetch },
 	{ domain: ttsSettings, before: sessionSettings.cfgProvidersFetch },
-	{ domain: autoReviewSettings, before: toolsSettings.cfgToolInterceptorEnabled },
+	{ domain: guardSettings, before: toolsSettings.cfgToolInterceptorEnabled },
 ];
 
 let ordered: readonly AnySetting[] | undefined;

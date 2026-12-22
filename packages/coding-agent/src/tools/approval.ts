@@ -78,7 +78,7 @@ export type { ToolApproval, ToolApprovalDecision, ToolTier } from "@oh-my-pi/pi-
 export type ApprovalPolicy = "allow" | "deny" | "prompt";
 
 /** Every approval mode: the type below and `isApprovalMode` read from one list. */
-const APPROVAL_MODES = ["always-ask", "always-ask-cached", "write", "auto-review", "yolo"] as const;
+const APPROVAL_MODES = ["always-ask", "always-ask-cached", "write", "guard", "yolo"] as const;
 export type ApprovalMode = (typeof APPROVAL_MODES)[number];
 
 /** The slice of `AgentToolContext` that approval resolution actually reads. */
@@ -98,7 +98,7 @@ type ApprovalSubject = Pick<
 > &
 	Partial<FileTouchingTool> & {
 		readonly sourceInfo?: Pick<SourceInfo, "source">;
-		/** Only built-in read-tier calls with a known local destination may skip auto review. */
+		/** Only built-in read-tier calls with a known local destination may skip a guard review. */
 		readonly isLocalRead?: true | ((args: unknown) => boolean);
 		/** All files a write may modify, including containers named through selectors. */
 		writeTargets?(args: unknown): readonly string[] | undefined;
@@ -122,15 +122,12 @@ function asPolicyMap(value: unknown): Record<string, unknown> {
 		: {};
 }
 
-/** A repository may neither opt into auto review nor switch the operator out of it. */
+/** A repository may neither opt into guard mode nor switch the operator out of it. */
 export function approvalModeSettings(settings: Settings): Settings {
 	const source = settings.getProvenance?.(cfgToolsApprovalMode);
 	if (source === "project" || source === "default") {
 		const operator = settings.grantAuthority();
-		if (
-			cfgToolsApprovalMode.get(settings) === "auto-review" ||
-			cfgToolsApprovalMode.get(operator) === "auto-review"
-		) {
+		if (cfgToolsApprovalMode.get(settings) === "guard" || cfgToolsApprovalMode.get(operator) === "guard") {
 			return operator;
 		}
 	}
@@ -142,7 +139,7 @@ export function configuredApprovalMode(settings: Settings): ApprovalMode {
 	return isApprovalMode(value) ? value : "yolo";
 }
 
-/** In auto review project policies can tighten, but never grant, permission. */
+/** In guard mode project policies can tighten, but never grant, permission. */
 function reviewPolicies(settings: Settings, merged: Record<string, unknown>): Record<string, unknown> {
 	const operator = asPolicyMap(cfgToolsApproval.get(settings.grantAuthority()));
 	if (operator === merged) return operator;
@@ -186,7 +183,7 @@ export function resolveApprovalFromContext(context?: ApprovalContextSource | nul
 	const policies = asPolicyMap(cfgToolsApproval.get(settings));
 	return {
 		approvalMode,
-		userPolicies: approvalMode === "auto-review" ? reviewPolicies(settings, policies) : policies,
+		userPolicies: approvalMode === "guard" ? reviewPolicies(settings, policies) : policies,
 	};
 }
 
@@ -272,7 +269,7 @@ const APPROVAL_MODE_MAX_TIER: Record<ApprovalMode, ToolTier> = {
 	"always-ask": "read",
 	"always-ask-cached": "read",
 	write: "write",
-	"auto-review": "read",
+	guard: "read",
 	yolo: "exec",
 };
 
@@ -332,13 +329,13 @@ function resolveCachedModeApproval(
 }
 
 /**
- * Names auto review never writes unreviewed, at any depth below the session directory or the temp
+ * Names guard mode never writes unreviewed, at any depth below the session directory or the temp
  * directory: git's own directory (hooks, config), agent configuration directories, direnv and husky hooks,
  * and the instruction files a session loads as trusted project instructions. A write to one could switch
  * the reviewer off, put words in the user's mouth, or run code on the next routine command. Lower case;
  * compared case-insensitively.
  */
-const AUTO_REVIEW_PROTECTED_NAMES: ReadonlySet<string> = new Set([
+const GUARD_PROTECTED_NAMES: ReadonlySet<string> = new Set([
 	".git",
 	".omp",
 	".pi",
@@ -357,7 +354,7 @@ const AUTO_REVIEW_PROTECTED_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The files a write-tier call writes, keyed like grants, as auto review and its reviewer place them: what the
+ * The files a write-tier call writes, keyed like grants, as guard mode and its reviewer place them: what the
  * tool says it touches when it can name the file behind a URL (`conflict://3` rewrites a real file), else
  * its cache targets. Empty when they are unknown.
  */
@@ -397,14 +394,14 @@ export function isLocalReadPath(raw: unknown): boolean {
 }
 
 /**
- * Mode step for `auto-review`, reached only when no tool or user policy decided. A local read runs; so does a
+ * Mode step for `guard`, reached only when no tool or user policy decided. A local read runs; so does a
  * write whose every target ({@link approvalWrittenTargets}) lies inside the session directory or the
  * OS temp directory, or is a URL of a sandbox-scoped scheme (`local://`), and is no protected path: one
- * that names an entry of {@link AUTO_REVIEW_PROTECTED_NAMES} below that directory, or lies in the agent's
- * own configuration directory. Everything else prompts, sourced `mode`: the prompt the auto review
+ * that names an entry of {@link GUARD_PROTECTED_NAMES} below that directory, or lies in the agent's
+ * own configuration directory. Everything else prompts, sourced `mode`: the prompt the
  * reviewer answers before a human is asked. Without `cwd` nothing counts as inside.
  */
-function resolveAutoReviewApproval(
+function resolveGuardApproval(
 	tool: ApprovalSubject,
 	args: unknown,
 	decision: Omit<ResolvedApproval, "policy">,
@@ -439,7 +436,7 @@ function resolveAutoReviewApproval(
 			} else if (
 				isWithinFolder(agentDir, key) ||
 				instructions?.includes(key) ||
-				below.split(/[\\/]/).some(segment => AUTO_REVIEW_PROTECTED_NAMES.has(segment.toLowerCase()))
+				below.split(/[\\/]/).some(segment => GUARD_PROTECTED_NAMES.has(segment.toLowerCase()))
 			) {
 				inside = false;
 				reason ??= `Protected path (agent configuration, instructions or hooks): ${sanitizeText(shortenPath(key))}`;
@@ -565,7 +562,7 @@ export interface ApprovalRestrictions {
 	restrictedFolders: readonly string[];
 	/**
 	 * Directory the call runs in: a tool that names no path is matched by it (or by its own `cwd`
-	 * argument, resolved against it), relative configured folders resolve against it, and `auto-review`
+	 * argument, resolved against it), relative configured folders resolve against it, and `guard`
 	 * mode approves writes inside it.
 	 */
 	cwd?: string;
@@ -580,7 +577,7 @@ export function approvalRestrictions(
 ): ApprovalRestrictions | undefined {
 	if (!settings) return undefined;
 	const restrictedFolders = cfgToolsRestrictedFolders.get(settings);
-	if (configuredApprovalMode(settings) === "auto-review") {
+	if (configuredApprovalMode(settings) === "guard") {
 		const operator = cfgToolsRestrictedFolders.get(settings.grantAuthority());
 		return {
 			cwd,
@@ -600,8 +597,8 @@ export function approvalRestrictions(
  *  2. User per-tool override, if set and valid.
  *  3. Active mode tier comparison. In `always-ask-cached`, a call whose
  *     `approvalCacheTargets` are all granted in `grants` is allowed instead
- *     (see {@link resolveCachedModeApproval}). In `auto-review`, a write inside the
- *     session directory is allowed too (see {@link resolveAutoReviewApproval}).
+ *     (see {@link resolveCachedModeApproval}). In `guard`, a write inside the
+ *     session directory is allowed too (see {@link resolveGuardApproval}).
  *  4. A call touching a folder in `restrictions` turns any non-deny result into
  *     a per-call prompt sourced `restriction` (see {@link restrictedFolderReason}).
  *
@@ -674,7 +671,7 @@ function resolvePolicy(
 	}
 	if (
 		combinedUserPolicy === "deny" ||
-		(mode === "auto-review" && combinedUserPolicy === "prompt" && decision.policy === "allow")
+		(mode === "guard" && combinedUserPolicy === "prompt" && decision.policy === "allow")
 	) {
 		return {
 			policy: combinedUserPolicy,
@@ -738,8 +735,8 @@ function resolvePolicy(
 		return resolveCachedModeApproval(tool, args, decision, grants);
 	}
 
-	if (mode === "auto-review") {
-		return resolveAutoReviewApproval(tool, args, decision, restrictions);
+	if (mode === "guard") {
+		return resolveGuardApproval(tool, args, decision, restrictions);
 	}
 
 	if (modeApprovesTier(mode, decision.tier)) {

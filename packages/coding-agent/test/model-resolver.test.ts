@@ -426,13 +426,13 @@ describe("role priorities and chains", () => {
 		]);
 	});
 
-	test("auto review follows the judge until the operator chooses a separate reviewer", () => {
+	test("guard follows the judge until the operator chooses a separate reviewer", () => {
 		const judge = rc("local", "judge-model");
 		const reviewer = rc("local", "review-model");
 		const settings = roles({ judge: "local/judge-model" });
-		expect(resolveRoleChain("autoReview", settings, [reviewer, judge])[0]?.model).toBe(judge);
-		settings.setModelRole("autoReview", "local/review-model");
-		expect(resolveRoleChain("autoReview", settings, [reviewer, judge])[0]?.model).toBe(reviewer);
+		expect(resolveRoleChain("guard", settings, [reviewer, judge])[0]?.model).toBe(judge);
+		settings.setModelRole("guard", "local/review-model");
+		expect(resolveRoleChain("guard", settings, [reviewer, judge])[0]?.model).toBe(reviewer);
 	});
 
 	test("memory inherits configured tiny without kind roles inheriting configured default", () => {

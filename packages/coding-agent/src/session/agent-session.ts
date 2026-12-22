@@ -146,14 +146,10 @@ import { writeArchive } from "@oh-my-pi/pi-utils/ar";
 import { flattenRichText, type RichText, type RichTextPart } from "@oh-my-pi/pi-wire";
 import { frameDataBytesBudget, readerIncludesThinking } from "@oh-my-pi/snapcompact";
 import type { AdvisorConfig } from "../advisor/advisor-config-types";
-import type { AutoReviewDelegation } from "../auto-review/context";
-import { AutoReviewController } from "../auto-review/controller";
-import { createAutoReviewModel } from "../auto-review/model";
-import {
-	AUTO_REVIEW_APPROVAL_MESSAGE_TYPE,
-	type AutoReviewApprovalDetails,
-	type AutoReviewStateView,
-} from "../auto-review/types";
+import type { GuardDelegation } from "../guard/context";
+import { GuardController } from "../guard/controller";
+import { createGuardModel } from "../guard/model";
+import { GUARD_APPROVAL_MESSAGE_TYPE, type GuardApprovalDetails, type GuardStateView } from "../guard/types";
 import {
 	expandUnwrappedPastes,
 	type MentionChipHost,
@@ -1332,7 +1328,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	readonly memoryEnabled: boolean;
 	/** `--auto-approve`: forces the approval mode to `yolo` whatever the setting says. */
 	readonly #autoApprove: boolean;
-	readonly #autoReview: AutoReviewController;
+	readonly #guard: GuardController;
 	#costGate: CostGateApi;
 	/** False for a subagent, whose gate belongs to its session tree's root. */
 	readonly #ownsCostGate: boolean;
@@ -3557,7 +3553,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			},
 		});
 		this.#autoApprove = config.autoApprove === true;
-		this.#autoReview = new AutoReviewController({
+		this.#guard = new GuardController({
 			settings: this.settings,
 			sessionId: () => this.sessionManager.getHeader(),
 			approvalMode: () => this.approvalMode,
@@ -3565,11 +3561,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			writes: name => this.getToolByName(name)?.effect === "write",
 			instructionFiles: () => this.#evalToolSession?.contextFiles ?? [],
 			subagent: () => this.#agentKind === "sub",
-			delegation: () => config.autoReviewDelegation,
+			delegation: () => config.guardDelegation,
 			operatorInstructions: () =>
 				this.#agentKind === "main" ? this.systemPromptSources?.operatorInstructions : undefined,
 			redact: text => this.#providerBoundary.obfuscateText(text) ?? text,
-			model: createAutoReviewModel({
+			model: createGuardModel({
 				settings: this.settings,
 				registry: this.#modelRegistry,
 				sessionModel: () => this.model,
@@ -3579,20 +3575,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			}),
 			emit: event => this.#emit(event),
 			tellAgent: (text, details) => {
-				void this.sendCustomMessage<AutoReviewApprovalDetails>(
+				void this.sendCustomMessage<GuardApprovalDetails>(
 					{
-						customType: AUTO_REVIEW_APPROVAL_MESSAGE_TYPE,
+						customType: GUARD_APPROVAL_MESSAGE_TYPE,
 						content: text,
 						display: true,
 						attribution: "agent",
 						details,
 					},
 					{ deliverAs: "steer", triggerTurn: true },
-				).catch(error => logger.warn("auto review approval note was not delivered", { error: String(error) }));
+				).catch(error => logger.warn("guard approval note was not delivered", { error: String(error) }));
 			},
 		});
-		// The badge and `/auto-review status` name the reviewer model: re-read it whenever what picks it changes.
-		const refreshReviewer = () => void this.#autoReview.refreshModelStatus();
+		// The badge and `/guard status` name the reviewer model: re-read it whenever what picks it changes.
+		const refreshReviewer = () => void this.#guard.refreshModelStatus();
 		this.addDisposer(cfgToolsApprovalMode.listen(this.settings, refreshReviewer));
 		this.addDisposer(cfgModelRoles.listen(this.settings, refreshReviewer));
 		this.addDisposer(
@@ -4894,9 +4890,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		return this.#costGate;
 	}
 
-	/** This session's auto review: review activity, recent denials and the reviewer model's availability. */
-	get autoReview(): AutoReviewStateView {
-		return this.#autoReview;
+	/** This session's guard: review activity, recent denials and the reviewer model's availability. */
+	get guard(): GuardStateView {
+		return this.#guard;
 	}
 
 	/** The approval mode tool calls resolve under now: `tools.approvalMode`, or `yolo` under `--auto-approve`. */
@@ -4911,19 +4907,19 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 	/**
 	 * Switch the approval mode for this session only, as `--approval-mode` does: a runtime override that is
-	 * never saved. Subscribers of {@link autoReview} hear the change. A session whose mode is pinned
+	 * never saved. Subscribers of {@link guard} hear the change. A session whose mode is pinned
 	 * ({@link approvalModePinned}) keeps it: nothing changes and the result is `false`.
 	 */
 	setApprovalMode(mode: ApprovalMode): boolean {
 		if (this.#autoApprove) return false;
 		cfgToolsApprovalMode.override(this.settings, mode);
-		this.#autoReview.refreshModelStatus();
+		this.#guard.refreshModelStatus();
 		return true;
 	}
 
-	/** Subagents inherit the user's instructions only when this session runs in `auto-review`. */
-	autoReviewDelegation(): AutoReviewDelegation | undefined {
-		return this.approvalMode === "auto-review" ? this.#autoReview.delegation() : undefined;
+	/** Subagents inherit the user's instructions only when this session runs in `guard`. */
+	guardDelegation(): GuardDelegation | undefined {
+		return this.approvalMode === "guard" ? this.#guard.delegation() : undefined;
 	}
 
 	/** The latest model request the cost gate refused; print and RPC modes report it as the run's stop reason. */
@@ -8694,12 +8690,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			if (previous) this.#tools.clearAcpPermissionDecisions();
 			if (this.#extensionRunner && !this.#extensionRunner.approvalReviewer) {
 				this.#extensionRunner.approvalReviewer = {
-					mode: this.#autoReview.mode,
-					instructionFiles: () => this.#autoReview.instructionFiles(),
-					limitLifted: () => this.#autoReview.limitLifted(),
+					mode: this.#guard.mode,
+					instructionFiles: () => this.#guard.instructionFiles(),
+					limitLifted: () => this.#guard.limitLifted(),
 					prepare: (request, prompt, signal) =>
 						requestPermissionWithSteering(this.#sessionToolsHost, signal, undefined, reviewSignal =>
-							this.#autoReview.prepare(request, prompt, reviewSignal),
+							this.#guard.prepare(request, prompt, reviewSignal),
 						),
 				};
 			}
@@ -19106,7 +19102,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 						isRecord(entry.data) &&
 						entry.data.toolCallId === toolCallId,
 				);
-			const submitted = this.approvalMode === "auto-review" ? takeAskReanswer(reanswer) : undefined;
+			const submitted = this.approvalMode === "guard" ? takeAskReanswer(reanswer) : undefined;
 			let parentId = targetEntry.parentId;
 			if (submitted || previous) {
 				const fields = submitted

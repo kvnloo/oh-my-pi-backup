@@ -358,7 +358,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 				? getApprovalGrants(approvalSettings?.getAgentDir(), this.runner.sessionId)
 				: undefined;
 		const restrictions = approvalRestrictions(approvalSettings, this.runner.cwd);
-		if (approvalMode === "auto-review" && restrictions) {
+		if (approvalMode === "guard" && restrictions) {
 			restrictions.instructionFiles = this.runner.approvalReviewer?.instructionFiles?.();
 		}
 		const secrets = context?.toolSecrets;
@@ -498,7 +498,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 		// A prompt the approval mode raised can be approved for the rest of the session — unless the call
 		// can be remembered by target instead, which keeps the grant to what it touches.
 		const sessionScope =
-			approvalMode !== "auto-review" && !privateApproval && pendingSafetyChecks.length === 0 && !cacheTargets
+			approvalMode !== "guard" && !privateApproval && pendingSafetyChecks.length === 0 && !cacheTargets
 				? sessionApprovalScope(resolved, toolName)
 				: undefined;
 		const sessionApproved = sessionScope !== undefined && this.runner.hasSessionApproval(sessionScope.key);
@@ -609,7 +609,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 								args: observableArgs,
 								cwd: this.runner.cwd,
 								masked: privateApproval,
-								...(approvalMode === "auto-review" &&
+								...(approvalMode === "guard" &&
 									resolved.tier !== "read" &&
 									!privateApproval && {
 										targets: approvalWrittenTargets(this.tool, resolvedArgs).map(
@@ -671,9 +671,9 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 							`A restricted folder (tools.restrictedFolders) asks in every approval mode.`,
 					);
 				}
-				if (approvalMode === "auto-review") {
+				if (approvalMode === "guard") {
 					throw new Error(
-						`Tool "${this.tool.name}" needs a person's approval even in auto-review mode, and no interactive UI is available.\n` +
+						`Tool "${this.tool.name}" needs a person's approval even in guard mode, and no interactive UI is available.\n` +
 							(approvalCheck.reason ? `Reason: ${approvalCheck.reason}\n` : "") +
 							`Do not reach the same outcome another way; stop and ask the user to run it or approve it.`,
 					);

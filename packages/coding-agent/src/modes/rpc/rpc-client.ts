@@ -189,7 +189,7 @@ const sessionEventTypes: Record<WireSessionEvent["type"], true> = {
 	todo_reminder: true,
 	todo_auto_clear: true,
 	todo_updated: true,
-	auto_review: true,
+	guard_review: true,
 	irc_message: true,
 	notice: true,
 	thinking_level_changed: true,

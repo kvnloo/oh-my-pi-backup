@@ -16,10 +16,10 @@ import { providerDisplayName } from "@oh-my-pi/pi-catalog/compat/auth";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import type { TspPickerAction, TspPickerItem, TspSpan, TspText } from "@oh-my-pi/pi-wire";
 import {
-	AUTO_REVIEW_APPROVAL_TREE_LABEL,
+	GUARD_APPROVAL_TREE_LABEL,
 	advisorLabel,
 	advisorTreeDisplay,
-	autoReviewApprovalTreeText,
+	guardApprovalTreeText,
 	collectToolCalls,
 	entrySearchText,
 	formatToolCall,
@@ -32,7 +32,7 @@ import {
 	type TreeToolCall,
 } from "../../../modes/view-model/overlays/tree-entry-labels";
 import { isUserRequestEntry, type TranscriptEntryLike } from "../../../session/transcript/transcript-entry";
-import { AUTO_REVIEW_APPROVAL_MESSAGE_TYPE } from "../../../auto-review/types";
+import { GUARD_APPROVAL_MESSAGE_TYPE } from "../../../guard/types";
 import { sessionConversationTree } from "../../../session/conversation-tree";
 import { type ConversationRow, conversationRows } from "../../../modes/view-model/overlays/conversation-rows";
 import { TREE_FILTER_MODES, type TreeFilterMode } from "../../../modes/view-model/overlays/tree-selector";
@@ -201,10 +201,10 @@ function entryParts(entry: SessionTreeEntry, toolCalls: ReadonlyMap<string, Tree
 					{ t: normalize(text), s: "muted" },
 				];
 			}
-			if (record.customType === AUTO_REVIEW_APPROVAL_MESSAGE_TYPE) {
+			if (record.customType === GUARD_APPROVAL_MESSAGE_TYPE) {
 				return [
-					{ t: AUTO_REVIEW_APPROVAL_TREE_LABEL, s: "customMessageLabel" },
-					{ t: normalize(autoReviewApprovalTreeText(record.details)), s: "muted" },
+					{ t: GUARD_APPROVAL_TREE_LABEL, s: "customMessageLabel" },
+					{ t: normalize(guardApprovalTreeText(record.details)), s: "muted" },
 				];
 			}
 			return [

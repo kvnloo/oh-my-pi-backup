@@ -14,7 +14,7 @@ import { isHiddenUserCompanion } from "../../session/queued-messages";
 import { TAN_FORK_BOUNDARY_CUSTOM_TYPE } from "../../session/session-entries";
 import { SessionManager } from "../../session/session-manager";
 import {
-	autoReviewSubagentSettings,
+	guardSubagentSettings,
 	createSubagentSettings,
 	followMCPTools,
 	type ObservedSubagentRun,
@@ -224,8 +224,8 @@ export class TanCommandController {
 		// session) rather than as a top-level sibling, so it shares the parent's
 		// artifacts in place — no copy needed.
 		const sessionDir = parentFile.slice(0, -6);
-		const autoReviewDelegation = session.autoReviewDelegation();
-		const settings = createSubagentSettings(this.ctx.settings, autoReviewSubagentSettings(autoReviewDelegation));
+		const guardDelegation = session.guardDelegation();
+		const settings = createSubagentSettings(this.ctx.settings, guardSubagentSettings(guardDelegation));
 		const enableLsp = cfgTaskEnableLsp.get(this.ctx.settings) !== false;
 		const agentRegistry = AgentRegistry.global();
 		const label = `/tan ${previewWork(trimmedWork)}`;
@@ -312,7 +312,7 @@ export class TanCommandController {
 								modelRegistry,
 								authStorage: modelRegistry.authStorage,
 								settings,
-								autoReviewDelegation,
+								guardDelegation,
 								hasUI: false,
 								enableMCP: false,
 								mcpTools: mcpFollower?.proxyTools(),

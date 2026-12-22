@@ -4918,7 +4918,7 @@
 			],
 			"description": "The todo list was committed outside the native `todo` tool result path: a `todo` call inside an eval cell or through Cursor todo sync, or `/todo` and `set_todos`. A direct `todo` call reports its list in its tool result."
 		},
-		"AutoReviewVerdict": {
+		"GuardVerdict": {
 			"type": "object",
 			"properties": {
 				"outcome": {
@@ -4976,13 +4976,13 @@
 				"rationale",
 				"durationMs"
 			],
-			"description": "The auto reviewer's verdict on one tool call."
+			"description": "The reviewer's verdict on one tool call."
 		},
-		"AutoReviewEvent": {
+		"GuardReviewEvent": {
 			"type": "object",
 			"properties": {
 				"type": {
-					"const": "auto_review"
+					"const": "guard_review"
 				},
 				"phase": {
 					"enum": [
@@ -4998,7 +4998,7 @@
 					"type": "string"
 				},
 				"verdict": {
-					"$ref": "#/$defs/AutoReviewVerdict",
+					"$ref": "#/$defs/GuardVerdict",
 					"description": "Present on `end`."
 				}
 			},
@@ -5008,7 +5008,7 @@
 				"toolCallId",
 				"toolName"
 			],
-			"description": "Brackets one auto review of a tool call (`tools.approvalMode: auto-review`)."
+			"description": "Brackets one guard review of a tool call (`tools.approvalMode: guard`)."
 		},
 		"IrcMessageEvent": {
 			"type": "object",
@@ -5223,7 +5223,7 @@
 					"$ref": "#/$defs/TodoUpdatedEvent"
 				},
 				{
-					"$ref": "#/$defs/AutoReviewEvent"
+					"$ref": "#/$defs/GuardReviewEvent"
 				},
 				{
 					"$ref": "#/$defs/IrcMessageEvent"

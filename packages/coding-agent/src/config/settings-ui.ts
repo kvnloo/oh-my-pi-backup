@@ -17,7 +17,7 @@ import { cfgAdvisorEnabled } from "../advisor/settings";
 import { cfgContextFilesExtra } from "../session/context-settings";
 import { cfgTaskPerCallModelAllow } from "../task/settings";
 import { cfgToolsRestrictedFolders } from "../tools/settings";
-import { cfgAutoReviewAllow, cfgAutoReviewBlock, cfgAutoReviewEnvironment } from "../auto-review/settings";
+import { cfgGuardAllow, cfgGuardBlock, cfgGuardEnvironment } from "../guard/settings";
 import { cfgAuthUnpausedProviders } from "./model-settings";
 import { cfgSpotlightExperimentEnabled } from "../spotlight/settings";
 import { cfgLspLocalBinaries, cfgLspProjectConfig, cfgLspWorkspaceDiagnostics } from "../lsp/settings";
@@ -48,10 +48,8 @@ const CONDITIONS: Record<string, () => boolean> = {
 	// These editors write the global layer; hide them so a project-supplied list is never promoted to global.
 	contextFilesExtraNotProject: whenSettings(s => cfgContextFilesExtra.provenance(s) !== "project"),
 	restrictedFoldersNotProject: whenSettings(s => cfgToolsRestrictedFolders.provenance(s) !== "project"),
-	autoReviewRulesNotProject: whenSettings(s =>
-		[cfgAutoReviewEnvironment, cfgAutoReviewAllow, cfgAutoReviewBlock].every(
-			rule => rule.provenance(s) !== "project",
-		),
+	guardRulesNotProject: whenSettings(s =>
+		[cfgGuardEnvironment, cfgGuardAllow, cfgGuardBlock].every(rule => rule.provenance(s) !== "project"),
 	),
 	perCallModelAllowNotProject: whenSettings(s => cfgTaskPerCallModelAllow.provenance(s) !== "project"),
 	unpausedProvidersNotProject: whenSettings(s => cfgAuthUnpausedProviders.provenance(s) !== "project"),

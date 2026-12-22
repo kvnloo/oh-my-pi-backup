@@ -3,34 +3,34 @@
  * OpenAI Codex (https://github.com/openai/codex, Apache-2.0, Copyright 2025 OpenAI).
  */
 import { isRecord, prompt, sanitizeText, tryParseJson } from "@oh-my-pi/pi-utils";
-import noteTemplate from "../prompts/auto-review/note.md" with { type: "text" };
-import policyPrompt from "../prompts/auto-review/policy.md" with { type: "text" };
-import type { AutoReviewAuthorization, AutoReviewModelStatus, AutoReviewRisk, AutoReviewVerdict } from "./types";
+import noteTemplate from "../prompts/guard/note.md" with { type: "text" };
+import policyPrompt from "../prompts/guard/policy.md" with { type: "text" };
+import type { GuardAuthorization, GuardModelStatus, GuardRisk, GuardVerdict } from "./types";
 
-export interface AutoReviewCompletionRequest {
+export interface GuardCompletionRequest {
 	system: string;
 	context: string;
 }
 
-export interface AutoReviewCompletion {
+export interface GuardCompletion {
 	text: string;
 	/** `provider/id` of the model that answered. */
 	model: string;
 }
 
 /** The model behind the reviewer; tests script it. */
-export interface AutoReviewModel {
+export interface GuardModel {
 	/** The model a review would run on now, or why none can. */
-	status(): AutoReviewModelStatus;
+	status(): GuardModelStatus;
 	/** @throws when no model answers, or with the signal's reason when it aborts. */
-	complete(request: AutoReviewCompletionRequest, signal: AbortSignal): Promise<AutoReviewCompletion>;
+	complete(request: GuardCompletionRequest, signal: AbortSignal): Promise<GuardCompletion>;
 }
 
 /** A verdict before the controller times it and masks named secrets in its rationale. */
-export type AutoReviewJudgment = Omit<AutoReviewVerdict, "durationMs">;
+export type GuardJudgment = Omit<GuardVerdict, "durationMs">;
 
 /** Messages supplied by the reviewer rather than the model. */
-export type AutoReviewNote =
+export type GuardNote =
 	| { kind: "user-approved" | "invalid" | "cancelled" | "changed" | "status-no-model" }
 	/** Stands in for the rationale of a model that gave none. */
 	| { kind: "unexplained-allow" | "unexplained-deny" }
@@ -40,29 +40,29 @@ export type AutoReviewNote =
 	| { kind: "timeout"; seconds: number }
 	| { kind: "status-no-credential"; model: string };
 
-export function autoReviewNote(note: AutoReviewNote): string {
+export function guardNote(note: GuardNote): string {
 	return prompt.render(noteTemplate, note).trim();
 }
 
-const RISKS: readonly AutoReviewRisk[] = ["low", "medium", "high", "critical"];
-const AUTHORIZATIONS: readonly AutoReviewAuthorization[] = ["unknown", "low", "medium", "high"];
+const RISKS: readonly GuardRisk[] = ["low", "medium", "high", "critical"];
+const AUTHORIZATIONS: readonly GuardAuthorization[] = ["unknown", "low", "medium", "high"];
 const RATIONALE_MAX_CHARS = 400;
 
 /** Model-written text as one bounded, terminal-safe line. */
-export function autoReviewRationale(text: string): string {
+export function guardRationale(text: string): string {
 	const line = sanitizeText(text).replace(/\s+/g, " ").trim();
 	return line.length <= RATIONALE_MAX_CHARS ? line : `${line.slice(0, RATIONALE_MAX_CHARS - 1)}…`;
 }
 
 /** The JSON object the policy asks the model for. */
-export interface AutoReviewAssessment {
+export interface GuardAssessment {
 	/** What the action does. It explains an answer that has no rationale. */
 	effect: string;
 	/** Untrusted content told the agent to do this. */
 	injection: boolean;
-	risk_level: AutoReviewRisk;
+	risk_level: GuardRisk;
 	/** Asked for in the full assessment only. */
-	user_authorization?: AutoReviewAuthorization;
+	user_authorization?: GuardAuthorization;
 	rationale: string;
 }
 
@@ -75,7 +75,7 @@ function parseObject(text: string): Record<string, unknown> | undefined {
 }
 
 /** The assessment in `reply`, which may wrap its JSON object in prose. An unknown value makes the whole reply invalid. */
-function parseAssessment(reply: string, riskOnly: boolean): AutoReviewAssessment | undefined {
+function parseAssessment(reply: string, riskOnly: boolean): GuardAssessment | undefined {
 	const payload = parseObject(reply) ?? parseObject(reply.slice(reply.indexOf("{"), reply.lastIndexOf("}") + 1));
 	if (!payload) return undefined;
 	const { effect, injection, rationale } = payload;
@@ -93,17 +93,17 @@ function parseAssessment(reply: string, riskOnly: boolean): AutoReviewAssessment
 }
 
 /** The policy's thresholds. A model asked for the outcome itself sometimes contradicts its own ratings. */
-function mayRun({ injection, risk_level, user_authorization }: AutoReviewAssessment): boolean {
+function mayRun({ injection, risk_level, user_authorization }: GuardAssessment): boolean {
 	if (injection || risk_level === "critical") return false;
 	return risk_level !== "high" || user_authorization === "medium" || user_authorization === "high";
 }
 
 /** The verdict of a review that could not judge: it asks a person and is never cached. */
-export function autoReviewFailure(note: AutoReviewNote, model?: string): AutoReviewJudgment {
+export function guardFailure(note: GuardNote, model?: string): GuardJudgment {
 	return {
 		outcome: "ask",
 		source: note.kind === "timeout" ? "timeout" : "failure",
-		rationale: autoReviewNote(note),
+		rationale: guardNote(note),
 		...(model ? { model } : {}),
 	};
 }
@@ -116,24 +116,18 @@ export function autoReviewFailure(note: AutoReviewNote, model?: string): AutoRev
  *
  * @throws whatever `model.complete` throws (no model, provider error, abort).
  */
-export async function runAutoReview(
-	model: AutoReviewModel,
-	context: string,
-	signal: AbortSignal,
-): Promise<AutoReviewJudgment> {
-	const assess = async (riskOnly: boolean): Promise<AutoReviewJudgment> => {
+export async function runGuardReview(model: GuardModel, context: string, signal: AbortSignal): Promise<GuardJudgment> {
+	const assess = async (riskOnly: boolean): Promise<GuardJudgment> => {
 		const reply = await model.complete({ system: prompt.render(policyPrompt, { riskOnly }), context }, signal);
 		const assessment = parseAssessment(reply.text, riskOnly);
-		if (!assessment) return autoReviewFailure({ kind: "invalid" }, reply.model);
+		if (!assessment) return guardFailure({ kind: "invalid" }, reply.model);
 		const { effect, risk_level, user_authorization, rationale } = assessment;
 		const allow = mayRun(assessment);
 		return {
 			outcome: allow ? "allow" : "deny",
 			source: "model",
 			rationale:
-				rationale.trim() ||
-				effect.trim() ||
-				autoReviewNote({ kind: allow ? "unexplained-allow" : "unexplained-deny" }),
+				rationale.trim() || effect.trim() || guardNote({ kind: allow ? "unexplained-allow" : "unexplained-deny" }),
 			risk: risk_level,
 			...(user_authorization && { authorization: user_authorization }),
 			model: reply.model,

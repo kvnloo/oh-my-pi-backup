@@ -187,7 +187,7 @@ async function restoreInterruptedChild(
 		defaultThinkingLevel: Effort.Medium,
 	});
 	const session = {
-		autoReviewDelegation: () => undefined,
+		guardDelegation: () => undefined,
 		sessionManager: active,
 		asyncJobManager: workspace.manager,
 		settings,

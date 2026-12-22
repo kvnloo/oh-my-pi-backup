@@ -1,6 +1,6 @@
 /**
  * The approval prompt in the terminal: a box titled with the call (and its
- * countdown), an escalated call's auto review reason (wrapped, three rows until
+ * countdown), an escalated call's guard review reason (wrapped, three rows until
  * expanded), up to eight detail rows (accented, segments tinted, a
  * scrollbar when they overflow), the choices (`❯` and the choice's tone on
  * the selected one), a rule, and the dim key hints.

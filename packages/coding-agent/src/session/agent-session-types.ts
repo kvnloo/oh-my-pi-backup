@@ -23,7 +23,7 @@ import type {
 import type { postmortem } from "@oh-my-pi/pi-utils";
 import type { AdvisorConfig } from "../advisor/advisor-config-types";
 import type { AsyncJob, AsyncJobDeliveryState, AsyncJobManager, AsyncJobManagerApi } from "../async";
-import type { AutoReviewDelegation } from "../auto-review/context";
+import type { GuardDelegation } from "../guard/context";
 import type { EffectiveExtensionRoots } from "../capability/types";
 import type { AgentDefinition } from "../task/types";
 import type { AgentRegistryApi } from "../registry/agent-registry";
@@ -241,7 +241,7 @@ export interface AgentSessionConfig {
 	/** Whether the caller explicitly requested yolo/auto-approve behavior for this session. */
 	autoApprove?: boolean;
 	/** The root user's instructions for a subagent's reviewer. The assignment cannot authorize actions. */
-	autoReviewDelegation?: AutoReviewDelegation;
+	guardDelegation?: GuardDelegation;
 	/** User-authorized model agents inherited from the parent session for nested delegation. */
 	inheritedSessionAgents?: readonly AgentDefinition[];
 	/** Models to cycle through with Ctrl+P (from --models flag). */

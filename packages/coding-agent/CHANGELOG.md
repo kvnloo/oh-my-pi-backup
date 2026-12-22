@@ -4,7 +4,7 @@
 
 ### Added
 
-- Added [auto review](../../docs/approval-mode.md#auto-review-auto-review), an approval mode in which a model checks risky tool calls and stops only serious harm you have not accepted. Any everyday chat model can be the reviewer. Use `/permissions` to switch modes for the session and `/auto-review` to inspect reviews or allow a blocked call once ([#23798](https://github.com/can1357/oh-my-pi/pull/23798) by [@MilesCranmerBot](https://github.com/MilesCranmerBot)).
+- Added [guard mode](../../docs/approval-mode.md#guard-mode), an approval mode in which a model checks risky tool calls and stops only serious harm you have not accepted. Any everyday chat model can be the reviewer. Use `/permissions` to switch modes for the session and `/guard` to inspect reviews or allow a blocked call once ([#23798](https://github.com/can1357/oh-my-pi/pull/23798) by [@MilesCranmerBot](https://github.com/MilesCranmerBot)).
 - Sessions can provide a reviewer for tool prompts raised by the approval mode. Extensions can see which rule raised the prompt and whether the reviewer answered it ([#23647](https://github.com/can1357/oh-my-pi/pull/23647) by [@MilesCranmerBot](https://github.com/MilesCranmerBot)).
 - With Steering Target set to `aside`, `Tab` on an empty prompt minimizes the open aside above it; a shown prediction still takes `Tab` first
 - The Fireworks Tier setting now also applies to Fireworks Nexus models that have a Priority lane ([#23851](https://github.com/can1357/oh-my-pi/pull/23851) by [@eggpeat](https://github.com/eggpeat)).

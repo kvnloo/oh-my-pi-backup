@@ -6,7 +6,7 @@
  * metadata. Styling belongs to the screen that draws the rows.
  */
 import { isRecord, sanitizeText } from "@oh-my-pi/pi-utils";
-import { AUTO_REVIEW_APPROVAL_MESSAGE_TYPE } from "../../../auto-review/types";
+import { GUARD_APPROVAL_MESSAGE_TYPE } from "../../../guard/types";
 import { formatIdleCompactionLabel } from "../../../session/compaction/labels";
 import { compactionEntryLabel, shakeDeltaMarker } from "../../../session/compaction/transcript-label";
 import { shortenPath, toPathList } from "../../../utils/render-utils";
@@ -111,10 +111,10 @@ export function advisorLabel(qualifier: string): string {
 	return qualifier ? `advisor (${qualifier}): ` : "advisor: ";
 }
 
-export const AUTO_REVIEW_APPROVAL_TREE_LABEL = "auto review: ";
+export const GUARD_APPROVAL_TREE_LABEL = "guard: ";
 
 /** Only the user-facing summary belongs in the tree and its search index. */
-export function autoReviewApprovalTreeText(details: unknown): string {
+export function guardApprovalTreeText(details: unknown): string {
 	const summary = isRecord(details) && typeof details.summary === "string" ? sanitizeTreeField(details.summary) : "";
 	return summary ? `allowed once: ${summary}` : "allowed once";
 }
@@ -261,8 +261,8 @@ export function entrySearchText(entry: { readonly type: string }, label: string 
 				const { qualifier, text } = advisorTreeDisplay(record.details);
 				if (qualifier) parts.push(qualifier);
 				if (text) parts.push(text);
-			} else if (record.customType === AUTO_REVIEW_APPROVAL_MESSAGE_TYPE) {
-				parts.push(AUTO_REVIEW_APPROVAL_TREE_LABEL, autoReviewApprovalTreeText(record.details));
+			} else if (record.customType === GUARD_APPROVAL_MESSAGE_TYPE) {
+				parts.push(GUARD_APPROVAL_TREE_LABEL, guardApprovalTreeText(record.details));
 			} else {
 				const content = stripSystemWrapperTags(joinTextContent(record.content)).slice(0, SEARCH_TEXT_LIMIT);
 				if (content) parts.push(content);

@@ -295,13 +295,13 @@ function loopCondition(condition: NonNullable<NonNullable<StatusFacts["loop"]>["
 	return `${label}: ${command.length > room ? `${command.slice(0, Math.max(0, room - 1))}…` : command}`;
 }
 
-/** The approval mode's `Auto review` badge: the reviews in flight, or (warning) that no reviewer model can run. */
-function autoSeg(input: SegInput, auto: NonNullable<StatusFacts["autoReview"]>): SegView {
-	const unavailable = auto.unavailable !== undefined;
-	const detail = unavailable ? " no reviewer" : auto.pending > 0 ? ` reviewing ${auto.pending}` : "";
+/** The approval mode's `Guard` badge: the reviews in flight, or (warning) that no reviewer model can run. */
+function guardSeg(input: SegInput, guard: NonNullable<StatusFacts["guard"]>): SegView {
+	const unavailable = guard.unavailable !== undefined;
+	const detail = unavailable ? " no reviewer" : guard.pending > 0 ? ` reviewing ${guard.pending}` : "";
 	const detailColor = unavailable ? "warning" : "dim";
-	const spans = [span("Auto review", unavailable ? "warning" : nativeAccent(input, "accent"))];
-	const pieces: LookPiece[] = [{ t: "Auto review", s: unavailable ? "warning" : lookAccent(input, "accent") }];
+	const spans = [span("Guard", unavailable ? "warning" : nativeAccent(input, "accent"))];
+	const pieces: LookPiece[] = [{ t: "Guard", s: unavailable ? "warning" : lookAccent(input, "accent") }];
 	if (unavailable) pieces.unshift({ icon: "warning", s: "warning" });
 	if (detail) {
 		spans.push(span(detail, detailColor));
@@ -310,23 +310,23 @@ function autoSeg(input: SegInput, auto: NonNullable<StatusFacts["autoReview"]>):
 	return {
 		...view(input, spans, pieces, unavailable ? "warning" : undefined, unavailable ? "warning" : undefined),
 		title: unavailable
-			? `Auto review has no reviewer model: ${sanitizeStatusText(auto.unavailable)}`
-			: "Auto review: an AI reviewer approves or blocks risky actions",
+			? `Guard has no reviewer model: ${sanitizeStatusText(guard.unavailable)}`
+			: "Guard: a second model approves or blocks risky actions",
 	};
 }
 
-/** The work mode (plan, goal, loop, …) and the `Auto review` approval badge, side by side when both show. */
+/** The work mode (plan, goal, loop, …) and the `Guard` approval badge, side by side when both show. */
 function modeSeg(input: SegInput): SegView | null {
 	const mode = workModeSeg(input);
-	const auto = input.facts.autoReview ? autoSeg(input, input.facts.autoReview) : null;
-	if (!mode || !auto) return mode ?? auto;
+	const guard = input.facts.guard ? guardSeg(input, input.facts.guard) : null;
+	if (!mode || !guard) return mode ?? guard;
 	const dot = glyph(input, "sep.dot");
 	return {
 		...mode,
-		spans: [...mode.spans, span(dot, "dim"), ...auto.spans],
-		look: { ...mode.look, pieces: [...mode.look.pieces, { t: dot, s: "dim" }, ...auto.look.pieces] },
-		...(auto.tone ? { tone: auto.tone } : {}),
-		title: auto.title,
+		spans: [...mode.spans, span(dot, "dim"), ...guard.spans],
+		look: { ...mode.look, pieces: [...mode.look.pieces, { t: dot, s: "dim" }, ...guard.look.pieces] },
+		...(guard.tone ? { tone: guard.tone } : {}),
+		title: guard.title,
 	};
 }
 

@@ -11,7 +11,7 @@ import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
 import { mcpCommandName } from "@oh-my-pi/pi-coding-agent/mcp/namespaces";
 import { mcpToolNameParts } from "@oh-my-pi/pi-coding-agent/mcp/tool-names";
 import type { MCPStdioServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import type { AutoReviewTranscriptEntry } from "@oh-my-pi/pi-coding-agent/auto-review/context";
+import type { GuardTranscriptEntry } from "@oh-my-pi/pi-coding-agent/guard/context";
 import { type CreateAgentSessionOptions, createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
@@ -26,7 +26,7 @@ import {
 	SERVER_INSTRUCTIONS,
 	TOOL_RESULT,
 } from "./fixtures/instructions-mcp";
-import { answer, transcript } from "./auto-review/harness";
+import { answer, transcript } from "./guard/harness";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { bareSessionOptions } from "./helpers/sdk-bare-session";
 
@@ -62,7 +62,7 @@ const server = (...args: string[]): MCPStdioServerConfig => ({
 	command: process.execPath,
 	args: [FIXTURE_PATH, ...args],
 });
-const sessionInstructions = (text: string): AutoReviewTranscriptEntry => ({
+const sessionInstructions = (text: string): GuardTranscriptEntry => ({
 	author: "developer",
 	label: "session instructions",
 	text,
@@ -147,7 +147,7 @@ describe("createAgentSession MCP server instructions (deferred UI)", () => {
 		const settings = Settings.isolated({
 			"mcp.startupTimeoutMs": 0,
 			"models.offline": true,
-			"tools.approvalMode": "auto-review",
+			"tools.approvalMode": "guard",
 		});
 		authStorage.keys.setRuntime("openai", "operator-review-test");
 		using completion = spyOn(ai, "completeSimple").mockImplementation(async () => createAssistantMessage(answer()));
@@ -227,10 +227,10 @@ describe("createAgentSession MCP server instructions (deferred UI)", () => {
 		const settings = Settings.isolated({ "models.offline": true, "tools.approvalMode": "write" });
 		await withSession({ settings, autoApprove, enableMCP: false }, async session => {
 			expect(session.approvalModePinned).toBe(autoApprove);
-			expect(session.setApprovalMode("auto-review")).toBe(!autoApprove);
-			expect(session.approvalMode).toBe(autoApprove ? "yolo" : "auto-review");
-			expect(session.autoReviewDelegation() !== undefined).toBe(!autoApprove);
-			expect(session.autoReview.modelStatus !== undefined).toBe(!autoApprove);
+			expect(session.setApprovalMode("guard")).toBe(!autoApprove);
+			expect(session.approvalMode).toBe(autoApprove ? "yolo" : "guard");
+			expect(session.guardDelegation() !== undefined).toBe(!autoApprove);
+			expect(session.guard.modelStatus !== undefined).toBe(!autoApprove);
 		});
 	});
 
@@ -243,7 +243,7 @@ describe("createAgentSession MCP server instructions (deferred UI)", () => {
 			});
 			const phases: string[] = [];
 			const unsubscribe = session.subscribe(event => {
-				if (event.type === "auto_review") phases.push(event.phase);
+				if (event.type === "guard_review") phases.push(event.phase);
 			});
 			try {
 				expect(await review("printf verify")).toContain(content);
@@ -262,14 +262,14 @@ describe("createAgentSession MCP server instructions (deferred UI)", () => {
 				const evidence = await review("printf operator");
 				expect(transcript(evidence)[0]).toMatchObject(sessionInstructions(USER_APPEND_MARKER));
 				expect(evidence).not.toContain(SERVER_INSTRUCTIONS);
-				const inherited = session.autoReviewDelegation();
+				const inherited = session.guardDelegation();
 				expect(inherited?.entries).toEqual([sessionInstructions(USER_APPEND_MARKER)]);
 				return inherited;
 			},
 		);
 		const assignment = "CHILD_APPEND_SENTINEL: use the inherited workspace.";
 		await withReviewSession(
-			{ enableMCP: false, taskDepth: 1, appendSystemPrompt: assignment, autoReviewDelegation: delegation },
+			{ enableMCP: false, taskDepth: 1, appendSystemPrompt: assignment, guardDelegation: delegation },
 			async (session, review) => {
 				expect(promptOf(session)).toContain(assignment);
 				const evidence = await review("printf child");
@@ -287,12 +287,12 @@ describe("createAgentSession MCP server instructions (deferred UI)", () => {
 			const updated = "OPERATOR_RELOAD_SENTINEL: use Node APIs.";
 			await Bun.write(file, updated);
 			await session.proposeHeadRefresh(() => false);
-			expect(session.autoReviewDelegation()?.entries).toContainEqual(sessionInstructions(USER_APPEND_MARKER));
+			expect(session.guardDelegation()?.entries).toContainEqual(sessionInstructions(USER_APPEND_MARKER));
 			await session.foldHead();
 			const evidence = await review("printf after");
 			expect(evidence).toContain(updated);
 			expect(evidence).not.toContain(USER_APPEND_MARKER);
-			expect(session.autoReviewDelegation()?.entries).toContainEqual(sessionInstructions(updated));
+			expect(session.guardDelegation()?.entries).toContainEqual(sessionInstructions(updated));
 		});
 	}, 20_000);
 
@@ -306,7 +306,7 @@ describe("createAgentSession MCP server instructions (deferred UI)", () => {
 				expect(promptOf(session)).toContain(discovered);
 				const evidence = await review("printf project");
 				expect(evidence).not.toContain(discovered);
-				expect(session.autoReviewDelegation()?.entries).not.toContainEqual(
+				expect(session.guardDelegation()?.entries).not.toContainEqual(
 					expect.objectContaining({ author: "developer" }),
 				);
 			});

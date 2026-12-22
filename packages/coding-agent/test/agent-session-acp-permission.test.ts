@@ -8,7 +8,7 @@ import { Agent, type AgentTool, type AgentToolContext } from "@oh-my-pi/pi-agent
 import { createMockModel, type MockHandler, type MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
 import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import * as autoReviewModel from "@oh-my-pi/pi-coding-agent/auto-review/model";
+import * as guardModel from "@oh-my-pi/pi-coding-agent/guard/model";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { CursorExecHandlers } from "@oh-my-pi/pi-coding-agent/cursor";
@@ -51,7 +51,7 @@ import {
 	type ToolCommandState,
 } from "@oh-my-pi/pi-coding-agent/tools/tool-commands";
 import { TempDir, withTimeout } from "@oh-my-pi/pi-utils";
-import { answer, denial, scriptedModel, submitForm } from "./auto-review/harness";
+import { answer, denial, scriptedModel, submitForm } from "./guard/harness";
 import { fixedAdvisorTools } from "./helpers/agent-session-setup";
 
 let tempDir: TempDir;
@@ -1464,7 +1464,7 @@ it("keeps an ACP rejection made before the reviewer registered", async () => {
 	expect(tool.executeCalls).toBe(0);
 });
 
-it.each(["always-ask", "auto-review"] as const)(
+it.each(["always-ask", "guard"] as const)(
 	"keeps the client gate for an unwrapped ACP tool with a %s reviewer",
 	async mode => {
 		const bridge = makeBridge(selected("reject_once"));
@@ -1803,11 +1803,11 @@ it.each(["bash", "write"])("expires a remembered %s approval when the same file 
 	expect(bridge.requests).toHaveLength(2);
 });
 
-it("starts fresh auto reviews on /new, resume and reload, and accepts a new one-shot answer", async () => {
+it("starts fresh guard reviews on /new, resume and reload, and accepts a new one-shot answer", async () => {
 	const model = scriptedModel(denial("Outside scope."));
-	const factory = spyOn(autoReviewModel, "createAutoReviewModel").mockReturnValue(model);
+	const factory = spyOn(guardModel, "createGuardModel").mockReturnValue(model);
 	cleanups.push(() => factory.mockRestore());
-	const config = { "tools.approvalMode": "auto-review" };
+	const config = { "tools.approvalMode": "guard" };
 	const manager = SessionManager.create(tempDir.path(), tempDir.join("review-sessions"));
 	const { runner, settings } = await makeRunner(config, manager);
 	const tool = makeFakeTool("bash");
@@ -1819,15 +1819,11 @@ it("starts fresh auto reviews on /new, resume and reload, and accepts a new one-
 		bridge,
 	});
 	const call = () => run("bash", { command: "make deploy" }, { ctx: testToolContext(settings) });
-	const approve = () => active.autoReview.approveDenial(active.autoReview.recentDenials[0]!.id);
+	const approve = () => active.guard.approveDenial(active.guard.recentDenials[0]!.id);
 	const original = active.sessionFile!;
 	await expect(call()).rejects.toThrow("Outside scope.");
 	expect(approve()).toBe(true);
-	const extension = registerReviewer(
-		runner,
-		{ decision: "allow", via: "model", reason: "Old session." },
-		"auto-review",
-	);
+	const extension = registerReviewer(runner, { decision: "allow", via: "model", reason: "Old session." }, "guard");
 
 	expect(await active.newSession()).toBe(true);
 	const html = '<form><label>Which environment?<input name="target"></label></form>';
@@ -1861,7 +1857,7 @@ it.each([
 	{ mode: "immediate", user: true, runs: false },
 	{ mode: "wait", user: true, runs: true },
 	{ mode: "immediate", user: false, runs: true },
-] as const)("handles steering during local auto review ($mode, user: $user)", async ({ mode, user, runs }) => {
+] as const)("handles steering during a local guard review ($mode, user: $user)", async ({ mode, user, runs }) => {
 	const reviewing = Promise.withResolvers<AbortSignal>();
 	const release = Promise.withResolvers<void>();
 	cleanups.push(release.resolve);
@@ -1870,9 +1866,9 @@ it.each([
 		await release.promise;
 		return answer();
 	});
-	const factory = spyOn(autoReviewModel, "createAutoReviewModel").mockReturnValue(model);
+	const factory = spyOn(guardModel, "createGuardModel").mockReturnValue(model);
 	cleanups.push(() => factory.mockRestore());
-	const config = { "tools.approvalMode": "auto-review" };
+	const config = { "tools.approvalMode": "guard" };
 	const { runner, manager, settings } = await makeRunner(config);
 	const tool = Object.assign(makeFakeTool("probe"), { approval: "exec" as const });
 	const wrapped = new ExtensionToolWrapper(tool, runner);
@@ -1887,7 +1883,7 @@ it.each([
 	const prompt = active.prompt("Start the task");
 	await held.started;
 	const call = wrapped.execute("probe-1", { command: "bun test" }, undefined, undefined, testToolContext(settings));
-	const signal = await withTimeout(reviewing.promise, 3000, "auto review did not start");
+	const signal = await withTimeout(reviewing.promise, 3000, "guard review did not start");
 	if (user) await userSteer("stop the task")();
 	else agentSteer("agent aside");
 	expect(signal.aborted).toBe(!runs);

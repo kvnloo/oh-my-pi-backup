@@ -38,7 +38,7 @@ import { imageContent, textContent } from "../../../session/transcript/transcrip
 import { resolveEditToolMode } from "../../../utils/edit-mode";
 import { fileChangeCalls } from "../../../session/transcript/file-change-calls";
 import { jobFrameResult, type JobResultData, jobResultOf } from "../../../session/transcript/tool-execution";
-import { type AutoReviewResult, autoReviewVerdictOf } from "../../transcript/auto-review";
+import { type GuardResult, guardVerdictOf } from "../../transcript/guard";
 import { fileChangeToolCall, ToolCall, type ToolCallOptions, type ToolCallResult } from "../../transcript/tool-block";
 import type { LineValue } from "./common";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
@@ -49,7 +49,7 @@ export type ViewerAgentStatus = "running" | "idle" | "parked" | "aborted";
 type ViewerEntry =
 	| Extract<AgentTranscriptEntry, { type: "message" | "compaction" }>
 	| { readonly type: "jobResult"; readonly at: number; readonly data: JobResultData }
-	| { readonly type: "autoReviewVerdict"; readonly toolCallId: string; readonly verdict: AutoReviewResult };
+	| { readonly type: "guardVerdict"; readonly toolCallId: string; readonly verdict: GuardResult };
 
 /** The registry entry the viewer reads. */
 export interface ViewerAgentRef {
@@ -536,8 +536,8 @@ export class AgentTranscriptViewerModel {
 			else {
 				const data = jobResultOf(entry);
 				if (data) messages.push({ type: "jobResult", at: Date.parse(entry.timestamp), data });
-				const reviewed = autoReviewVerdictOf(entry);
-				if (reviewed) messages.push({ type: "autoReviewVerdict", ...reviewed });
+				const reviewed = guardVerdictOf(entry);
+				if (reviewed) messages.push({ type: "guardVerdict", ...reviewed });
 			}
 		}
 		return messages;
@@ -562,8 +562,8 @@ export class AgentTranscriptViewerModel {
 	#append(entries: readonly ViewerEntry[]): void {
 		const added: ViewerBlock[] = [];
 		for (const entry of entries) {
-			if (entry.type === "autoReviewVerdict") {
-				this.#tools.get(entry.toolCallId)?.setAutoReview(entry.verdict);
+			if (entry.type === "guardVerdict") {
+				this.#tools.get(entry.toolCallId)?.setGuardState(entry.verdict);
 				continue;
 			}
 			if (entry.type === "jobResult") {

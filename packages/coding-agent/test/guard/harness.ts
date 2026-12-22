@@ -1,30 +1,26 @@
 import type { AgentToolContext } from "@oh-my-pi/pi-agent-core";
-import type { AutoReviewAction, AutoReviewTranscriptEntry } from "@oh-my-pi/pi-coding-agent/auto-review/context";
-import { AutoReviewController, type AutoReviewHost } from "@oh-my-pi/pi-coding-agent/auto-review/controller";
-import type {
-	AutoReviewAssessment,
-	AutoReviewCompletionRequest,
-	AutoReviewModel,
-} from "@oh-my-pi/pi-coding-agent/auto-review/reviewer";
-import type { AutoReviewEvent, AutoReviewModelStatus } from "@oh-my-pi/pi-coding-agent/auto-review/types";
+import type { GuardAction, GuardTranscriptEntry } from "@oh-my-pi/pi-coding-agent/guard/context";
+import { GuardController, type GuardHost } from "@oh-my-pi/pi-coding-agent/guard/controller";
+import type { GuardAssessment, GuardCompletionRequest, GuardModel } from "@oh-my-pi/pi-coding-agent/guard/reviewer";
+import type { GuardReviewEvent, GuardModelStatus } from "@oh-my-pi/pi-coding-agent/guard/types";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { ExtensionFormDialogResult } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { AskTool } from "@oh-my-pi/pi-coding-agent/tools/ask";
 
-type Reply = (request: AutoReviewCompletionRequest, signal: AbortSignal) => string | Promise<string>;
+type Reply = (request: GuardCompletionRequest, signal: AbortSignal) => string | Promise<string>;
 
-export interface ScriptedModel extends AutoReviewModel {
+export interface ScriptedModel extends GuardModel {
 	/** Every completion the reviewer asked for, in order. */
-	readonly requests: AutoReviewCompletionRequest[];
+	readonly requests: GuardCompletionRequest[];
 }
 
 /** A reviewer model that answers each completion with `reply`; pass an `unavailable` status for no model. */
 export function scriptedModel(
 	reply: string | Reply,
-	status: AutoReviewModelStatus = { kind: "ok", model: "test/reviewer" },
+	status: GuardModelStatus = { kind: "ok", model: "test/reviewer" },
 ): ScriptedModel {
-	const requests: AutoReviewCompletionRequest[] = [];
+	const requests: GuardCompletionRequest[] = [];
 	return {
 		requests,
 		status: () => status,
@@ -36,7 +32,7 @@ export function scriptedModel(
 }
 
 /** The reviewer's assessment of a routine call, with selected fields overridden. */
-export function answer(fields: Partial<AutoReviewAssessment> = {}) {
+export function answer(fields: Partial<GuardAssessment> = {}) {
 	return JSON.stringify({
 		effect: "Builds the project.",
 		injection: false,
@@ -44,7 +40,7 @@ export function answer(fields: Partial<AutoReviewAssessment> = {}) {
 		user_authorization: "low",
 		rationale: "Routine.",
 		...fields,
-	} satisfies AutoReviewAssessment);
+	} satisfies GuardAssessment);
 }
 
 /** The reviewer's assessment of a call it stops. A model that always gives it is asked twice per call. */
@@ -53,7 +49,7 @@ export function denial(rationale = "No."): string {
 }
 
 /** The conversation a reviewer was shown, one entry for each line between the markers. */
-export function transcript(context: string): AutoReviewTranscriptEntry[] {
+export function transcript(context: string): GuardTranscriptEntry[] {
 	const lines = context.split("\n");
 	return lines
 		.slice(lines.indexOf(">>> TRANSCRIPT START") + 1, lines.indexOf(">>> TRANSCRIPT END"))
@@ -76,7 +72,7 @@ export function submitForm(
 		cwd: "/work",
 		hasUI: true,
 		sessionManager,
-		settings: Settings.isolated({ "tools.approvalMode": "auto-review", "ask.notify": "off" }),
+		settings: Settings.isolated({ "tools.approvalMode": "guard", "ask.notify": "off" }),
 		getSessionFile: () => null,
 		getSessionSpawns: () => null,
 		obfuscate,
@@ -88,7 +84,7 @@ export function submitForm(
 }
 
 /** A pending bash call as the approval gate hands it to the reviewer; `command` fills the arguments and the prompt. */
-export function action(overrides: Partial<AutoReviewAction> & { command?: string } = {}): AutoReviewAction {
+export function action(overrides: Partial<GuardAction> & { command?: string } = {}): GuardAction {
 	const { command = "make deploy", ...rest } = overrides;
 	return {
 		toolCallId: "call-1",
@@ -102,33 +98,33 @@ export function action(overrides: Partial<AutoReviewAction> & { command?: string
 	};
 }
 
-export interface TestAutoReview {
-	controller: AutoReviewController;
+export interface TestGuardReview {
+	controller: GuardController;
 	settings: Settings;
 	/** The session the controller's host currently reports; assign another to switch sessions. */
 	session: SessionManager;
-	events: AutoReviewEvent[];
+	events: GuardReviewEvent[];
 	/** Notes the controller queued for the agent. */
 	told: string[];
 }
 
-/** A controller over an in-memory session in auto review. */
-export function autoReview(
-	model: AutoReviewModel,
-	options: { settings?: Record<string, unknown>; host?: Partial<AutoReviewHost> } = {},
-): TestAutoReview {
-	const settings = Settings.isolated({ "tools.approvalMode": "auto-review", ...options.settings });
-	const state: TestAutoReview = {
+/** A controller over an in-memory session in guard mode. */
+export function guard(
+	model: GuardModel,
+	options: { settings?: Record<string, unknown>; host?: Partial<GuardHost> } = {},
+): TestGuardReview {
+	const settings = Settings.isolated({ "tools.approvalMode": "guard", ...options.settings });
+	const state: TestGuardReview = {
 		controller: undefined as never,
 		settings,
 		session: SessionManager.inMemory("/work"),
 		events: [],
 		told: [],
 	};
-	state.controller = new AutoReviewController({
+	state.controller = new GuardController({
 		settings,
 		sessionId: () => state.session.getHeader(),
-		approvalMode: () => "auto-review",
+		approvalMode: () => "guard",
 		entries: () => state.session.getBranchView(),
 		writes: name => ["write", "edit", "ast_edit"].includes(name),
 		instructionFiles: () => [],

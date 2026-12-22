@@ -1221,8 +1221,8 @@ export interface TodoUpdatedEvent {
 	phases: TodoPhase[];
 }
 
-/** The auto reviewer's verdict on one tool call. */
-export interface AutoReviewVerdict {
+/** The reviewer's verdict on one tool call. */
+export interface GuardVerdict {
 	/** `ask` hands the call to a person, or refuses it when nobody can be asked. */
 	outcome: "allow" | "deny" | "ask";
 	/** How the verdict was reached. With `timeout` and `failure` the reviewer could not judge and the call failed closed; `breaker` is a denial limit. */
@@ -1235,14 +1235,14 @@ export interface AutoReviewVerdict {
 	model?: string;
 }
 
-/** Brackets one auto review of a tool call (`tools.approvalMode: auto-review`). */
-export interface AutoReviewEvent {
-	type: "auto_review";
+/** Brackets one guard review of a tool call (`tools.approvalMode: guard`). */
+export interface GuardReviewEvent {
+	type: "guard_review";
 	phase: "start" | "end";
 	toolCallId: string;
 	toolName: string;
 	/** Present on `end`. */
-	verdict?: AutoReviewVerdict;
+	verdict?: GuardVerdict;
 }
 
 export interface IrcMessageEvent {
@@ -1284,7 +1284,7 @@ export interface QueueUpdateEvent {
 }
 
 /** A session event, discriminated by `type`; `set_event_filter` selects which are sent. */
-export type RpcAgentEvent = AgentStartEvent | AgentEndEvent | TurnStartEvent | TurnEndEvent | MessageStartEvent | MessageUpdateEvent | MessageEndEvent | ToolExecutionStartEvent | ToolExecutionUpdateEvent | ToolStreamUpdateEvent | ToolExecutionEndEvent | AutoCompactionStartEvent | AutoCompactionEndEvent | ManualCompactionStartEvent | ManualCompactionEndEvent | AutoRetryStartEvent | AutoRetryEndEvent | CacheWarmingStartEvent | CacheWarmingEndEvent | RetryFallbackAppliedEvent | RetryFallbackSucceededEvent | ModelChangedEvent | ConfigWarningsChangedEvent | AdvisorCostChangedEvent | AdvisorYieldedEvent | AdvisorCatchupStartEvent | AdvisorCatchupEndEvent | TtsrTriggeredEvent | TodoReminderEvent | TodoAutoClearEvent | TodoUpdatedEvent | AutoReviewEvent | IrcMessageEvent | NoticeEvent | ThinkingLevelChangedEvent | GoalUpdatedEvent | QueueUpdateEvent;
+export type RpcAgentEvent = AgentStartEvent | AgentEndEvent | TurnStartEvent | TurnEndEvent | MessageStartEvent | MessageUpdateEvent | MessageEndEvent | ToolExecutionStartEvent | ToolExecutionUpdateEvent | ToolStreamUpdateEvent | ToolExecutionEndEvent | AutoCompactionStartEvent | AutoCompactionEndEvent | ManualCompactionStartEvent | ManualCompactionEndEvent | AutoRetryStartEvent | AutoRetryEndEvent | CacheWarmingStartEvent | CacheWarmingEndEvent | RetryFallbackAppliedEvent | RetryFallbackSucceededEvent | ModelChangedEvent | ConfigWarningsChangedEvent | AdvisorCostChangedEvent | AdvisorYieldedEvent | AdvisorCatchupStartEvent | AdvisorCatchupEndEvent | TtsrTriggeredEvent | TodoReminderEvent | TodoAutoClearEvent | TodoUpdatedEvent | GuardReviewEvent | IrcMessageEvent | NoticeEvent | ThinkingLevelChangedEvent | GoalUpdatedEvent | QueueUpdateEvent;
 
 /** First frame after startup; transport fields are absent on servers without protocol v2. */
 export interface ReadyEvent {

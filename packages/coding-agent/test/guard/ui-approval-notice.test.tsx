@@ -1,14 +1,14 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 /**
- * Where the user allowed a call auto review had blocked (`/auto-review denials`), the session keeps an
- * `auto-review-approval` message: a note for the agent, with the allowed call in its details. The
+ * Where the user allowed a call guard had blocked (`/guard denials`), the session keeps an
+ * `guard-approval` message: a note for the agent, with the allowed call in its details. The
  * transcript, live and rebuilt, shows it as one line naming the call, and `/tree` as a row of the
  * same; neither shows the note's text or the message's type name.
  */
 import { describe, expect, test } from "bun:test";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
-import { AUTO_REVIEW_APPROVAL_MESSAGE_TYPE, type AutoReviewApprovalDetails } from "../../src/auto-review/types";
+import { GUARD_APPROVAL_MESSAGE_TYPE, type GuardApprovalDetails } from "../../src/guard/types";
 import { type MessageFaceEnv, messageFace } from "../../src/modes/interactive/messages";
 import { entrySearchText } from "../../src/modes/view-model/overlays/tree-entry-labels";
 import { printRows } from "../../src/ui/print-rows";
@@ -18,13 +18,13 @@ import { renderTreeSelector } from "../helpers/tree-selector";
 import { treeNode } from "../helpers/ucodingagen12";
 
 const NOTE =
-	"The user reviewed a call auto review blocked and approved it. Repeat that exact call once; it will be allowed.";
-const DETAILS: AutoReviewApprovalDetails = {
+	"The user approved a call that guard mode blocked. Repeat that exact call once; it will be allowed.";
+const DETAILS: GuardApprovalDetails = {
 	summary: "bash: git push --force origin main",
 	toolName: "bash",
 	toolCallId: "call-1",
 };
-const HIDDEN = [NOTE, "Repeat that exact call", AUTO_REVIEW_APPROVAL_MESSAGE_TYPE];
+const HIDDEN = [NOTE, "Repeat that exact call", GUARD_APPROVAL_MESSAGE_TYPE];
 
 const ENV: MessageFaceEnv = {
 	expanded: () => false,
@@ -43,10 +43,10 @@ const ENV: MessageFaceEnv = {
 };
 
 /** The transcript face of the approval message as the session stores it, with or without details. */
-function approvalFace(details: AutoReviewApprovalDetails | undefined) {
+function approvalFace(details: GuardApprovalDetails | undefined) {
 	const message = {
 		role: "custom",
-		customType: AUTO_REVIEW_APPROVAL_MESSAGE_TYPE,
+		customType: GUARD_APPROVAL_MESSAGE_TYPE,
 		content: NOTE,
 		display: true,
 		attribution: "agent",
@@ -94,14 +94,14 @@ describe("allow-once notice", () => {
 	test("is a /tree row naming the allowed call, found by searching for it", () => {
 		const root = treeNode({
 			type: "custom_message",
-			customType: AUTO_REVIEW_APPROVAL_MESSAGE_TYPE,
+			customType: GUARD_APPROVAL_MESSAGE_TYPE,
 			content: NOTE,
 			details: DETAILS,
 			display: true,
 		});
 		const rendered = renderTreeSelector({ roots: [root], currentLeafId: root.entry.id }, { rows: 60 });
-		expect(rendered).toContain(`auto review: allowed once: ${DETAILS.summary}`);
-		expect(rendered).not.toContain(`[${AUTO_REVIEW_APPROVAL_MESSAGE_TYPE}]`);
+		expect(rendered).toContain(`guard: allowed once: ${DETAILS.summary}`);
+		expect(rendered).not.toContain(`[${GUARD_APPROVAL_MESSAGE_TYPE}]`);
 		expect(rendered).not.toContain("Repeat that exact call");
 
 		const search = entrySearchText(root.entry, undefined);

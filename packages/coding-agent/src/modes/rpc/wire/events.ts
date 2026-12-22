@@ -186,7 +186,7 @@ export const eventDefs = {
 		{ type: "'todo_updated'", phases: "TodoPhase[]" },
 		"The todo list was committed outside the native `todo` tool result path: a `todo` call inside an eval cell or through Cursor todo sync, or `/todo` and `set_todos`. A direct `todo` call reports its list in its tool result.",
 	),
-	AutoReviewVerdict: doc(
+	GuardVerdict: doc(
 		{
 			outcome: doc(
 				"'allow' | 'deny' | 'ask'",
@@ -202,17 +202,17 @@ export const eventDefs = {
 			"model?": doc("string", "`provider/id` of the model that judged."),
 			durationMs: "number.integer",
 		},
-		"The auto reviewer's verdict on one tool call.",
+		"The reviewer's verdict on one tool call.",
 	),
-	AutoReviewEvent: doc(
+	GuardReviewEvent: doc(
 		{
-			type: "'auto_review'",
+			type: "'guard_review'",
 			phase: "'start' | 'end'",
 			toolCallId: "string",
 			toolName: "string",
-			"verdict?": doc("AutoReviewVerdict", "Present on `end`."),
+			"verdict?": doc("GuardVerdict", "Present on `end`."),
 		},
-		"Brackets one auto review of a tool call (`tools.approvalMode: auto-review`).",
+		"Brackets one guard review of a tool call (`tools.approvalMode: guard`).",
 	),
 	IrcMessageEvent: { type: "'irc_message'", message: "CustomMessage" },
 	NoticeEvent: { type: "'notice'", level: "NotifyType", message: "string", "source?": "string" },
@@ -278,7 +278,7 @@ export const eventDefs = {
 			"TodoReminderEvent",
 			"TodoAutoClearEvent",
 			"TodoUpdatedEvent",
-			"AutoReviewEvent",
+			"GuardReviewEvent",
 			"IrcMessageEvent",
 			"NoticeEvent",
 			"ThinkingLevelChangedEvent",

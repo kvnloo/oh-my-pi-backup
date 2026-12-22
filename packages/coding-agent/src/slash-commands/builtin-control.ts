@@ -7,10 +7,10 @@ import { VibeSessionRegistry } from "../vibe/runtime";
 import {
 	APPROVAL_MODE_CYCLE,
 	APPROVAL_MODE_NOTES,
-	autoReviewDenialChoices,
-	autoReviewReply,
+	guardDenialChoices,
+	guardReply,
 	permissionsReply,
-} from "./helpers/auto-review";
+} from "./helpers/guard";
 import { clearSubmittedText } from "./helpers/draft";
 import { clearThen, replyHandlers, subcommands } from "./helpers/spec-handlers";
 import { shutdownHandlerTui } from "./builtin-lifecycle";
@@ -101,22 +101,21 @@ async function runPauseScreen(ctx: InteractiveModeContext): Promise<void> {
 const permissionsInputHint = `[${APPROVAL_MODE_CYCLE.join("|")}]`;
 const permissionsUsage = `Usage: /permissions ${permissionsInputHint}`;
 
-const autoReviewHandlers = replyHandlers(
-	"Usage: /auto-review [on|off|status|denials]",
-	(args, session, _settings, tui) => autoReviewReply(args, session, tui),
+const guardHandlers = replyHandlers("Usage: /guard [on|off|status|denials]", (args, session, _settings, tui) =>
+	guardReply(args, session, tui),
 );
 
-/** TUI `/auto-review denials`: pick a recently blocked call to allow its identical retry once. */
-async function pickAutoReviewDenial(ctx: InteractiveModeContext): Promise<void> {
-	const choices = autoReviewDenialChoices(ctx.session);
+/** TUI `/guard denials`: pick a recently blocked call to allow its identical retry once. */
+async function pickGuardDenial(ctx: InteractiveModeContext): Promise<void> {
+	const choices = guardDenialChoices(ctx.session);
 	const answer = await ctx.showHookSelector(
-		"Blocked by auto review: choose a call to allow once",
+		"Blocked by guard: choose a call to allow once",
 		choices.map(({ label, description }) => ({ label, description })),
 		undefined,
 		{ kind: "user" },
 	);
 	const picked = choices.find(choice => choice.label === answer);
-	if (picked && !ctx.session.autoReview.approveDenial(picked.id))
+	if (picked && !ctx.session.guard.approveDenial(picked.id))
 		ctx.showWarning("That call can no longer be allowed: it has left the recent denials.");
 }
 
@@ -247,30 +246,29 @@ export const BUILTIN_CONTROL_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 		}),
 	},
 	{
-		name: "auto-review",
+		name: "guard",
 		icon: "shield",
-		description: "Toggle auto review: check tool calls against your instructions and return refusals to the agent",
-		acpDescription: "Toggle auto review",
+		description: "Toggle guard: a second model checks risky tool calls and blocks serious harm",
+		acpDescription: "Toggle guard",
 		acpInputHint: "[on|off|status|denials]",
 		subcommands: subcommands({
-			on: "Have an AI reviewer approve or block risky tool calls for this session",
-			off: "Return to the approval mode auto review replaced",
+			on: "Have a second model approve or block risky tool calls for this session",
+			off: "Return to the approval mode guard replaced",
 			status: "Show the reviewer model and this session's review counts",
 			denials: "List recently blocked calls; pick one to allow its retry once",
 		}),
 		subcommandOptional: true,
 		allowArgs: true,
-		getTuiAutocompleteDescription: runtime =>
-			`Auto review: ${runtime.ctx.session.approvalMode === "auto-review" ? "on" : "off"}`,
-		handle: autoReviewHandlers.handle,
+		getTuiAutocompleteDescription: runtime => `Guard: ${runtime.ctx.session.approvalMode === "guard" ? "on" : "off"}`,
+		handle: guardHandlers.handle,
 		handleTui: async (command, runtime) => {
 			const { ctx } = runtime;
-			if (command.args.trim().toLowerCase() !== "denials" || ctx.session.autoReview.recentDenials.length === 0) {
-				await autoReviewHandlers.handleTui!(command, runtime);
+			if (command.args.trim().toLowerCase() !== "denials" || ctx.session.guard.recentDenials.length === 0) {
+				await guardHandlers.handleTui!(command, runtime);
 				return;
 			}
 			clearSubmittedText(runtime);
-			await pickAutoReviewDenial(ctx);
+			await pickGuardDenial(ctx);
 		},
 	},
 	{

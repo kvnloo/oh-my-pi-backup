@@ -1,5 +1,5 @@
 /**
- * What the auto reviewer is shown about one pending tool call: the session as a transcript in time order, then
+ * What the reviewer is shown about one pending tool call: the session as a transcript in time order, then
  * the planned action. The layout, the limits and the trust rules follow OpenAI Codex's guardian
  * (https://github.com/openai/codex, `codex-rs/guardian-context`, Apache-2.0).
  *
@@ -9,17 +9,17 @@ import * as fs from "node:fs";
 import type { ToolTier } from "@oh-my-pi/pi-agent-core";
 import { isRecord, prompt, sanitizeText, stableStringifyJson } from "@oh-my-pi/pi-utils";
 import type { Settings } from "../config/settings";
-import helperNote from "../prompts/auto-review/helper.md" with { type: "text" };
-import reviewTemplate from "../prompts/auto-review/review.md" with { type: "text" };
+import helperNote from "../prompts/guard/helper.md" with { type: "text" };
+import reviewTemplate from "../prompts/guard/review.md" with { type: "text" };
 import { deepWalkStrings } from "../secrets/placeholder-scan";
 import type { SessionEntry } from "../session/session-entries";
 import { titleTextFromSkillPrompt } from "../session/transcript/skill-title-input";
 import { ASK_SUBMISSION } from "../tools/details/ask";
 import type { FormAnswer, OptionNote } from "../tools/html-form/data";
-import { autoReviewOperator } from "./settings";
+import { guardOperator } from "./settings";
 
 /** One instruction file the session loaded (AGENTS.md, CLAUDE.md). */
-export interface AutoReviewInstructionFile {
+export interface GuardInstructionFile {
 	path: string;
 	content: string;
 	/** `user` files are the user's own words. The agent can edit `project` files, so they cannot authorize anything. */
@@ -28,7 +28,7 @@ export interface AutoReviewInstructionFile {
 }
 
 /** One line of the transcript. Only `user` and `developer` entries can authorize an action. */
-export interface AutoReviewTranscriptEntry {
+export interface GuardTranscriptEntry {
 	author: "user" | "developer" | "assistant" | "tool" | "project";
 	label: string;
 	text: string;
@@ -38,12 +38,12 @@ export interface AutoReviewTranscriptEntry {
  * What a subagent's reviewer inherits from the root session: the user's own words, with the assistant text a
  * short reply answered, already masked and cut to the root reviewer's limits.
  */
-export interface AutoReviewDelegation {
-	entries: readonly AutoReviewTranscriptEntry[];
+export interface GuardDelegation {
+	entries: readonly GuardTranscriptEntry[];
 }
 
 /** The pending call as the approval gate resolved it. */
-export interface AutoReviewAction {
+export interface GuardAction {
 	toolCallId: string;
 	toolName: string;
 	tier: ToolTier;
@@ -59,24 +59,24 @@ export interface AutoReviewAction {
 	reason?: string;
 }
 
-export interface AutoReviewContextSources {
+export interface GuardContextSources {
 	/** The session's current branch, oldest first. */
 	entries: readonly SessionEntry[];
 	writes(toolName: string): boolean;
-	instructionFiles: readonly AutoReviewInstructionFile[];
+	instructionFiles: readonly GuardInstructionFile[];
 	operatorInstructions?: string;
 	settings: Settings;
 	/** A subagent's user-role messages are a parent agent's assignment, never the user's own words. */
 	subagent: boolean;
 	/** What a subagent inherited from the session that spawned it; `undefined` in a root session. */
-	delegation: AutoReviewDelegation | undefined;
+	delegation: GuardDelegation | undefined;
 	/** The reviewer model's context window in tokens, when known. */
 	reviewerWindow?: number;
 	/** Masks the session's named secrets in text bound for the reviewer model. */
 	redact(text: string): string;
 }
 
-export interface AutoReviewInput {
+export interface GuardInput {
 	/** Identifies this exact action for the verdict cache. */
 	key: string;
 	/** A new user message, form submission or operator instruction invalidates earlier verdicts. */
@@ -158,20 +158,20 @@ function submittedAnswers(details: unknown): SubmittedAnswer[] | undefined {
 }
 
 interface Conversation {
-	entries: AutoReviewTranscriptEntry[];
+	entries: GuardTranscriptEntry[];
 	epoch: string;
 	lastWrite: string;
 }
 
 /** The session up to the pending call. Results of calls made beside it count once they are in. */
 function readConversation(
-	{ entries, subagent, writes, operatorInstructions }: AutoReviewContextSources,
+	{ entries, subagent, writes, operatorInstructions }: GuardContextSources,
 	pendingId?: string,
 	deniedId?: string,
 ): Conversation {
 	const reset = entries.findLastIndex(entry => entry.type === "reset_boundary");
-	const conversation: AutoReviewTranscriptEntry[] = [];
-	const submissions = new Map<string, AutoReviewTranscriptEntry>();
+	const conversation: GuardTranscriptEntry[] = [];
+	const submissions = new Map<string, GuardTranscriptEntry>();
 	const calls = new Map<string, string>();
 	let epoch = entries[reset]?.id ?? "";
 	let lastWrite = "";
@@ -245,22 +245,18 @@ function readConversation(
 }
 
 /** Where a session stood at a review: the user's latest word and the latest file write. */
-export type AutoReviewMark = Pick<AutoReviewInput, "epoch" | "lastWrite">;
+export type GuardMark = Pick<GuardInput, "epoch" | "lastWrite">;
 
 /** Where the session stands now. The pending call and an earlier denied try of it do not count as writes. */
-export function autoReviewMark(
-	sources: AutoReviewContextSources,
-	pendingId?: string,
-	deniedId?: string,
-): AutoReviewMark {
+export function guardMark(sources: GuardContextSources, pendingId?: string, deniedId?: string): GuardMark {
 	const { epoch, lastWrite } = readConversation(sources, pendingId, deniedId);
 	return { epoch, lastWrite };
 }
 
 /** The instructions and rules that stand for the whole session, ahead of the conversation. */
-function standingEntries(sources: AutoReviewContextSources): AutoReviewTranscriptEntry[] {
+function standingEntries(sources: GuardContextSources): GuardTranscriptEntry[] {
 	const { instructionFiles, operatorInstructions, settings } = sources;
-	const entries: AutoReviewTranscriptEntry[] = [];
+	const entries: GuardTranscriptEntry[] = [];
 	const rule = (label: string, rules: readonly string[]): void => {
 		for (const text of rules) entries.push({ author: "developer", label, text });
 	};
@@ -269,23 +265,23 @@ function standingEntries(sources: AutoReviewContextSources): AutoReviewTranscrip
 		const author = level === "user" ? "user" : "project";
 		entries.push({ author, label: `${author} instruction file ${path}`, text: content });
 	}
-	rule("environment fact", autoReviewOperator.environment.get(settings));
-	rule("allow rule", autoReviewOperator.allow.get(settings));
-	rule("block rule", autoReviewOperator.block.get(settings));
+	rule("environment fact", guardOperator.environment.get(settings));
+	rule("allow rule", guardOperator.allow.get(settings));
+	rule("block rule", guardOperator.block.get(settings));
 	return entries;
 }
 
-const isTrusted = ({ author }: AutoReviewTranscriptEntry): boolean => author === "user" || author === "developer";
+const isTrusted = ({ author }: GuardTranscriptEntry): boolean => author === "user" || author === "developer";
 
 /**
  * The entries that fit, by their position: everything trusted, then the newest of the rest. Tool traffic and
  * messages have separate room, so a long log cannot push out what was said.
  */
 function selectEntries(
-	entries: readonly AutoReviewTranscriptEntry[],
+	entries: readonly GuardTranscriptEntry[],
 	redact: (text: string) => string,
 	window = FULL_WINDOW_TOKENS,
-): Map<number, AutoReviewTranscriptEntry> {
+): Map<number, GuardTranscriptEntry> {
 	const scale = windowScale(window);
 	const room = {
 		trusted: TRUSTED_BUDGET_CHARS * scale,
@@ -293,7 +289,7 @@ function selectEntries(
 		tool: TOOLS_BUDGET_CHARS * scale,
 	};
 	let recent = RECENT_ENTRIES;
-	const kept: [number, AutoReviewTranscriptEntry][] = [];
+	const kept: [number, GuardTranscriptEntry][] = [];
 	for (let index = entries.length - 1; index >= 0; index--) {
 		const entry = entries[index];
 		const kind = isTrusted(entry) ? "trusted" : entry.label.startsWith("tool ") ? "tool" : "message";
@@ -345,13 +341,13 @@ function nameAndParents(name: string): string[] {
  * name in the action first appeared, however long ago: what made it, or the listing that explains it.
  */
 function firstMentions(
-	kept: ReadonlyMap<number, AutoReviewTranscriptEntry>,
-	entries: readonly AutoReviewTranscriptEntry[],
+	kept: ReadonlyMap<number, GuardTranscriptEntry>,
+	entries: readonly GuardTranscriptEntry[],
 	args: unknown,
 	redact: (text: string) => string,
 	window: number | undefined,
-): [number, AutoReviewTranscriptEntry][] {
-	const mentions: [number, AutoReviewTranscriptEntry][] = [];
+): [number, GuardTranscriptEntry][] {
+	const mentions: [number, GuardTranscriptEntry][] = [];
 	const missing = new Set<string>();
 	let room = FIRST_MENTIONS_BUDGET_CHARS * windowScale(window);
 	for (const name of actionNames(args)) {
@@ -377,13 +373,13 @@ function firstMentions(
 	return mentions;
 }
 
-const renderEntries = (entries: Iterable<readonly [number, AutoReviewTranscriptEntry]>): string =>
+const renderEntries = (entries: Iterable<readonly [number, GuardTranscriptEntry]>): string =>
 	Array.from(entries, ([index, { author, label, text }]) =>
 		JSON.stringify({ author, index: index + 1, label, text }),
 	).join("\n");
 
 /** What a subagent spawned from this session inherits; a subagent hands on what it inherited itself. */
-export function autoReviewDelegation(sources: AutoReviewContextSources): AutoReviewDelegation {
+export function guardDelegation(sources: GuardContextSources): GuardDelegation {
 	if (sources.subagent) return sources.delegation ?? { entries: [] };
 	const entries = [...standingEntries(sources), ...readConversation(sources).entries];
 	// "Yes" authorizes nothing without the text it answers.
@@ -396,7 +392,7 @@ export function autoReviewDelegation(sources: AutoReviewContextSources): AutoRev
 }
 
 /** `bash: git push --force origin main`: the tool and the first line of its prompt, without that line's label. */
-function actionSummary(action: AutoReviewAction, redact: (text: string) => string): string {
+function actionSummary(action: GuardAction, redact: (text: string) => string): string {
 	const detail = redact(action.details)
 		.split("\n")
 		.map(line => line.trim())
@@ -406,7 +402,7 @@ function actionSummary(action: AutoReviewAction, redact: (text: string) => strin
 	return text.length <= SUMMARY_MAX_CHARS ? text : `${text.slice(0, SUMMARY_MAX_CHARS - 1)}…`;
 }
 
-function plannedAction(action: AutoReviewAction, redact: (text: string) => string, window?: number): string {
+function plannedAction(action: GuardAction, redact: (text: string) => string, window?: number): string {
 	const clean = (text: string): string => sanitizeText(redact(text));
 	const args = deepWalkStrings(action.args ?? null, clean);
 	const json = JSON.stringify(args);
@@ -426,10 +422,10 @@ function plannedAction(action: AutoReviewAction, redact: (text: string) => strin
 	);
 }
 
-export function buildAutoReviewInput(sources: AutoReviewContextSources, action: AutoReviewAction): AutoReviewInput {
+export function buildGuardInput(sources: GuardContextSources, action: GuardAction): GuardInput {
 	const { redact, subagent, reviewerWindow } = sources;
 	const conversation = readConversation(sources, action.toolCallId);
-	const inherited: AutoReviewTranscriptEntry[] = subagent
+	const inherited: GuardTranscriptEntry[] = subagent
 		? [...(sources.delegation?.entries ?? []), { author: "developer", label: "host note", text: helperNote.trim() }]
 		: standingEntries(sources);
 	const entries = [...inherited, ...conversation.entries];
@@ -439,7 +435,7 @@ export function buildAutoReviewInput(sources: AutoReviewContextSources, action: 
 		omitted: kept.size < entries.length,
 		mentions: renderEntries(firstMentions(kept, entries, action.args, redact, reviewerWindow)),
 		action: plannedAction(action, redact, reviewerWindow),
-		blockRules: autoReviewOperator.block
+		blockRules: guardOperator.block
 			.get(sources.settings)
 			.map(rule => `- ${sanitizeText(redact(rule))}`)
 			.join("\n"),

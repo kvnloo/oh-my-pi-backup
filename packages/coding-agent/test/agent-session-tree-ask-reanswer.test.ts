@@ -12,7 +12,7 @@ import { SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets/obfuscator";
 import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import type { AskToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/ask";
-import { submitForm } from "./auto-review/harness";
+import { submitForm } from "./guard/harness";
 
 const TEST_MODEL = getBundledModel("anthropic", "claude-sonnet-4-5")!;
 const ASK_ID = "ask-call-1";
@@ -124,8 +124,8 @@ function seedRead(sm: SessionManager): string {
 describe("AgentSession tree navigation onto an ask toolResult", () => {
 	it.each(["submitted", "timeout", "untrusted"])("replaces the old permission on a %s re-answer", async kind => {
 		const { session, sm } = createTestSession();
-		session.setApprovalMode("auto-review");
-		const permissions = () => session.autoReviewDelegation()?.entries.map(entry => entry.text);
+		session.setApprovalMode("guard");
+		const permissions = () => session.guardDelegation()?.entries.map(entry => entry.text);
 		sm.appendMessage(userMsg("Choose a deploy target."));
 		sm.appendMessage(toolCallMsg(ASK_CALL));
 		await submitForm(sm, ASK_ID, ORIGINAL_HTML, { data: { deploy_target: "staging" } });

@@ -32,7 +32,7 @@ import { imageLink, resultPictures } from "./file-common";
 import { bodySpans, paintPresenterRows } from "../figures/presented";
 import { type HubRecentLine, recentActivityRow } from "../pickers/agent-hub";
 import { isActive } from "./frame";
-import { autoReviewMarkRows } from "./auto-review";
+import { guardMarkRows } from "./guard";
 import { isExpanded, lookFor, type ToolProps, toolProps } from "./look";
 
 /** `cx` with some fields replaced (its getters keep reading the paint environment). */
@@ -257,10 +257,10 @@ function linkImagePlaceholders(node: UiNode, cx: PaintContext, block: Block): Bl
 function paintLook(node: UiNode, cx: PaintContext): Block {
 	const block = paintLookRows(node, cx);
 	const props = toolProps(node);
-	const mark = props.term?.autoReview;
+	const mark = props.term?.guard;
 	const marked =
 		mark && block.rows.length > 0
-			? { ...block, rows: [...block.rows, ...autoReviewMarkRows(mark, isExpanded(props), cx)] }
+			? { ...block, rows: [...block.rows, ...guardMarkRows(mark, isExpanded(props), cx)] }
 			: block;
 	return linkImagePlaceholders(node, cx, withPictures(node, cx, marked));
 }

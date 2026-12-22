@@ -1,5 +1,5 @@
 /**
- * The chat model behind the auto reviewer: the `autoReview` model role, which follows the `judge` role
+ * The chat model behind the reviewer: the `guard` model role, which follows the `judge` role
  * and its fallback chain when unset, then the session's own model.
  */
 import { type AssistantMessage, completeSimple, retryTransientCompletion } from "@oh-my-pi/pi-ai";
@@ -18,15 +18,10 @@ import { roleCandidatePool } from "../config/model-roles";
 import type { Settings } from "../config/settings";
 import { allowedJudgeCandidates } from "../judgment";
 import { journalCompletion, type ModelUsageLedger } from "../session/model-usage-journal";
-import {
-	type AutoReviewCompletion,
-	type AutoReviewCompletionRequest,
-	type AutoReviewModel,
-	autoReviewNote,
-} from "./reviewer";
-import type { AutoReviewModelStatus } from "./types";
+import { type GuardCompletion, type GuardCompletionRequest, type GuardModel, guardNote } from "./reviewer";
+import type { GuardModelStatus } from "./types";
 
-export interface AutoReviewModelDeps {
+export interface GuardModelDeps {
 	settings: Settings;
 	registry: ModelRegistry;
 	/** The session's active model: the last candidate, and the provider `models.offline` restricts to. */
@@ -44,9 +39,9 @@ const REVIEW_MAX_TOKENS = 16_000;
  * The reviewer's candidates in attempt order. Roles are read from the operator's layers only: a project
  * config, which the agent can write, must not pick the model that reviews the agent.
  */
-function reviewerCandidates(deps: AutoReviewModelDeps): RoleChainCandidate[] {
+function reviewerCandidates(deps: GuardModelDeps): RoleChainCandidate[] {
 	const authority = deps.settings.grantAuthority();
-	const pool = roleCandidatePool("autoReview", authority, deps.registry);
+	const pool = roleCandidatePool("guard", authority, deps.registry);
 	const candidates: RoleChainCandidate[] = [];
 	const routes = new Set<string>();
 	const add = (candidate: RoleChainCandidate): void => {
@@ -55,7 +50,7 @@ function reviewerCandidates(deps: AutoReviewModelDeps): RoleChainCandidate[] {
 		routes.add(route);
 		candidates.push(candidate);
 	};
-	for (const candidate of resolveRoleChain("autoReview", authority, pool)) add(candidate);
+	for (const candidate of resolveRoleChain("guard", authority, pool)) add(candidate);
 	const sessionModel = deps.sessionModel();
 	if (sessionModel && modelKind(sessionModel) === "chat") add({ model: sessionModel, explicit: false });
 	return allowedJudgeCandidates(candidates, authority, sessionModel);
@@ -74,19 +69,19 @@ function replyText(message: AssistantMessage): string {
 	return text.trim();
 }
 
-/** The reviewer model a session's auto review consults. */
-export function createAutoReviewModel(deps: AutoReviewModelDeps): AutoReviewModel {
+/** The reviewer model a session's guard consults. */
+export function createGuardModel(deps: GuardModelDeps): GuardModel {
 	const completeOn = async (
 		candidate: RoleChainCandidate,
-		request: AutoReviewCompletionRequest,
+		request: GuardCompletionRequest,
 		signal: AbortSignal,
-	): Promise<AutoReviewCompletion> => {
+	): Promise<GuardCompletion> => {
 		const { model } = candidate;
 		const sessionId = deps.sessionId();
 		// The prompt carries the user's messages and instruction files: bill it, but keep it out of the journal.
 		const journal = journalCompletion(deps.usageLedger(), {
-			purpose: "autoReview",
-			role: "autoReview",
+			purpose: "guard",
+			role: "guard",
 			usageOnly: true,
 		});
 		const response = await retryTransientCompletion(
@@ -111,7 +106,7 @@ export function createAutoReviewModel(deps: AutoReviewModelDeps): AutoReviewMode
 			{ signal, provider: model.provider, baseUrl: model.baseUrl, onAttempt: message => journal?.(message) },
 		);
 		if (response.stopReason === "aborted" || signal.aborted) {
-			throw signal.reason instanceof Error ? signal.reason : new AIError.AbortError("auto review aborted");
+			throw signal.reason instanceof Error ? signal.reason : new AIError.AbortError("guard review aborted");
 		}
 		if (response.stopReason === "error") {
 			throw new AIError.ProviderResponseError(response.errorMessage ?? "unknown error", {
@@ -122,7 +117,7 @@ export function createAutoReviewModel(deps: AutoReviewModelDeps): AutoReviewMode
 	};
 
 	return {
-		status(): AutoReviewModelStatus {
+		status(): GuardModelStatus {
 			const candidates = reviewerCandidates(deps);
 			// A stored credential is enough here; `complete` resolves and refreshes the real key.
 			const usable = candidates.find(candidate => deps.registry.hasConfiguredAuth(candidate.model));
@@ -131,8 +126,8 @@ export function createAutoReviewModel(deps: AutoReviewModelDeps): AutoReviewMode
 				return { kind: "ok", model: formatModelString(usable.model), ...(contextWindow && { contextWindow }) };
 			}
 			const reason = candidates[0]
-				? autoReviewNote({ kind: "status-no-credential", model: formatModelString(candidates[0].model) })
-				: autoReviewNote({ kind: "status-no-model" });
+				? guardNote({ kind: "status-no-credential", model: formatModelString(candidates[0].model) })
+				: guardNote({ kind: "status-no-model" });
 			return { kind: "unavailable", reason };
 		},
 		async complete(request, signal) {
@@ -151,7 +146,7 @@ export function createAutoReviewModel(deps: AutoReviewModelDeps): AutoReviewMode
 				}
 			}
 			if (signal.aborted) {
-				throw signal.reason instanceof Error ? signal.reason : new AIError.AbortError("auto review aborted");
+				throw signal.reason instanceof Error ? signal.reason : new AIError.AbortError("guard review aborted");
 			}
 			throw failure ?? new Error("no reviewer model is available");
 		},

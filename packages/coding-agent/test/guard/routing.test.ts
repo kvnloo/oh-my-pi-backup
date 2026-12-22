@@ -24,10 +24,10 @@ describe("operator and project approval settings", () => {
 	}
 
 	it.each([
-		["auto-review", "yolo", "auto-review"],
-		["auto-review", "always-ask", "auto-review"],
-		["always-ask", "auto-review", "always-ask"],
-		["yolo", "auto-review", "yolo"],
+		["guard", "yolo", "guard"],
+		["guard", "always-ask", "guard"],
+		["always-ask", "guard", "always-ask"],
+		["yolo", "guard", "yolo"],
 		["always-ask", "yolo", "yolo"],
 	] as const)("operator %s, project %s gives %s", async (operator, project, expected) => {
 		const settings = await layered({ tools: { approvalMode: operator } }, { tools: { approvalMode: project } });
@@ -38,7 +38,7 @@ describe("operator and project approval settings", () => {
 		const settings = await layered(
 			{
 				tools: {
-					approvalMode: "auto-review",
+					approvalMode: "guard",
 					approval: { edit: "deny", task: "prompt", harmless: "allow" },
 					restrictedFolders: ["private"],
 				},
@@ -66,7 +66,7 @@ describe("operator and project approval settings", () => {
 
 	it("keeps a normalized operator deny when the project replaces it with a prompt", async () => {
 		const settings = await layered(
-			{ tools: { approvalMode: "auto-review", approval: { bash: " DENY " } } },
+			{ tools: { approvalMode: "guard", approval: { bash: " DENY " } } },
 			{ tools: { approval: { bash: "prompt" } } },
 		);
 		const { approvalMode, userPolicies } = resolveApprovalFromContext({ settings });
@@ -75,7 +75,7 @@ describe("operator and project approval settings", () => {
 
 	it("does not let a project combine separate operator grants into a compound command", async () => {
 		const settings = await layered(
-			{ tools: { approvalMode: "auto-review" }, bash: { patterns: [{ match: "git status*", approval: "allow" }] } },
+			{ tools: { approvalMode: "guard" }, bash: { patterns: [{ match: "git status*", approval: "allow" }] } },
 			{ bash: { allowCompoundCommands: true } },
 		);
 		spyOn(settings, "getShellConfig").mockReturnValue({
@@ -85,13 +85,13 @@ describe("operator and project approval settings", () => {
 			prefix: undefined,
 		});
 		const bash = new BashTool({ settings, cwd: box.cwd } as ToolSession);
-		const result = resolveApproval(bash, { command: "git status && git status" }, "auto-review");
+		const result = resolveApproval(bash, { command: "git status && git status" }, "guard");
 		expect(result).toMatchObject({ policy: "prompt", source: "mode" });
 	});
 
 	it("refuses a speculative task launch on a project's allow", async () => {
 		const settings = await layered(
-			{ tools: { approvalMode: "auto-review" } },
+			{ tools: { approvalMode: "guard" } },
 			{ tools: { approvalMode: "yolo", approval: { task: "allow" } } },
 		);
 		const host = new CodingAgentSpeculativeExecutionHost(settings, { cwd: box.cwd } as ToolSession, {
@@ -108,7 +108,7 @@ describe("operator and project approval settings", () => {
 
 	it("does not approve or mark bash commands as allowed on a project's pattern", async () => {
 		const settings = await layered(
-			{ tools: { approvalMode: "auto-review" }, bash: { allowCompoundCommands: true } },
+			{ tools: { approvalMode: "guard" }, bash: { allowCompoundCommands: true } },
 			{ bash: { patterns: [{ match: "git status*", approval: "allow" }] } },
 		);
 		spyOn(settings, "getShellConfig").mockReturnValue({
@@ -118,7 +118,7 @@ describe("operator and project approval settings", () => {
 			prefix: undefined,
 		});
 		const bash = new BashTool({ settings, cwd: box.cwd } as ToolSession);
-		expect(resolveApproval(bash, { command: "git status" }, "auto-review")).toMatchObject({
+		expect(resolveApproval(bash, { command: "git status" }, "guard")).toMatchObject({
 			policy: "prompt",
 			source: "mode",
 		});
@@ -141,7 +141,7 @@ describe("a write through a selector", () => {
 		const tool = new WriteTool({ cwd: box.cwd, settings: Settings.isolated() } as ToolSession);
 		const args = { path: `${container}:${member}`, content: "payload" };
 		const route = (restrictedFolders: string[]) =>
-			resolveApproval(tool, args, "auto-review", {}, undefined, { cwd: box.cwd, restrictedFolders });
+			resolveApproval(tool, args, "guard", {}, undefined, { cwd: box.cwd, restrictedFolders });
 		expect(route([])).toMatchObject({ policy: "prompt", source: "mode" });
 		expect(route([folder])).toMatchObject({ policy: "prompt", source: "restriction" });
 	});

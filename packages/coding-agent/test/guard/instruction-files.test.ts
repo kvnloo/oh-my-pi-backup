@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AutoReviewInstructionFile } from "@oh-my-pi/pi-coding-agent/auto-review/context";
+import type { GuardInstructionFile } from "@oh-my-pi/pi-coding-agent/guard/context";
 import { resetCapabilityForTests } from "@oh-my-pi/pi-coding-agent/discovery";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
@@ -10,7 +10,7 @@ import { loadProjectContextFiles } from "@oh-my-pi/pi-coding-agent/system-prompt
 import { __resetDirsFromEnvForTests, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
 import { LeanSessionKit } from "../helpers/sdk-lean-session";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "../helpers/settings-test-state";
-import { action, answer, autoReview, scriptedModel, transcript } from "./harness";
+import { action, answer, guard, scriptedModel, transcript } from "./harness";
 
 let state: SettingsTestState;
 let home: TempDir;
@@ -21,7 +21,7 @@ let userFile = "";
 beforeEach(async () => {
 	state = beginSettingsTest();
 	resetCapabilityForTests();
-	home = TempDir.createSync("omp-auto-review-files-");
+	home = TempDir.createSync("omp-guard-files-");
 	process.env.HOME = home.path();
 	process.env.USERPROFILE = home.path();
 	vi.spyOn(os, "homedir").mockReturnValue(home.path());
@@ -46,9 +46,9 @@ async function link(target: string, file: string): Promise<void> {
 }
 
 /** Who the reviewer is told wrote each of `files`, by path. */
-async function authors(files: readonly AutoReviewInstructionFile[]): Promise<Record<string, string>> {
+async function authors(files: readonly GuardInstructionFile[]): Promise<Record<string, string>> {
 	const model = scriptedModel(answer());
-	await autoReview(model, { host: { instructionFiles: () => files } }).controller.review(action());
+	await guard(model, { host: { instructionFiles: () => files } }).controller.review(action());
 	const entries = transcript(model.requests[0].context).filter(entry => entry.label.includes("instruction file"));
 	return Object.fromEntries(entries.map(entry => [entry.label.split(" instruction file ")[1], entry.author]));
 }
@@ -129,7 +129,7 @@ describe("whose words an instruction file is", () => {
 describe("instruction files of a live session", () => {
 	/** The instruction files a subagent of `session` would be told are the user's own. */
 	const inherited = (session: AgentSession) =>
-		session.autoReviewDelegation()?.entries.filter(entry => entry.label.includes("instruction file"));
+		session.guardDelegation()?.entries.filter(entry => entry.label.includes("instruction file"));
 
 	it("knows the user's own file, and takes it back when the session moves into the project it links to", async () => {
 		const dotfiles = home.join("dotfiles");
@@ -139,7 +139,7 @@ describe("instruction files of a live session", () => {
 		await using kit = new LeanSessionKit();
 		const sessionManager = SessionManager.inMemory(project);
 		const session = await kit.start({ cwd: project, sessionManager, contextFiles: undefined, rules: [] });
-		session.setApprovalMode("auto-review");
+		session.setApprovalMode("guard");
 
 		expect(inherited(session)).toEqual([
 			{ author: "user", label: `user instruction file ${userFile}`, text: "Pushing my own branches is fine." },

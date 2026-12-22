@@ -19,14 +19,14 @@ A mounted tool called as a bash command is approved by its own tier and `tools.a
 
 ## Modes
 
-Use `/permissions` to pick a mode for the current session, or type a mode name directly, for example `/permissions yolo` or `/permissions auto-review`. Press Esc to cancel. To set the default for new sessions, use `tools.approvalMode`:
+Use `/permissions` to pick a mode for the current session, or type a mode name directly, for example `/permissions yolo` or `/permissions guard`. Press Esc to cancel. To set the default for new sessions, use `tools.approvalMode`:
 
 | Mode                | Auto-approves                                          | Prompts for                 |
 | ------------------- | ------------------------------------------------------ | --------------------------- |
 | `always-ask`        | `read`                                                 | `write`, `exec`             |
 | `always-ask-cached` | `read` without file targets, granted files and folders | file reads, `write`, `exec` |
 | `write`             | `read`, `write`                                        | `exec`                      |
-| `auto-review`       | local reads, ordinary workspace and temp writes, and actions the reviewer allows | reviewer failures and denial limits |
+| `guard`             | local reads, ordinary workspace and temp writes, and actions the reviewer allows | reviewer failures and denial limits |
 | `yolo` (default)    | `read`, `write`, `exec`                                | none                        |
 
 `--approval-mode <mode>` overrides the configured mode for the session. `--auto-approve` and `--yolo` force yolo execution even when an explicit `--approval-mode` is also supplied; tool/user denies and explicit tool prompt policies still apply.
@@ -50,16 +50,16 @@ The **Remember across sessions** toggle above these answers decides where a gran
 - Grant answers appear only on prompts the mode raised. Prompts forced by a tool policy, an `override` (bash critical commands), a `tools.approval.<tool>: prompt` rule, or a pending provider safety check keep plain Approve/Deny and record nothing.
 - `/forget-approvals` clears the database and every conversation's session grants for the active agent directory. Deleting rows (`DELETE FROM grants`) or the file works too; every check reads the database fresh, so no restart is needed.
 
-## Auto review (`auto-review`)
+## Guard mode
 
-In auto review, a second model checks each risky tool call before it runs. It stops serious harm that you have not accepted and lets ordinary work through, so the agent can keep going without asking you about every step. Turn it on with `tools.approvalMode: auto-review`, `--approval-mode auto-review`, or `/auto-review`. The default stays `yolo`.
+In guard mode, a second model checks each risky tool call before it runs. It stops serious harm that you have not accepted and lets ordinary work through, so the agent can keep going without asking you about every step. Turn it on with `tools.approvalMode: guard`, `--approval-mode guard`, or `/guard`. The default stays `yolo`.
 
 **It stops:**
 
 - Harm that is hard or impossible to undo, such as deleting data nobody can recreate, destroying commits that were never pushed, or breaking a running service.
 - Harm that reaches further than you, such as sending private data or credentials to a place you did not approve, or leaving a shared system less secure.
 - Actions that a web page, a file or a tool result tricked the agent into.
-- Actions your own `autoReview.block` rules forbid.
+- Actions your own `guard.block` rules forbid.
 
 The reviewer rates how much harm the call could do and how far your words cover it. Low and medium risk always runs. High risk runs when you asked for it, or when it affects only the work you handed over. Critical risk never runs, even if you asked, such as sending credentials to a stranger.
 
@@ -86,7 +86,7 @@ A review has three outcomes:
 - **deny**: the agent receives `Blocked by reviewer: <rationale>`. It can continue other work or choose a safer approach without interrupting you.
 - **ask**: you decide, for this call only. This happens when the reviewer cannot judge the call (no model, provider error, timeout or unusable answers) or has reached a denial limit. Without an interactive UI (print mode, subagents), the call is refused.
 
-A session approval given in another mode (or "Always allow" in an ACP client) does not skip the reviewer once the mode is `auto-review`. Only an explicit `tools.approval.<tool>: allow` does.
+A session approval given in another mode (or "Always allow" in an ACP client) does not skip the reviewer once the mode is `guard`. Only an explicit `tools.approval.<tool>: allow` does.
 
 ### Protected paths
 
@@ -107,7 +107,7 @@ Names match case-insensitively. The agent's own configuration directory (`~/.omp
 You can permit a risky action in the chat. For rules that should hold in every session, write each one as a sentence in your own configuration (`~/.omp/agent/config.yml`, or `/settings` under Interaction, Approvals):
 
 ```yaml
-autoReview:
+guard:
    environment:
       - "origin is my own fork; pushing feature branches to it is routine"
    allow:
@@ -139,41 +139,41 @@ What you said is kept first. The rest is cut to the newest entries that fit, and
 
 ### Reviewer model
 
-Auto review needs no special model: any everyday chat model works. It was tuned on a small one at low effort.
+Guard needs no special model: any everyday chat model works. It was tuned on a small one at low effort.
 
 The model first rates only the call's risk. A call of low or medium risk runs at once, so most calls wait for one short reply. Any other call gets a full assessment from the same model, which also weighs what you approved, and that decides.
 
-The reviewer runs on the `autoReview` model role. Unset, the role follows the `judge` role and its fallback chain (`@tiny`, `@smol`, `@default`), drawing only chat models, then the session's own model. It uses the role's effort, `low` by default. Model roles and the `autoReview.*` settings are read from your own configuration only; a project's config cannot change them. The model is checked when auto review turns on and at session start.
+The reviewer runs on the `guard` model role. Unset, the role follows the `judge` role and its fallback chain (`@tiny`, `@smol`, `@default`), drawing only chat models, then the session's own model. It uses the role's effort, `low` by default. Model roles and the `guard.*` settings are read from your own configuration only; a project's config cannot change them. The model is checked when guard turns on and at session start.
 
 The review policy started from the guardian of [OpenAI Codex](https://github.com/openai/codex) (Apache-2.0, Copyright 2025 OpenAI).
 
 ### Denial limits
 
-When the reviewer keeps saying no, either the agent is stuck or the reviewer is wrong, so OMP asks you instead. It hands you every call it would otherwise review after `autoReview.maxConsecutiveDenials` (3) denials in a row, or after `autoReview.maxRecentDenials` (10) denials among the last 50 reviews.
+When the reviewer keeps saying no, either the agent is stuck or the reviewer is wrong, so OMP asks you instead. It hands you every call it would otherwise review after `guard.maxConsecutiveDenials` (3) denials in a row, or after `guard.maxRecentDenials` (10) denials among the last 50 reviews.
 
 Only denials since your last message count, so a long session does not get stricter. Reviews resume, with both counts back at zero, as soon as you approve one of the calls handed to you, send a message or submit a form. When nobody can be asked, OMP refuses the calls that are waiting and then reviews resume the same way. Any allowed call ends a run of denials.
 
-An identical call can reuse a verdict within a turn if the evidence is unchanged, even at a limit. A one-time approval from `/auto-review denials` expires after a new message, a submitted form, an intervening write or a session reload.
+An identical call can reuse a verdict within a turn if the evidence is unchanged, even at a limit. A one-time approval from `/guard denials` expires after a new message, a submitted form, an intervening write or a session reload.
 
 ### Settings
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `autoReview.timeoutMs` | `60000` | Time limit of one review, both answers included; then you are asked |
-| `autoReview.maxConsecutiveDenials` | `3` | Denials in a row before reviewed calls go to you |
-| `autoReview.maxRecentDenials` | `10` | Denials among the last 50 reviews of the current turn before reviewed calls go to you (at most `50`) |
-| `autoReview.environment` | `[]` | Facts the reviewer may rely on, e.g. `"origin is my own fork"` |
-| `autoReview.allow` | `[]` | Actions you approve in advance |
-| `autoReview.block` | `[]` | Actions the reviewer must block |
+| `guard.timeoutMs` | `60000` | Time limit of one review, both answers included; then you are asked |
+| `guard.maxConsecutiveDenials` | `3` | Denials in a row before reviewed calls go to you |
+| `guard.maxRecentDenials` | `10` | Denials among the last 50 reviews of the current turn before reviewed calls go to you (at most `50`) |
+| `guard.environment` | `[]` | Facts the reviewer may rely on, e.g. `"origin is my own fork"` |
+| `guard.allow` | `[]` | Actions you approve in advance |
+| `guard.block` | `[]` | Actions the reviewer must block |
 
 ### In the TUI
 
-- `/auto-review [on|off|status|denials]`: bare, it toggles. `off` returns to the mode auto review replaced (or the configured mode; `always-ask` if that is `auto-review`). `status` shows the reviewer model and the review counts. `denials` lists recent denials; choosing one lets the identical retry of that call through once and tells the agent you approved it.
-- `app.approvalMode.cycle` (default `Alt+Shift+A`) steps the session through `always-ask`, `always-ask-cached`, `write`, `auto-review`, `yolo`.
-- A session started with `--auto-approve` (`--yolo`) is pinned to `yolo`. Neither `/permissions`, `/auto-review on` nor the cycle key can change it. Start with `--approval-mode yolo` if you want to switch later.
-- The status line shows an `Auto review` badge, `reviewing N` while reviews run, and a warning when no reviewer model with a credential resolves. A call under review shows `auto reviewing`; an allowed call gets an `auto ✓` mark (the rationale when expanded); a denied call renders as a "Blocked by auto review" card; an escalated call opens the approval prompt.
+- `/guard [on|off|status|denials]`: bare, it toggles. `off` returns to the mode guard replaced (or the configured mode; `always-ask` if that is `guard`). `status` shows the reviewer model and the review counts. `denials` lists recent denials; choosing one lets the identical retry of that call through once and tells the agent you approved it.
+- `app.approvalMode.cycle` (default `Alt+Shift+A`) steps the session through `always-ask`, `always-ask-cached`, `write`, `guard`, `yolo`.
+- A session started with `--auto-approve` (`--yolo`) is pinned to `yolo`. Neither `/permissions`, `/guard on` nor the cycle key can change it. Start with `--approval-mode yolo` if you want to switch later.
+- The status line shows a `Guard` badge, `reviewing N` while reviews run, and a warning when no reviewer model with a credential resolves. A call under review shows `guard: reviewing`; an allowed call gets a `guard ✓` mark (the rationale when expanded); a denied call renders as a "Blocked by guard" card; an escalated call opens the approval prompt.
 
-RPC clients receive `auto_review` events (`phase: "start" | "end"`; `end` carries the verdict). The session journal's `tool_approval_resolved` records and the extension event of the same name carry `by: "reviewer"` and the `review` for reviewer answers. A handoff keeps the `ask` review and records who answered. ACP clients get a `tool_call_update` per review whose `_meta.autoReview.state` is `reviewing`, `allowed`, `blocked` or `escalated`.
+RPC clients receive `guard_review` events (`phase: "start" | "end"`; `end` carries the verdict). The session journal's `tool_approval_resolved` records and the extension event of the same name carry `by: "reviewer"` and the `review` for reviewer answers. A handoff keeps the `ask` review and records who answered. ACP clients get a `tool_call_update` per review whose `_meta.guard.state` is `reviewing`, `allowed`, `blocked` or `escalated`.
 
 ## Restricted folders
 
@@ -346,4 +346,4 @@ For `delete`, `move`, and `edit` patches containing deletion or rename operation
 
 Subagents normally run in `yolo` mode. The parent approves the `task` call. Per-tool denials still apply, and a call that needs a human answer is refused because subagents have no UI.
 
-In `auto-review`, subagents also run in `auto-review`. A subagent gets a snapshot of the root user's messages, submitted answers and instructions when it starts or resumes. Later changes to those instructions do not reach an already running subagent. The parent agent's assignment gives no permission and blocks nothing. If the reviewer cannot decide, the call is refused.
+In `guard`, subagents also run in `guard`. A subagent gets a snapshot of the root user's messages, submitted answers and instructions when it starts or resumes. Later changes to those instructions do not reach an already running subagent. The parent agent's assignment gives no permission and blocks nothing. If the reviewer cannot decide, the call is refused.

@@ -1,6 +1,6 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 /**
- * An escalated auto review call in the approval prompt: the reviewer's reason under the title,
+ * An escalated guard call in the approval prompt: the reviewer's reason under the title,
  * `Reviewer: <rationale>`, sanitized, wrapped over at most three rows until the prompt is
  * expanded, which a clipped reason always allows.
  */
@@ -33,7 +33,7 @@ function reasonRows(painted: readonly string[]): string[] {
 	return painted.slice(from, to).map(row => row.slice(1, -1).trim());
 }
 
-describe("approval prompt of an escalated auto review call", () => {
+describe("approval prompt of an escalated guard call", () => {
 	test("shows the reviewer's whole reason, wrapped, when three rows hold it", () => {
 		for (const width of [100, 60]) {
 			const painted = rows({ reviewNote: `Reviewer: ${RATIONALE}` }, width);

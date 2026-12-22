@@ -1,50 +1,50 @@
 /**
- * One session's auto review: reviews the approval prompts the mode raises and keeps the state those reviews
+ * One session's guard: reviews the approval prompts the mode raises and keeps the state those reviews
  * share (verdict cache, denial counters, recent denials, statistics). Everything here belongs to one
  * session and resets when its host switches to another.
  */
 import { logger, prompt, untilAborted } from "@oh-my-pi/pi-utils";
 import type { Settings } from "../config/settings";
 import type { ExtensionApprovalPrompt } from "../extensibility/extensions/types";
-import approvedTemplate from "../prompts/auto-review/approved.md" with { type: "text" };
+import approvedTemplate from "../prompts/guard/approved.md" with { type: "text" };
 import type { SessionEntry, SessionHeader } from "../session/session-entries";
 import type { ApprovalMode } from "../tools/approval";
 import type { ApprovalReview, ApprovalReviewer, ReviewableApproval } from "../tools/approval-review";
 import {
-	type AutoReviewAction,
-	type AutoReviewContextSources,
-	type AutoReviewDelegation,
-	type AutoReviewInstructionFile,
-	type AutoReviewInput,
-	type AutoReviewMark,
-	autoReviewDelegation,
-	autoReviewMark,
-	buildAutoReviewInput,
+	type GuardAction,
+	type GuardContextSources,
+	type GuardDelegation,
+	type GuardInstructionFile,
+	type GuardInput,
+	type GuardMark,
+	guardDelegation,
+	guardMark,
+	buildGuardInput,
 } from "./context";
 import {
-	type AutoReviewJudgment,
-	type AutoReviewModel,
-	type AutoReviewNote,
-	autoReviewFailure,
-	autoReviewNote,
-	autoReviewRationale,
-	runAutoReview,
+	type GuardJudgment,
+	type GuardModel,
+	type GuardNote,
+	guardFailure,
+	guardNote,
+	guardRationale,
+	runGuardReview,
 } from "./reviewer";
-import { AUTO_REVIEW_DENIAL_WINDOW, autoReviewOperator } from "./settings";
+import { GUARD_DENIAL_WINDOW, guardOperator } from "./settings";
 import type {
-	AutoReviewApprovalDetails,
-	AutoReviewDenial,
-	AutoReviewModelStatus,
-	AutoReviewEvent,
-	AutoReviewStateView,
-	AutoReviewStats,
-	AutoReviewVerdict,
+	GuardApprovalDetails,
+	GuardDenial,
+	GuardModelStatus,
+	GuardReviewEvent,
+	GuardStateView,
+	GuardStats,
+	GuardVerdict,
 } from "./types";
 
 type SessionIdentity = string | SessionHeader | null;
 
 /** What a controller reads from, and reports to, the session it belongs to. */
-export interface AutoReviewHost {
+export interface GuardHost {
 	readonly settings: Settings;
 	/** Header identity distinguishes a transcript reload from continuing the same session. */
 	sessionId(): SessionIdentity;
@@ -53,51 +53,51 @@ export interface AutoReviewHost {
 	/** The session's current branch, oldest first. */
 	entries(): readonly SessionEntry[];
 	writes(toolName: string): boolean;
-	instructionFiles(): readonly AutoReviewInstructionFile[];
+	instructionFiles(): readonly GuardInstructionFile[];
 	operatorInstructions?(): string | undefined;
 	/** True for a subagent, whose user-role messages come from its parent agent. */
 	subagent(): boolean;
 	/** What the session that spawned this subagent handed it; `undefined` in a root session. */
-	delegation(): AutoReviewDelegation | undefined;
+	delegation(): GuardDelegation | undefined;
 	/** Masks the session's named secrets in text that leaves it: the reviewer's prompt, a rationale, a summary. */
 	redact(text: string): string;
-	readonly model: AutoReviewModel;
-	emit(event: AutoReviewEvent): void;
+	readonly model: GuardModel;
+	emit(event: GuardReviewEvent): void;
 	/** Queue `text` for the agent as the note that the user approved `denial`. */
-	tellAgent(text: string, denial: AutoReviewApprovalDetails): void;
+	tellAgent(text: string, denial: GuardApprovalDetails): void;
 }
 
 const RECENT_DENIALS = 20;
 
-interface DenialRecord extends AutoReviewDenial {
+interface DenialRecord extends GuardDenial {
 	key: string;
 	epoch: string;
 	lastWrite: string;
 }
 
 interface CachedVerdict {
-	verdict: AutoReviewVerdict;
+	verdict: GuardVerdict;
 	evidence: string;
 }
 
 interface SettledVerdict {
-	input: AutoReviewInput;
-	verdict: AutoReviewVerdict;
+	input: GuardInput;
+	verdict: GuardVerdict;
 	allowOnce?: DenialRecord;
 }
 
 interface PreparedVerdict extends SettledVerdict {
-	status: AutoReviewModelStatus;
+	status: GuardModelStatus;
 }
 
 interface ReviewResult {
-	verdict: AutoReviewVerdict;
+	verdict: GuardVerdict;
 	report: ApprovalReview;
 }
 
-export class AutoReviewController implements AutoReviewStateView, ApprovalReviewer {
-	readonly mode = "auto-review";
-	readonly #host: AutoReviewHost;
+export class GuardController implements GuardStateView, ApprovalReviewer {
+	readonly mode = "guard";
+	readonly #host: GuardHost;
 	readonly #listeners = new Set<() => void>();
 	#sessionId: SessionIdentity;
 	#epoch = "";
@@ -116,9 +116,9 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 	#failures = 0;
 	#timed = 0;
 	#latencyMs = 0;
-	#modelStatus: AutoReviewModelStatus | undefined;
+	#modelStatus: GuardModelStatus | undefined;
 
-	constructor(host: AutoReviewHost) {
+	constructor(host: GuardHost) {
 		this.#host = host;
 		this.#sessionId = host.sessionId();
 	}
@@ -127,7 +127,7 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 		return this.#pending;
 	}
 
-	get stats(): AutoReviewStats {
+	get stats(): GuardStats {
 		this.#followSession();
 		return {
 			reviews: this.#reviews,
@@ -139,16 +139,16 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 		};
 	}
 
-	get recentDenials(): readonly AutoReviewDenial[] {
+	get recentDenials(): readonly GuardDenial[] {
 		this.#followSession();
 		return this.#denials.map(({ key: _key, epoch: _epoch, lastWrite: _lastWrite, ...denial }) => denial);
 	}
 
-	get modelStatus(): AutoReviewModelStatus | undefined {
+	get modelStatus(): GuardModelStatus | undefined {
 		return this.#modelStatus;
 	}
 
-	reviewerStatus(): AutoReviewModelStatus {
+	reviewerStatus(): GuardModelStatus {
 		return this.#host.model.status();
 	}
 
@@ -182,8 +182,8 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 	}
 
 	/** Whether the user has said nothing and no file was written since `mark`; no other activity unsettles a review. */
-	#stands(mark: AutoReviewMark, pendingId?: string, deniedId?: string): boolean {
-		const { epoch, lastWrite } = autoReviewMark(this.#sources(), pendingId, deniedId);
+	#stands(mark: GuardMark, pendingId?: string, deniedId?: string): boolean {
+		const { epoch, lastWrite } = guardMark(this.#sources(), pendingId, deniedId);
 		return epoch === mark.epoch && lastWrite === mark.lastWrite;
 	}
 
@@ -194,18 +194,18 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 
 	/**
 	 * Re-read which model a review would run on: after the approval mode, the model roles or the session's
-	 * model changed, and at session start. `undefined` outside auto review, where no review runs.
+	 * model changed, and at session start. `undefined` outside guard mode, where no review runs.
 	 */
-	refreshModelStatus(): AutoReviewModelStatus | undefined {
-		const status = this.#host.approvalMode() === "auto-review" ? this.#host.model.status() : undefined;
+	refreshModelStatus(): GuardModelStatus | undefined {
+		const status = this.#host.approvalMode() === "guard" ? this.#host.model.status() : undefined;
 		this.#modelStatus = status;
 		this.#changed();
 		return status;
 	}
 
 	/** What a subagent spawned from this session inherits as the user's authority. */
-	delegation(): AutoReviewDelegation {
-		return autoReviewDelegation(this.#sources(this.#host.model.status()));
+	delegation(): GuardDelegation {
+		return guardDelegation(this.#sources(this.#host.model.status()));
 	}
 
 	instructionFiles(): readonly string[] {
@@ -227,33 +227,33 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 	}
 
 	/** A standalone review has no competing answer and can commit immediately. */
-	async review(action: AutoReviewAction, signal?: AbortSignal): Promise<AutoReviewVerdict> {
+	async review(action: GuardAction, signal?: AbortSignal): Promise<GuardVerdict> {
 		const commit = await this.#prepare(action, signal);
 		return commit().verdict;
 	}
 
-	async #prepare(action: AutoReviewAction, signal?: AbortSignal): Promise<() => ReviewResult> {
+	async #prepare(action: GuardAction, signal?: AbortSignal): Promise<() => ReviewResult> {
 		signal?.throwIfAborted();
 		const sessionId = this.#host.sessionId();
 		const { toolCallId, toolName } = action;
 		// Pending activity brackets the model call. Only the winning answer changes review state.
 		this.#pending++;
-		const finish = (verdict: AutoReviewVerdict) => {
+		const finish = (verdict: GuardVerdict) => {
 			signal?.removeEventListener("abort", cancel);
 			this.#pending--;
-			this.#host.emit({ type: "auto_review", phase: "end", toolCallId, toolName, verdict });
+			this.#host.emit({ type: "guard_review", phase: "end", toolCallId, toolName, verdict });
 			this.#changed();
 		};
-		const cancel = () => finish({ ...autoReviewFailure({ kind: "cancelled" }), durationMs: 0 });
+		const cancel = () => finish({ ...guardFailure({ kind: "cancelled" }), durationMs: 0 });
 		signal?.addEventListener("abort", cancel, { once: true });
-		this.#host.emit({ type: "auto_review", phase: "start", toolCallId, toolName });
+		this.#host.emit({ type: "guard_review", phase: "start", toolCallId, toolName });
 		this.#changed();
 		let prepared: PreparedVerdict | undefined;
 		try {
 			prepared = await this.#judge(action, sessionId, signal);
 		} catch (error) {
 			signal?.throwIfAborted();
-			logger.warn("auto review failed", { error: String(error) });
+			logger.warn("guard review failed", { error: String(error) });
 		}
 		signal?.throwIfAborted();
 		let result: ReviewResult | undefined;
@@ -263,7 +263,7 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 			try {
 				result = this.#commit(action, sessionId, prepared);
 			} catch (error) {
-				logger.warn("auto review commit failed", { error: String(error) });
+				logger.warn("guard review commit failed", { error: String(error) });
 				result = this.#failure();
 			}
 			finish(result.verdict);
@@ -271,18 +271,18 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 		};
 	}
 
-	async #judge(action: AutoReviewAction, sessionId: SessionIdentity, signal?: AbortSignal): Promise<PreparedVerdict> {
+	async #judge(action: GuardAction, sessionId: SessionIdentity, signal?: AbortSignal): Promise<PreparedVerdict> {
 		const status = this.#host.model.status();
 		const started = performance.now();
-		const timeout = AbortSignal.timeout(autoReviewOperator.timeoutMs.get(this.#host.settings));
+		const timeout = AbortSignal.timeout(guardOperator.timeoutMs.get(this.#host.settings));
 		for (;;) {
-			const input = buildAutoReviewInput(this.#sources(status), action);
+			const input = buildGuardInput(this.#sources(status), action);
 			const settled = this.#settled(input, action);
 			if (settled) return { ...settled, status };
 			const judgment = await this.#consult(input.context, status, timeout, signal);
-			const verdict: AutoReviewVerdict = {
+			const verdict: GuardVerdict = {
 				...judgment,
-				rationale: autoReviewRationale(this.#host.redact(judgment.rationale)),
+				rationale: guardRationale(this.#host.redact(judgment.rationale)),
 				durationMs: Math.round(performance.now() - started),
 			};
 			const outdated =
@@ -294,7 +294,7 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 		}
 	}
 
-	#settled(input: AutoReviewInput, { masked, toolCallId }: AutoReviewAction): SettledVerdict | undefined {
+	#settled(input: GuardInput, { masked, toolCallId }: GuardAction): SettledVerdict | undefined {
 		if (this.#sessionId !== this.#host.sessionId()) return;
 		const { key, epoch, evidence } = input;
 		const grant = !masked && this.#approved.get(key);
@@ -305,43 +305,43 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 				verdict: {
 					outcome: "allow",
 					source: "cache",
-					rationale: autoReviewNote({ kind: "user-approved" }),
+					rationale: guardNote({ kind: "user-approved" }),
 					durationMs: 0,
 				},
 			};
 		}
 		const entry = !masked && epoch === this.#epoch ? this.#cache.get(key) : undefined;
-		const cached: AutoReviewVerdict | undefined =
+		const cached: GuardVerdict | undefined =
 			entry?.evidence === evidence ? { ...entry.verdict, source: "cache", durationMs: 0 } : undefined;
 		if (cached?.outcome === "allow") return { input, verdict: cached };
 		const limit = epoch === this.#epoch ? this.#limitReached() : undefined;
 		if (limit) {
 			return {
 				input,
-				verdict: { outcome: "ask", source: "breaker", rationale: autoReviewNote(limit), durationMs: 0 },
+				verdict: { outcome: "ask", source: "breaker", rationale: guardNote(limit), durationMs: 0 },
 			};
 		}
 		return cached && { input, verdict: cached };
 	}
 
 	#failure(): ReviewResult {
-		const verdict = { ...autoReviewFailure({ kind: "invalid" }), durationMs: 0 };
+		const verdict = { ...guardFailure({ kind: "invalid" }), durationMs: 0 };
 		this.#reviews++;
 		this.#escalated++;
 		this.#failures++;
 		return { verdict, report: { decision: "ask", via: "failure", reason: verdict.rationale } };
 	}
 
-	#commit(action: AutoReviewAction, sessionId: SessionIdentity, prepared: PreparedVerdict | undefined): ReviewResult {
+	#commit(action: GuardAction, sessionId: SessionIdentity, prepared: PreparedVerdict | undefined): ReviewResult {
 		if (sessionId !== this.#host.sessionId() || this.#host.approvalMode() !== this.mode) {
-			const verdict = { ...autoReviewFailure({ kind: "changed" }), durationMs: 0 };
+			const verdict = { ...guardFailure({ kind: "changed" }), durationMs: 0 };
 			return { verdict, report: { decision: "ask", via: "changed", reason: verdict.rationale } };
 		}
 		this.#followSession();
 		if (!prepared) return this.#failure();
 		const { input, status, allowOnce } = prepared;
 		const { key, epoch, lastWrite, evidence } = input;
-		const latest = autoReviewMark(this.#sources(), action.toolCallId);
+		const latest = guardMark(this.#sources(), action.toolCallId);
 		const current = epoch === latest.epoch;
 		const unchanged = current && lastWrite === latest.lastWrite;
 		if (latest.epoch !== this.#epoch) {
@@ -356,7 +356,7 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 			verdict.outcome === "allow" && (!unchanged || (allowOnce && this.#approved.get(key) !== allowOnce));
 		if (allowOnce && !changed) this.#approved.delete(key);
 		if (changed) {
-			verdict = { ...autoReviewFailure({ kind: "changed" }), durationMs: verdict.durationMs };
+			verdict = { ...guardFailure({ kind: "changed" }), durationMs: verdict.durationMs };
 		} else if (unchanged && !action.masked && verdict.source === "model") {
 			this.#cache.set(key, { verdict, evidence });
 		}
@@ -376,14 +376,14 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 		return { verdict, report: { decision, via: source === "cache" ? "cache" : "model", reason } };
 	}
 
-	#limitReached(): AutoReviewNote | undefined {
+	#limitReached(): GuardNote | undefined {
 		const { settings } = this.#host;
-		if (this.#consecutiveDenials >= autoReviewOperator.maxConsecutiveDenials.get(settings)) {
+		if (this.#consecutiveDenials >= guardOperator.maxConsecutiveDenials.get(settings)) {
 			return { kind: "limit-consecutive", count: this.#consecutiveDenials };
 		}
 		const count = this.#recentReviews.filter(denied => denied).length;
-		if (count >= autoReviewOperator.maxRecentDenials.get(settings)) {
-			return { kind: "limit-recent", count, window: AUTO_REVIEW_DENIAL_WINDOW };
+		if (count >= guardOperator.maxRecentDenials.get(settings)) {
+			return { kind: "limit-recent", count, window: GUARD_DENIAL_WINDOW };
 		}
 		return undefined;
 	}
@@ -391,30 +391,30 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 	/** Ask the model, turning every way it can fail to answer into a `failure` verdict. */
 	async #consult(
 		context: string,
-		status: AutoReviewModelStatus,
+		status: GuardModelStatus,
 		timeout: AbortSignal,
 		signal?: AbortSignal,
-	): Promise<AutoReviewJudgment> {
+	): Promise<GuardJudgment> {
 		const { model, settings } = this.#host;
-		if (status.kind === "unavailable") return autoReviewFailure({ kind: "no-model", reason: status.reason });
+		if (status.kind === "unavailable") return guardFailure({ kind: "no-model", reason: status.reason });
 		const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
 		try {
 			// Raced against the deadline too, so a model that ignores its signal cannot hold the call.
-			return await untilAborted(deadline, () => runAutoReview(model, context, deadline));
+			return await untilAborted(deadline, () => runGuardReview(model, context, deadline));
 		} catch (error) {
 			if (signal?.aborted) throw error;
 			if (timeout.aborted) {
-				const seconds = Math.round(autoReviewOperator.timeoutMs.get(settings) / 1000);
-				return autoReviewFailure({ kind: "timeout", seconds }, status.model);
+				const seconds = Math.round(guardOperator.timeoutMs.get(settings) / 1000);
+				return guardFailure({ kind: "timeout", seconds }, status.model);
 			}
 			const reason = error instanceof Error ? error.message : String(error);
-			logger.warn("auto review failed", { error: reason });
-			return autoReviewFailure({ kind: "model-error", reason }, status.model);
+			logger.warn("guard review failed", { error: reason });
+			return guardFailure({ kind: "model-error", reason }, status.model);
 		}
 	}
 
 	/** Count `verdict`; one reached in a user turn that has since ended (`current` false) moves no denial counter. */
-	#record(action: AutoReviewAction, input: AutoReviewInput, verdict: AutoReviewVerdict, current: boolean): void {
+	#record(action: GuardAction, input: GuardInput, verdict: GuardVerdict, current: boolean): void {
 		this.#reviews++;
 		if (verdict.source === "model" || verdict.durationMs > 0) {
 			this.#timed++;
@@ -422,7 +422,7 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 		}
 		if (verdict.source === "model" && current) {
 			this.#recentReviews.push(verdict.outcome === "deny");
-			if (this.#recentReviews.length > AUTO_REVIEW_DENIAL_WINDOW) this.#recentReviews.shift();
+			if (this.#recentReviews.length > GUARD_DENIAL_WINDOW) this.#recentReviews.shift();
 		}
 		if (verdict.source === "failure" || verdict.source === "timeout") this.#failures++;
 		if (verdict.outcome === "allow") {
@@ -454,7 +454,7 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 	}
 
 	/** `reviewer` is the model the prompt is for; a reader that builds no prompt leaves it out. */
-	#sources(reviewer?: AutoReviewModelStatus): AutoReviewContextSources {
+	#sources(reviewer?: GuardModelStatus): GuardContextSources {
 		const host = this.#host;
 		return {
 			entries: host.entries(),
@@ -488,7 +488,7 @@ export class AutoReviewController implements AutoReviewStateView, ApprovalReview
 			try {
 				listener();
 			} catch (error) {
-				logger.warn("auto review listener failed", { error: String(error) });
+				logger.warn("guard listener failed", { error: String(error) });
 			}
 		}
 	}

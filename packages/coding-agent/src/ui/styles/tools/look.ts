@@ -17,7 +17,7 @@ import { logger } from "@oh-my-pi/pi-utils";
 import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import type { TspTone, TspToolProps } from "@oh-my-pi/pi-wire";
 import type { HubRecentLine } from "../pickers/agent-hub";
-import type { AutoReviewMark } from "../../transcript/auto-review";
+import type { GuardMark } from "../../transcript/guard";
 
 /** Terminal-only facts on a `tool` node's `term` prop (the tool block's plus the view's). */
 export interface ToolTerm {
@@ -56,8 +56,8 @@ export interface ToolTerm {
 		readonly blob: string;
 		readonly source?: string;
 	}[];
-	/** The auto reviewer's mark, drawn under the card. */
-	readonly autoReview?: AutoReviewMark;
+	/** The reviewer's mark, drawn under the card. */
+	readonly guard?: GuardMark;
 	readonly [fact: string]: unknown;
 }
 

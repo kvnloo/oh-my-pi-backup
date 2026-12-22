@@ -116,15 +116,15 @@ afterEach(() => {
 });
 
 describe("AskTool form dialog", () => {
-	it("does not journal extra form data outside auto review", async () => {
+	it("does not journal extra form data outside guard mode", async () => {
 		const sessionManager = SessionManager.inMemory();
 		await ask({ formDialog: async () => ({ data: { store: "redis" } }) }, DB_FORM, { sessionManager });
 		expect(sessionManager.getBranchView()).toEqual([]);
 	});
 
-	it("keeps the journal quiet when auto-approve overrides auto review", async () => {
+	it("keeps the journal quiet when auto-approve overrides guard mode", async () => {
 		const sessionManager = SessionManager.inMemory();
-		const settings = Settings.isolated({ "tools.approvalMode": "auto-review", "ask.notify": "off" });
+		const settings = Settings.isolated({ "tools.approvalMode": "guard", "ask.notify": "off" });
 		const tool = new AskTool(createSession({ sessionManager, settings }));
 		const context = createContext({ formDialog: async () => ({ data: { store: "redis" } }) });
 		await tool.execute("ask", { html: DB_FORM }, undefined, undefined, { ...context, autoApprove: true });

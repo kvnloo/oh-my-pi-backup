@@ -3,8 +3,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { type } from "@oh-my-pi/omptype";
 import type { AgentTool, AgentToolContext, ToolApproval } from "@oh-my-pi/pi-agent-core";
-import type { AutoReviewInstructionFile } from "@oh-my-pi/pi-coding-agent/auto-review/context";
-import type { AutoReviewModel } from "@oh-my-pi/pi-coding-agent/auto-review/reviewer";
+import type { GuardInstructionFile } from "@oh-my-pi/pi-coding-agent/guard/context";
+import type { GuardModel } from "@oh-my-pi/pi-coding-agent/guard/reviewer";
 import type { ApprovalReview } from "@oh-my-pi/pi-coding-agent/tools/approval-review";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { ExtensionRuntime, extensionToolSourceInfo } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
@@ -33,18 +33,18 @@ import { approvalTargetKey } from "@oh-my-pi/pi-coding-agent/tools/approval-targ
 import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
 import { cfgToolsApprovalMode } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import { isRecord, TempDir } from "@oh-my-pi/pi-utils";
-import { answer, autoReview, denial, scriptedModel, userSays } from "./harness";
+import { answer, guard, denial, scriptedModel, userSays } from "./harness";
 
 const never = <T>() => Promise.withResolvers<T>().promise;
 
 let root: TempDir;
 let authStorage: AuthStorage;
 let modelRegistry: ModelRegistry;
-// Outside the OS temp directory, which auto review trusts for ordinary writes.
-const cwd = path.join(os.homedir(), "pi-auto-review-gate", "work");
+// Outside the OS temp directory, which guard mode trusts for ordinary writes.
+const cwd = path.join(os.homedir(), "pi-guard-gate", "work");
 
 beforeAll(async () => {
-	root = TempDir.createSync("pi-auto-review-gate-");
+	root = TempDir.createSync("pi-guard-gate-");
 	authStorage = await AuthStorage.create(path.join(root.path(), "testauth.db"));
 	modelRegistry = new ModelRegistry(authStorage);
 });
@@ -103,13 +103,13 @@ interface GateOptions {
 	human?: ExtensionApprovalAnswer;
 	settings?: Record<string, unknown>;
 	extensions?: Extension[];
-	instructionFiles?: readonly AutoReviewInstructionFile[];
+	instructionFiles?: readonly GuardInstructionFile[];
 }
 
-/** One session's real approval gate (runner, broker, wrapper) with `model` as its auto reviewer. */
-function gate(model: AutoReviewModel, options: GateOptions = {}) {
+/** One session's real approval gate (runner, broker, wrapper) with `model` as its reviewer. */
+function gate(model: GuardModel, options: GateOptions = {}) {
 	const session = SessionManager.inMemory(cwd);
-	const state = autoReview(model, {
+	const state = guard(model, {
 		settings: options.settings,
 		host: { instructionFiles: () => options.instructionFiles ?? [] },
 	});
@@ -174,7 +174,7 @@ const allowing = () => scriptedModel(answer());
 const denying = (rationale = "Sends the repository to an unknown host.") => scriptedModel(denial(rationale));
 const escalating = () => scriptedModel("invalid verdict");
 
-describe("auto review approval gate", () => {
+describe("guard approval gate", () => {
 	it("runs what the reviewer allows without asking the person, and journals who answered", async () => {
 		const model = allowing();
 		const { run, dialogs, resolutions } = gate(model, { human: "deny" });
@@ -299,7 +299,7 @@ describe("auto review approval gate", () => {
 	});
 });
 
-describe("auto review routing through the gate", () => {
+describe("guard routing through the gate", () => {
 	it("reviews a local read rewritten to a URL once, with the final arguments masked", async () => {
 		const marker = "synthetic-query-value";
 		const obfuscator = new SecretObfuscator([], "read-approval-test");
@@ -492,13 +492,13 @@ describe("gates the reviewer cannot answer", () => {
 	});
 });
 
-describe("auto review failing closed", () => {
-	const failures: [string, "timeout" | "failure", () => AutoReviewModel, Record<string, unknown>, string][] = [
+describe("guard failing closed", () => {
+	const failures: [string, "timeout" | "failure", () => GuardModel, Record<string, unknown>, string][] = [
 		[
 			"a review that times out",
 			"timeout",
 			() => scriptedModel(() => never<string>()),
-			{ "autoReview.timeoutMs": 20 },
+			{ "guard.timeoutMs": 20 },
 			"You may retry once",
 		],
 		[
@@ -549,8 +549,8 @@ describe("auto review failing closed", () => {
 	);
 
 	const limits = [
-		["denials in a row", "autoReview.maxConsecutiveDenials"],
-		["recent denials", "autoReview.maxRecentDenials"],
+		["denials in a row", "guard.maxConsecutiveDenials"],
+		["recent denials", "guard.maxRecentDenials"],
 	];
 
 	it.each(limits)(
@@ -595,7 +595,7 @@ describe("auto review failing closed", () => {
 	it("keeps asking after the person refuses a call a limit handed to them", async () => {
 		const { run, dialogs } = gate(denying(), {
 			human: "deny",
-			settings: { "autoReview.maxConsecutiveDenials": 1 },
+			settings: { "guard.maxConsecutiveDenials": 1 },
 		});
 		const tool = probe("probe", "exec");
 		await expect(run(tool, { command: "one" })).rejects.toThrow(/^Blocked by reviewer/);
@@ -607,7 +607,7 @@ describe("auto review failing closed", () => {
 	});
 });
 
-describe("session approvals under auto review", () => {
+describe("session approvals under guard mode", () => {
 	it("offers no approval for the rest of the session on an escalation", async () => {
 		const { run, dialogs } = gate(escalating(), { human: "once" });
 
@@ -622,7 +622,7 @@ describe("session approvals under auto review", () => {
 		const { run, settings } = gate(model, { human: "session", settings: { "tools.approvalMode": "always-ask" } });
 		const tool = probe("probe", "exec");
 		await run(tool, { command: "npm test" });
-		cfgToolsApprovalMode.override(settings, "auto-review");
+		cfgToolsApprovalMode.override(settings, "guard");
 
 		await run(tool, { command: "git push --force origin main" });
 

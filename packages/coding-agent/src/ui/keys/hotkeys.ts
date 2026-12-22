@@ -105,7 +105,7 @@ export function hotkeyGroups(keybindings: KeybindingsManager): HotkeyGroup[] {
 				{ keys: [act("app.plan.toggle")], action: "Toggle plan mode" },
 				{
 					keys: [act("app.approvalMode.cycle")],
-					action: "Cycle tool approval mode (ask, write, auto-review, yolo)",
+					action: "Cycle tool approval mode (ask, write, guard, yolo)",
 				},
 				{ keys: [act("app.history.search")], action: "Search prompt history" },
 				{ keys: [act("app.tools.expand")], action: "Toggle tool output expansion" },

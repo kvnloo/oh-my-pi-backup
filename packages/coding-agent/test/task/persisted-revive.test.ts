@@ -194,7 +194,7 @@ async function createPersistedSession(cwd: string, init: InitContract = {}): Pro
 }
 
 interface ReviveOwnerOptions {
-	autoReviewDelegation?: AgentSession["autoReviewDelegation"];
+	guardDelegation?: AgentSession["guardDelegation"];
 	extensionRoots?: () => EffectiveExtensionRoots;
 	preparedExtensions?: readonly PreparedExtension[];
 	/** The root's `allowRestrictedExtensionTools` policy. */
@@ -210,7 +210,7 @@ interface ReviveOwnerOptions {
 
 function createFactory(cwd: string, owner: ReviveOwnerOptions = {}) {
 	const parentSession = {
-		autoReviewDelegation: owner.autoReviewDelegation ?? (() => undefined),
+		guardDelegation: owner.guardDelegation ?? (() => undefined),
 		sessionManager: {
 			getCwd: () => cwd,
 			getArtifactManager: () => undefined,
@@ -928,17 +928,17 @@ describe("persisted subagent revival", () => {
 		expect(() => direct(parentModel)).toThrow(/not approved/);
 	});
 
-	it("uses the root's current auto review instructions when reviving a parked agent", async () => {
+	it("uses the root's current guard instructions when reviving a parked agent", async () => {
 		const created = stubCreate();
 		const cwd = makeTempDir();
 		const ref = createRef(await createPersistedSession(cwd));
 		let instruction = "Inspect the tests.";
 		const said = (text: string) => ({ entries: [{ author: "user" as const, label: "user", text }] });
-		const revive = await reviverFor(cwd, ref, { autoReviewDelegation: () => said(instruction) });
+		const revive = await reviverFor(cwd, ref, { guardDelegation: () => said(instruction) });
 		instruction = "Only read the docs.";
 		await revive(ref);
-		expect(cfgToolsApprovalMode.get(revivedSettings(created))).toBe("auto-review");
-		expect(created.options?.autoReviewDelegation).toEqual(said("Only read the docs."));
+		expect(cfgToolsApprovalMode.get(revivedSettings(created))).toBe("guard");
+		expect(created.options?.guardDelegation).toEqual(said("Only read the docs."));
 	});
 
 	it("restores the persisted per-agent advisor opt-in on cold revival", async () => {

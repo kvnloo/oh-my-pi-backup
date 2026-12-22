@@ -15,8 +15,8 @@ import { approvalTargetKey } from "@oh-my-pi/pi-coding-agent/tools/approval-targ
 import { GlobTool } from "@oh-my-pi/pi-coding-agent/tools/glob";
 import { isRecord } from "@oh-my-pi/pi-utils";
 
-// Resolution never touches the disk. The directory sits outside the OS temp directory, which `auto` also trusts.
-const cwd = path.join(os.homedir(), "pi-auto-review-routing", "work");
+// Resolution never touches the disk. The directory sits outside the OS temp directory, which `guard` also trusts.
+const cwd = path.join(os.homedir(), "pi-guard-routing", "work");
 
 function tool(name: string, approval: ToolApproval): AgentTool {
 	return {
@@ -58,7 +58,7 @@ function resolve(
 	const { policy, source } = resolveApproval(
 		subject,
 		args,
-		options.mode ?? "auto-review",
+		options.mode ?? "guard",
 		options.policies,
 		undefined,
 		sessionCwd === undefined ? undefined : { restrictedFolders: options.restricted ?? [], cwd: sessionCwd },
@@ -66,7 +66,7 @@ function resolve(
 	return { policy, source };
 }
 
-describe("auto review routing", () => {
+describe("guard routing", () => {
 	const session: ToolSession = {
 		cwd,
 		hasUI: true,
@@ -161,7 +161,7 @@ describe("auto review routing", () => {
 	});
 });
 
-describe("explicit gates in auto review", () => {
+describe("explicit gates in guard mode", () => {
 	it.each([
 		["a user deny", "deny", { policy: "deny", source: "user" }],
 		["a user prompt", "prompt", { policy: "prompt", source: "user" }],

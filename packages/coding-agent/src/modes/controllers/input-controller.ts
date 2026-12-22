@@ -47,7 +47,7 @@ import {
 	executeInlineBuiltinSlashCommand,
 	lookupBuiltinSlashCommand,
 } from "../../slash-commands/builtin-registry";
-import { cycleApprovalMode } from "../../slash-commands/helpers/auto-review";
+import { cycleApprovalMode } from "../../slash-commands/helpers/guard";
 import { restoreDetachedDraft } from "../../slash-commands/helpers/draft";
 import { parseSlashCommand } from "../../slash-commands/helpers/parse";
 import { parseConfiguredThinkingLevel } from "../../thinking/levels";

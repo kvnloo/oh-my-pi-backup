@@ -1,6 +1,6 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 /**
- * The status line's `Auto review` badge: shown while the approval mode is `auto-review`, beside the work mode's
+ * The status line's `Guard` badge: shown while the approval mode is `guard`, beside the work mode's
  * badge, counting the reviews in flight and warning when no reviewer model can run.
  */
 import { describe, expect, test } from "bun:test";
@@ -48,52 +48,52 @@ function modeView(state: StatusFacts) {
 	return segmentView("mode", state, effectiveStatusSettings(SETTINGS));
 }
 
-describe("status line auto badge", () => {
-	test("is absent unless the approval mode is auto", () => {
+describe("status line guard badge", () => {
+	test("is absent unless the approval mode is guard", () => {
 		expect(modeView(facts({}))).toBeNull();
 		expect(barRows(facts({}))).toEqual([]);
 	});
 
-	test("shows an accent Auto review badge in auto review", () => {
-		const view = modeView(facts({ autoReview: { pending: 0 } }));
-		expect(view?.spans).toEqual([{ t: "Auto review", s: "accent" }]);
+	test("shows an accent Guard badge in guard mode", () => {
+		const view = modeView(facts({ guard: { pending: 0 } }));
+		expect(view?.spans).toEqual([{ t: "Guard", s: "accent" }]);
 		expect(view?.tone).toBeUndefined();
-		expect(barRows(facts({ autoReview: { pending: 0 } }))).toEqual(["Auto review"]);
+		expect(barRows(facts({ guard: { pending: 0 } }))).toEqual(["Guard"]);
 	});
 
 	test("coexists with the plan badge", () => {
-		const state = facts({ plan: true, autoReview: { pending: 0 } });
+		const state = facts({ plan: true, guard: { pending: 0 } });
 		expect(
 			modeView(state)
 				?.spans.map(span => span.t)
 				.join(""),
-		).toBe("Plan · Auto review");
-		expect(barRows(state)).toEqual(["Plan · Auto review"]);
+		).toBe("Plan · Guard");
+		expect(barRows(state)).toEqual(["Plan · Guard"]);
 		// The plan badge alone is unchanged.
 		expect(barRows(facts({ plan: true }))).toEqual(["Plan"]);
 	});
 
 	test("counts the reviews in flight", () => {
-		const state = facts({ autoReview: { pending: 2 } });
+		const state = facts({ guard: { pending: 2 } });
 		expect(modeView(state)?.spans).toEqual([
-			{ t: "Auto review", s: "accent" },
+			{ t: "Guard", s: "accent" },
 			{ t: " reviewing 2", s: "dim" },
 		]);
-		expect(barRows(state)).toEqual(["Auto review reviewing 2"]);
+		expect(barRows(state)).toEqual(["Guard reviewing 2"]);
 	});
 
 	test("turns to the warning tone when no reviewer model can run", () => {
-		const state = facts({ autoReview: { pending: 0, unavailable: "no model for role autoReview\nor judge" } });
+		const state = facts({ guard: { pending: 0, unavailable: "no model for role guard\nor judge" } });
 		const view = modeView(state);
 		expect(view?.tone).toBe("warning");
 		expect(view?.spans.every(span => span.s === "warning")).toBe(true);
-		expect(view?.title).toBe("Auto review has no reviewer model: no model for role autoReview or judge");
-		expect(barRows(state)).toEqual(["[!] Auto review no reviewer"]);
+		expect(view?.title).toBe("Guard has no reviewer model: no model for role guard or judge");
+		expect(barRows(state)).toEqual(["[!] Guard no reviewer"]);
 	});
 
 	test("never overflows a narrow bar: the badge shows whole or gives way", () => {
-		const state = facts({ plan: true, autoReview: { pending: 12 } });
-		const whole = "Plan · Auto review reviewing 12";
+		const state = facts({ plan: true, guard: { pending: 12 } });
+		const whole = "Plan · Guard reviewing 12";
 		expect(barRows(state, 40)).toEqual([whole]);
 		expect(barRows(state, 10)).toEqual([]);
 		for (const width of [4, 16, 22, 26, 30]) {
@@ -103,18 +103,18 @@ describe("status line auto badge", () => {
 	});
 
 	test("updates the mode segment through the native backend", async () => {
-		const state = signal(facts({ autoReview: { pending: 1 } }));
+		const state = signal(facts({ guard: { pending: 1 } }));
 		const ui = await nativeShell();
 		await using _ = ui;
 		ui.shell.transcript.append(() => <StatusBarPreview settings={() => SETTINGS} facts={state} />);
 		expect(ui.node("seg", "mode").p).toMatchObject({
 			spans: [
-				{ t: "Auto review", s: "accent" },
+				{ t: "Guard", s: "accent" },
 				{ t: " reviewing 1", s: "dim" },
 			],
-			title: "Auto review: an AI reviewer approves or blocks risky actions",
+			title: "Guard: a second model approves or blocks risky actions",
 		});
-		state.set(facts({ autoReview: { pending: 0, unavailable: "no credentials" } }));
+		state.set(facts({ guard: { pending: 0, unavailable: "no credentials" } }));
 		expect(ui.node("seg", "mode").p).toMatchObject({ tone: "warning", icon: "warning" });
 	});
 });

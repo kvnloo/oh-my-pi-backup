@@ -4,11 +4,11 @@ import * as path from "node:path";
 import { resolveApproval } from "@oh-my-pi/pi-coding-agent/tools/approval";
 import { approvalTargetKey } from "@oh-my-pi/pi-coding-agent/tools/approval-targets";
 
-// Resolution never touches the disk. The directory sits outside the OS temp directory, which `auto` also trusts.
-const cwd = path.join(os.homedir(), "pi-auto-review-protected", "work");
+// Resolution never touches the disk. The directory sits outside the OS temp directory, which `guard` also trusts.
+const cwd = path.join(os.homedir(), "pi-guard-protected", "work");
 
 /**
- * How `auto` routes a write-tier call run from `root` that reports `targets` (paths relative to `root`,
+ * How `guard` routes a write-tier call run from `root` that reports `targets` (paths relative to `root`,
  * absolute paths or URLs) and, when given, names `touched` as the files it really rewrites.
  */
 function route(root: string, targets: string[], touched?: string[]) {
@@ -19,14 +19,14 @@ function route(root: string, targets: string[], touched?: string[]) {
 		approvalCacheTargets: () => targets.map(key),
 		...(touched && { touchedFiles: () => touched.map(key) }),
 	};
-	const { policy, source, reason } = resolveApproval(tool, {}, "auto-review", undefined, undefined, {
+	const { policy, source, reason } = resolveApproval(tool, {}, "guard", undefined, undefined, {
 		restrictedFolders: [],
 		cwd: root,
 	});
 	return { policy, source, reason };
 }
 
-describe("paths auto review never writes unreviewed", () => {
+describe("paths guard mode never writes unreviewed", () => {
 	it.each([
 		".git/hooks/pre-commit",
 		".git/config",
@@ -71,7 +71,7 @@ describe("paths auto review never writes unreviewed", () => {
 	});
 });
 
-describe("internal URLs in auto review", () => {
+describe("internal URLs in guard mode", () => {
 	it("runs a write to a sandbox-scoped URL", () => {
 		expect(route(cwd, ["local://notes.md"])).toMatchObject({ policy: "allow", source: "mode" });
 	});

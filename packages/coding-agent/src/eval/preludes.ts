@@ -248,7 +248,7 @@ async function approvePreludeInvocation(
 	if (refusal !== undefined) throw new Error(refusal);
 	const { answer, by } = outcome;
 	if (!ui && by !== "reviewer") {
-		if (mode === "auto-review") {
+		if (mode === "guard") {
 			throw new Error(
 				`Eval prelude "${definition.name}" needs a person's approval, but no interactive UI is available.`,
 			);

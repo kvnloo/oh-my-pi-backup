@@ -4,8 +4,8 @@ import { type } from "@oh-my-pi/omptype";
 import { Agent, type AgentTool, type AgentToolContext } from "@oh-my-pi/pi-agent-core";
 import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { AutoReviewModel } from "@oh-my-pi/pi-coding-agent/auto-review/reviewer";
-import type { AutoReviewVerdict } from "@oh-my-pi/pi-coding-agent/auto-review/types";
+import type { GuardModel } from "@oh-my-pi/pi-coding-agent/guard/reviewer";
+import type { GuardVerdict } from "@oh-my-pi/pi-coding-agent/guard/types";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { ExtensionRuntime } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
@@ -31,7 +31,7 @@ import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import type { WriteToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/write";
 import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
 import { TempDir } from "@oh-my-pi/pi-utils";
-import { answer, autoReview, denial, scriptedModel } from "./harness";
+import { answer, guard, denial, scriptedModel } from "./harness";
 
 let root: TempDir;
 let authStorage: AuthStorage;
@@ -39,7 +39,7 @@ let modelRegistry: ModelRegistry;
 const sessions: AgentSession[] = [];
 
 beforeAll(async () => {
-	root = TempDir.createSync("pi-auto-review-acp-");
+	root = TempDir.createSync("pi-guard-acp-");
 	authStorage = await AuthStorage.create(path.join(root.path(), "testauth.db"));
 	modelRegistry = new ModelRegistry(authStorage, root.join("models.yml"));
 });
@@ -96,10 +96,10 @@ function rewriting(input: Record<string, unknown>): Extension {
 
 /**
  * An ACP session whose `bash` sits behind the session's approval gate and the client's permission gate,
- * with `model` as its auto reviewer and a client that answers every request with `kind`.
+ * with `model` as its reviewer and a client that answers every request with `kind`.
  */
 async function acpSession(
-	model: AutoReviewModel,
+	model: GuardModel,
 	kind: ClientBridgePermissionOption["kind"],
 	options: { mode?: string; extensions?: Extension[] } = {},
 ) {
@@ -108,7 +108,7 @@ async function acpSession(
 	const sessionManager = SessionManager.inMemory(cwd);
 	const settings = Settings.isolated({
 		"compaction.enabled": false,
-		"tools.approvalMode": options.mode ?? "auto-review",
+		"tools.approvalMode": options.mode ?? "guard",
 	});
 	const runner = new ExtensionRunner(
 		options.extensions ?? [],
@@ -151,7 +151,7 @@ async function acpSession(
 	session.setClientBridge(bridge);
 	await session.setActiveToolsByName(["bash"]);
 	// The session installed its own reviewer; this one answers from the script.
-	runner.approvalReviewer = autoReview(model, { host: { settings } }).controller;
+	runner.approvalReviewer = guard(model, { host: { settings } }).controller;
 	const context = {
 		sessionManager,
 		modelRegistry,
@@ -173,7 +173,7 @@ async function acpSession(
 const allowing = () => scriptedModel(answer());
 const denying = () => scriptedModel(denial());
 
-describe("auto review behind an ACP client", () => {
+describe("guard behind an ACP client", () => {
 	it("runs what the reviewer allows without asking the client", async () => {
 		const model = allowing();
 		const { run, ran, asked } = await acpSession(model, "reject_once");
@@ -214,7 +214,7 @@ describe("auto review behind an ACP client", () => {
 		const { run, ran, asked, settings } = await acpSession(model, "allow_always", { mode: "always-ask" });
 		await run("npm test");
 		expect(asked).toHaveLength(1);
-		cfgToolsApprovalMode.override(settings, "auto-review");
+		cfgToolsApprovalMode.override(settings, "guard");
 
 		await run("git push --force origin main");
 
@@ -226,7 +226,7 @@ describe("auto review behind an ACP client", () => {
 		const model = allowing();
 		const { run, asked, settings } = await acpSession(model, "allow_always", { mode: "always-ask" });
 		await run("npm test");
-		cfgToolsApprovalMode.override(settings, "auto-review");
+		cfgToolsApprovalMode.override(settings, "guard");
 		cfgToolsApproval.override(settings, { bash: "prompt" });
 
 		// This client only selects "always allow", which cannot satisfy a per-call prompt.
@@ -236,11 +236,11 @@ describe("auto review behind an ACP client", () => {
 		expect(model.requests).toHaveLength(0);
 	});
 
-	it("keeps a client's earlier rejection when auto review starts", async () => {
+	it("keeps a client's earlier rejection when guard mode starts", async () => {
 		const model = allowing();
 		const { run, ran, asked, settings } = await acpSession(model, "reject_always", { mode: "always-ask" });
 		await expect(run("npm test")).rejects.toThrow(/rejected by user/);
-		cfgToolsApprovalMode.override(settings, "auto-review");
+		cfgToolsApprovalMode.override(settings, "guard");
 
 		await expect(run("npm test")).rejects.toThrow(/rejected by user/);
 		expect(asked).toHaveLength(1);
@@ -262,7 +262,7 @@ describe("auto review behind an ACP client", () => {
 	});
 });
 
-it("keeps editor locations off an ACP write permission request outside auto review", async () => {
+it("keeps editor locations off an ACP write permission request outside guard mode", async () => {
 	const { settings, asked, runner, context } = await acpSession(allowing(), "reject_once", { mode: "always-ask" });
 	const write = new WriteTool({ settings, cwd: root.path() } as ToolSession);
 	const tool = new ExtensionToolWrapper<typeof write.parameters, WriteToolDetails>(write, runner);
@@ -273,19 +273,19 @@ it("keeps editor locations off an ACP write permission request outside auto revi
 	expect(asked[0].toolCall.locations).toBeUndefined();
 });
 
-describe("auto reviews on the ACP session stream", () => {
+describe("guard reviews on the ACP session stream", () => {
 	const updates = (event: object) =>
 		mapAgentSessionEventToAcpSessionUpdates(event as AgentSessionEvent, "session-1").map(
 			notification => notification.update,
 		);
-	const verdict = (fields: Partial<AutoReviewVerdict>): AutoReviewVerdict => ({
+	const verdict = (fields: Partial<GuardVerdict>): GuardVerdict => ({
 		outcome: "allow",
 		source: "model",
 		rationale: "Routine.",
 		durationMs: 12,
 		...fields,
 	});
-	const review = { type: "auto_review", toolCallId: "call-1", toolName: "bash" };
+	const review = { type: "guard_review", toolCallId: "call-1", toolName: "bash" };
 
 	it("marks a call as under review", () => {
 		expect(updates({ ...review, phase: "start" })).toMatchObject([
@@ -293,7 +293,7 @@ describe("auto reviews on the ACP session stream", () => {
 				sessionUpdate: "tool_call_update",
 				toolCallId: "call-1",
 				status: "pending",
-				_meta: { autoReview: { state: "reviewing" } },
+				_meta: { guard: { state: "reviewing" } },
 			},
 		]);
 	});
@@ -314,7 +314,7 @@ describe("auto reviews on the ACP session stream", () => {
 				sessionUpdate: "tool_call_update",
 				toolCallId: "call-1",
 				status,
-				_meta: { autoReview: { state, rationale: "Because." } },
+				_meta: { guard: { state, rationale: "Because." } },
 			},
 		]);
 	});

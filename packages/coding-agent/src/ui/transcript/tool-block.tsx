@@ -55,14 +55,7 @@ import { recentActivityLine } from "../overlays/pickers/agent-hub-model";
 import type { HubRecentLine } from "../styles/pickers/agent-hub";
 import type { ToolTerm } from "../styles/tools/look";
 import type { ToolActivity, ToolPresenter, ToolResult, ToolView, ToolViewState } from "../tools/contract";
-import {
-	AUTO_REVIEW_BLOCKED_TITLE,
-	type AutoReview,
-	autoReviewBadge,
-	autoReviewBlockedView,
-	autoReviewMark,
-	isAutoReviewDeny,
-} from "./auto-review";
+import { GUARD_BLOCKED_TITLE, type GuardState, guardBadge, guardBlockedView, guardMark, isGuardDeny } from "./guard";
 import { defaultPresenter } from "../tools/default";
 import { mcpPresenter } from "../tools/mcp";
 import { toolPresenter } from "../tools/registry";
@@ -243,7 +236,7 @@ export class ToolCall {
 	readonly #streamPreview = signal<unknown>(undefined);
 	/** Unfolded as a job's thread. */
 	readonly #thread = signal<ToolThread | undefined>(undefined);
-	readonly #autoReview = signal<AutoReview | undefined>(undefined);
+	readonly #guard = signal<GuardState | undefined>(undefined);
 	/** A wait card's job whose output its console shows (its tile clicked). */
 	readonly #openJob = signal<string | undefined>(undefined);
 	/** The earlier waits and job output a wait card stands for ({@link setRun}). */
@@ -379,8 +372,8 @@ export class ToolCall {
 
 	#viewOf(): ToolView | undefined {
 		const state = this.state();
-		const review = this.#autoReview();
-		if (isAutoReviewDeny(review)) return autoReviewBlockedView(this.#summary(), review, state.expanded);
+		const review = this.#guard();
+		if (isGuardDeny(review)) return guardBlockedView(this.#summary(), review, state.expanded);
 		const args = this.#displayArgs();
 		const result = this.#result();
 		// A call skipped to service steering input never ran: the generic card says so.
@@ -535,9 +528,9 @@ export class ToolCall {
 		this.#showImages.set(show);
 	}
 
-	/** The auto reviewer's state for this call: reviewing, its verdict, or none. */
-	setAutoReview(review: AutoReview | undefined): void {
-		this.#autoReview.set(review);
+	/** The reviewer's state for this call: reviewing, its verdict, or none. */
+	setGuardState(review: GuardState | undefined): void {
+		this.#guard.set(review);
 	}
 
 	/** An extension transcript presenter's answer for this call. */
@@ -757,7 +750,7 @@ export class ToolCall {
 			shellTouched: this.#shellTouched,
 			shellPending: this.#shell ? this.#shellPending : undefined,
 			activityVisible: this.#activityVisible,
-			autoReview: this.#autoReview,
+			guard: this.#guard,
 			showImages: this.#showImages,
 			presentation: () => {
 				const presentation = this.#presentation();
@@ -784,7 +777,7 @@ interface ToolCallFacts {
 	readonly shellTouched: Accessor<number>;
 	readonly shellPending: Accessor<boolean> | undefined;
 	readonly activityVisible: Accessor<boolean>;
-	readonly autoReview: Accessor<AutoReview | undefined>;
+	readonly guard: Accessor<GuardState | undefined>;
 	readonly showImages: Accessor<boolean>;
 	readonly presentation: Accessor<ToolPresentation>;
 	readonly activity: Accessor<ToolActivity>;
@@ -927,8 +920,8 @@ export interface ToolNodeInput {
 	readonly showImages?: boolean;
 	/** The result's image placeholders and the images they link to. */
 	readonly imageLinks?: readonly ImagePlaceholderLink[];
-	/** The auto reviewer's state for the call. */
-	readonly autoReview?: AutoReview;
+	/** The reviewer's state for the call. */
+	readonly guard?: GuardState;
 }
 
 /** An image placeholder (`[Image: [image/png] 1x1]`) a look may draw, and the image it opens. */
@@ -1010,7 +1003,7 @@ export function toolNodeProps(input: ToolNodeInput): ToolNodeProps {
 	const settled = status !== "pending" && status !== "running";
 	const tone: TspTone | undefined = input.interruptSkip ? "info" : view?.tone;
 	// A review whose end never arrived (the call was aborted under it) stops showing once the call is over.
-	const review = autoReviewMark(input.autoReview);
+	const review = guardMark(input.guard);
 	const mark = review?.state === "reviewing" && !live ? undefined : review;
 	const inline = compact || view?.inline === true;
 	const concise = presentation === "concise" ? input.activityLine : undefined;
@@ -1038,7 +1031,7 @@ export function toolNodeProps(input: ToolNodeInput): ToolNodeProps {
 					command: head?.command,
 					href: head?.href,
 					meta: head?.meta,
-					badges: mark ? [...(head?.badges ?? []), autoReviewBadge(mark)] : head?.badges,
+					badges: mark ? [...(head?.badges ?? []), guardBadge(mark)] : head?.badges,
 				}),
 		age: status === "running" ? (input.elapsedMs ?? 0) : undefined,
 		took: settled && input.elapsedMs !== undefined ? input.elapsedMs : undefined,
@@ -1065,7 +1058,7 @@ export function toolNodeProps(input: ToolNodeInput): ToolNodeProps {
 			...(view?.inline ? { inline: true } : {}),
 			...(input.showImages === false ? { showImages: false } : {}),
 			...(input.imageLinks ? { imageLinks: input.imageLinks } : {}),
-			...(mark && !compact ? { autoReview: mark } : {}),
+			...(mark && !compact ? { guard: mark } : {}),
 		},
 	};
 }
@@ -1153,10 +1146,10 @@ export function ToolBlock(props: { readonly call: ToolCall }): JSXNode {
 			elapsedMs: state.elapsedMs,
 			sealedWithoutResult: facts.sealed() && (result === undefined || facts.partial()),
 			interruptSkip: result !== undefined && !facts.partial() && isInterruptSkip(result),
-			// Hidden tool activity still shows a call auto review blocked: the user decides whether to allow it.
+			// Hidden tool activity still shows a call guard blocked: the user decides whether to allow it.
 			// A `wait` skipped for steering input waited for nothing: it leaves no card.
 			hidden:
-				(!facts.activityVisible() && !isAutoReviewDeny(facts.autoReview())) ||
+				(!facts.activityVisible() && !isGuardDeny(facts.guard())) ||
 				(call.name === "wait" && result !== undefined && !facts.partial() && isInterruptSkip(result)),
 			presentation: facts.presentation(),
 			activity: facts.activity(),
@@ -1167,7 +1160,7 @@ export function ToolBlock(props: { readonly call: ToolCall }): JSXNode {
 			args: facts.args(),
 			showImages: facts.showImages(),
 			imageLinks: imageLinks(),
-			autoReview: facts.autoReview(),
+			guard: facts.guard(),
 		});
 	});
 	// The block going away takes its inspector with it and ends a playing replay.
@@ -1284,7 +1277,7 @@ export function conciseActivityLine(call: ConciseCall): HubRecentLine {
 function conciseLine(call: ToolCall): HubRecentLine {
 	const status = ACTIVITY_STATUS[call.status()];
 	const result = call.facts.result();
-	const review = call.facts.autoReview();
+	const review = call.facts.guard();
 	return conciseActivityLine({
 		name: call.name,
 		args: call.facts.args(),
@@ -1292,9 +1285,7 @@ function conciseLine(call: ToolCall): HubRecentLine {
 		status,
 		...(status === "error" && result
 			? {
-					error: isAutoReviewDeny(review)
-						? `${AUTO_REVIEW_BLOCKED_TITLE}: ${review.rationale}`
-						: resultTextOnly(result),
+					error: isGuardDeny(review) ? `${GUARD_BLOCKED_TITLE}: ${review.rationale}` : resultTextOnly(result),
 				}
 			: {}),
 	});

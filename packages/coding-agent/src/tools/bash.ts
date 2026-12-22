@@ -1031,7 +1031,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		}
 		if (
 			decision.kind === "allow" &&
-			(authorityDecision.kind === "allow" || configuredApprovalMode(this.session.settings) !== "auto-review")
+			(authorityDecision.kind === "allow" || configuredApprovalMode(this.session.settings) !== "guard")
 		)
 			return { tier: "write", policy: "allow" };
 		return "exec";
@@ -1069,8 +1069,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		const { settings } = this.session;
 		return (
 			cfgBashAllowCompoundCommands.get(settings) &&
-			(configuredApprovalMode(settings) !== "auto-review" ||
-				cfgBashAllowCompoundCommands.get(settings.grantAuthority()))
+			(configuredApprovalMode(settings) !== "guard" || cfgBashAllowCompoundCommands.get(settings.grantAuthority()))
 		);
 	}
 
@@ -1137,7 +1136,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				!promptRule &&
 				authorityRule?.approval !== "deny" &&
 				segmentRule?.approval === "allow" &&
-				(authorityRule?.approval === "allow" || configuredApprovalMode(this.session.settings) !== "auto-review");
+				(authorityRule?.approval === "allow" || configuredApprovalMode(this.session.settings) !== "guard");
 			if (mutatesShellState) chainUntainted = false;
 			if (covered && segmentRule) {
 				rows.push(`  ✓ ${truncateForPrompt(clause.text)} (allowed: ${segmentRule.match})`);

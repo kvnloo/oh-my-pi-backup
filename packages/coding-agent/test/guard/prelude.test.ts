@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "bun:test";
 import type { AgentToolContext, AgentToolResult } from "@oh-my-pi/pi-agent-core";
-import type { AutoReviewModel } from "@oh-my-pi/pi-coding-agent/auto-review/reviewer";
+import type { GuardModel } from "@oh-my-pi/pi-coding-agent/guard/reviewer";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { EvalPreludeDefinition } from "@oh-my-pi/pi-coding-agent/eval";
 import { invokeEvalPrelude } from "@oh-my-pi/pi-coding-agent/eval";
@@ -9,13 +9,13 @@ import { SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets/obfuscator";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { ApprovalBroker } from "@oh-my-pi/pi-coding-agent/tools/approval";
-import { answer, autoReview, denial, scriptedModel } from "./harness";
+import { answer, guard, denial, scriptedModel } from "./harness";
 
 const ran: AgentToolResult<unknown> = { content: [{ type: "text", text: "ran" }] };
 
 /** A headless prelude call with `model` as the session's reviewer. */
 function call(
-	model: AutoReviewModel,
+	model: GuardModel,
 	{
 		name = "probe",
 		approval = "exec",
@@ -38,7 +38,7 @@ function call(
 		approval,
 		invoke,
 	};
-	const reviewer = autoReview(model).controller;
+	const reviewer = guard(model).controller;
 	const journal = SessionManager.inMemory();
 	const broker = new ApprovalBroker({
 		hasHandlers: () => false,
@@ -55,7 +55,7 @@ function call(
 		getEvalPreludes: () => [definition],
 	};
 	const context = {
-		settings: Settings.isolated({ "tools.approvalMode": "auto-review" }),
+		settings: Settings.isolated({ "tools.approvalMode": "guard" }),
 		hasUI: false,
 		approvalBroker: broker,
 		toolSecrets: obfuscator && {
@@ -66,7 +66,7 @@ function call(
 	return { result: invokeEvalPrelude(name, parameters, { session, toolCallId: "call", context }), invoke };
 }
 
-describe("eval prelude host calls under auto review", () => {
+describe("eval prelude host calls under guard mode", () => {
 	it("reviews a read prelude even when it shares a built-in name, masking only the review", async () => {
 		const marker = "synthetic-prelude-value";
 		const obfuscator = new SecretObfuscator([], "prelude-test");

@@ -64,7 +64,7 @@ import {
 } from "./advisor/watchdog";
 import { AsyncJobManager, type AsyncJobManagerApi } from "./async";
 import { AutoLearnController, buildAutoLearnInstructions } from "./autolearn/controller";
-import type { AutoReviewDelegation } from "./auto-review/context";
+import type { GuardDelegation } from "./guard/context";
 import { createAutoresearchExtension } from "./autoresearch";
 import { loadCapability, reset as resetCapabilities } from "./capability";
 import {
@@ -1291,8 +1291,8 @@ export interface CreateAgentSessionOptions {
 	/** Whether to auto-approve all tool calls (--auto-approve CLI flag). Default: false */
 	autoApprove?: boolean;
 
-	/** User instructions inherited from a parent in `auto-review` mode. See {@link AgentSession.autoReviewDelegation}. */
-	autoReviewDelegation?: AutoReviewDelegation;
+	/** User instructions inherited from a parent in `guard` mode. See {@link AgentSession.guardDelegation}. */
+	guardDelegation?: GuardDelegation;
 }
 
 /** Result from createAgentSession */
@@ -3148,7 +3148,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			getActiveModel: () => agent?.state.model ?? model,
 			getThinkingLevel: () => session?.thinkingLevel,
 			getServiceTierByFamily: () => session?.serviceTierByFamily,
-			getAutoReviewDelegation: () => session?.autoReviewDelegation(),
+			getGuardDelegation: () => session?.guardDelegation(),
 			getImageAttachments: () => session?.getImageAttachments() ?? [],
 			resolveVideoAttachment: videoId => session?.resolveVideoAttachment(videoId),
 			getVideoInlineMediaBytes: () => session?.getVideoInlineMediaBytes() ?? 0,
@@ -6284,7 +6284,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			extensionPaths,
 			disableExtensionDiscovery: options.disableExtensionDiscovery,
 			autoApprove: options.autoApprove,
-			autoReviewDelegation: options.autoReviewDelegation,
+			guardDelegation: options.guardDelegation,
 			scoutAllowedBySpawnPolicy: isScoutSpawnable(undefined, options.spawns ?? "*"),
 			evalKernelOwnerId,
 			// Children borrow their parent's manager but never dispose it.

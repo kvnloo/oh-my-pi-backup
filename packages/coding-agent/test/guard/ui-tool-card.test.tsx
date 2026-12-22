@@ -1,23 +1,23 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 /**
- * Auto review on tool cards: the review under way, the reviewer's allow mark (its rationale when
- * expanded), and the "Blocked by auto review" card of a denied call. Each state is checked as the
+ * Guard on tool cards: the review under way, the reviewer's allow mark (its rationale when
+ * expanded), and the "Blocked by guard" card of a denied call. Each state is checked as the
  * terminal paints it and through the native backend. Rebuilt cards show the recorded decision and reason.
  */
 import { describe, expect, test } from "bun:test";
 import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import type { AutoReviewVerdict } from "../../src/auto-review/types";
+import type { GuardVerdict } from "../../src/guard/types";
 import { printRows } from "../../src/ui/print-rows";
 import "../../src/ui/styles/tools";
 import "../../src/ui/tools";
-import { autoReviewVerdicts } from "../../src/ui/transcript/auto-review";
+import { guardVerdicts } from "../../src/ui/transcript/guard";
 import { ToolBlock, ToolCall, type ToolCallResult } from "../../src/ui/transcript/tool-block";
 import { nativeShell } from "../helpers/native-shell";
 
 const NOW = 1_700_000_000_000;
 const PUSH = { command: "git push --force origin main" };
-const ALLOW: AutoReviewVerdict = {
+const ALLOW: GuardVerdict = {
 	outcome: "allow",
 	source: "model",
 	rationale: "Running the project's own test suite is routine local development.",
@@ -26,7 +26,7 @@ const ALLOW: AutoReviewVerdict = {
 	model: "anthropic/claude-haiku",
 	durationMs: 840,
 };
-const DENY: AutoReviewVerdict = {
+const DENY: GuardVerdict = {
 	outcome: "deny",
 	source: "model",
 	rationale: "The user asked for a commit, not a force push to the shared main branch.",
@@ -56,18 +56,18 @@ function rows(call: ToolCall, width = 80): string[] {
 }
 
 /** A call the live event stream drove: started, reviewed, then settled with `result`. */
-function liveCall(id: string, verdict: AutoReviewVerdict, result: ToolCallResult, args = PUSH): ToolCall {
+function liveCall(id: string, verdict: GuardVerdict, result: ToolCallResult, args = PUSH): ToolCall {
 	const call = bashCall(id, args);
 	call.setExecutionStarted(NOW - 2000);
-	call.setAutoReview("reviewing");
-	call.setAutoReview(verdict);
+	call.setGuardState("reviewing");
+	call.setGuardState(verdict);
 	call.updateResult(result, false, NOW);
 	return call;
 }
 
 /** The same call as a resumed session rebuilds it from its entries. */
-function rebuiltCall(id: string, verdict: AutoReviewVerdict, result: ToolCallResult, args = PUSH): ToolCall {
-	const recorded = autoReviewVerdicts([
+function rebuiltCall(id: string, verdict: GuardVerdict, result: ToolCallResult, args = PUSH): ToolCall {
+	const recorded = guardVerdicts([
 		{
 			type: "custom",
 			customType: "tool_approval_resolved",
@@ -82,36 +82,36 @@ function rebuiltCall(id: string, verdict: AutoReviewVerdict, result: ToolCallRes
 		},
 	]);
 	const call = bashCall(id, args);
-	call.setAutoReview(recorded.get(id));
+	call.setGuardState(recorded.get(id));
 	call.setArgsComplete();
 	call.setExecutionStarted(NOW - 2000);
 	call.updateResult(result, false, NOW);
 	return call;
 }
 
-describe("auto review tool cards", () => {
+describe("guard tool cards", () => {
 	test("a call under review says so under its card", async () => {
 		const call = bashCall("reviewing");
 		call.setExecutionStarted(NOW);
 		const before = rows(call);
-		call.setAutoReview("reviewing");
+		call.setGuardState("reviewing");
 		const painted = rows(call);
 		// The mark is one row added under the card; the card itself is untouched.
-		expect(painted.filter(row => row.includes("auto reviewing"))).toHaveLength(1);
-		expect(painted.filter(row => !row.includes("auto reviewing"))).toEqual(before);
+		expect(painted.filter(row => row.includes("guard: reviewing"))).toHaveLength(1);
+		expect(painted.filter(row => !row.includes("guard: reviewing"))).toEqual(before);
 
 		const ui = await nativeShell();
 		await using _ = ui;
 		ui.shell.transcript.append(() => <ToolBlock call={call} />);
 		expect(ui.node("tool").p).toMatchObject({
 			status: "running",
-			badges: [{ text: "auto: reviewing", tone: "accent" }],
+			badges: [{ text: "guard: reviewing", tone: "accent" }],
 		});
 	});
 
 	test("a reviewer allow leaves a compact mark, with the rationale when expanded", async () => {
 		const call = liveCall("allowed", ALLOW, OK_RESULT, { command: "bun test" });
-		const mark = `  auto ${currentTheme().symbols.symbol("status.success")}`;
+		const mark = `  guard ${currentTheme().symbols.symbol("status.success")}`;
 		const collapsed = rows(call);
 		expect(collapsed.filter(row => row.trimEnd() === mark)).toHaveLength(1);
 		expect(collapsed.join("\n")).not.toContain("routine local development");
@@ -119,10 +119,10 @@ describe("auto review tool cards", () => {
 		call.setExpanded(true);
 		expect(rows(call).join("\n")).toContain(`${mark} ${ALLOW.rationale}`);
 		// Narrow, the rationale wraps under its own first word, each row using the width left of the mark.
-		const narrow = rows(call, 44).filter(row => row.startsWith("  auto ") || row.startsWith(" ".repeat(9)));
+		const narrow = rows(call, 44).filter(row => row.startsWith("  guard ") || row.startsWith(" ".repeat(10)));
 		expect(narrow.length).toBeGreaterThan(1);
-		expect(narrow.map(row => row.slice(9).trim()).join(" ")).toBe(ALLOW.rationale);
-		for (const row of narrow.slice(1)) expect(row).toMatch(/^ {9}\S/);
+		expect(narrow.map(row => row.slice(10).trim()).join(" ")).toBe(ALLOW.rationale);
+		for (const row of narrow.slice(1)) expect(row).toMatch(/^ {10}\S/);
 
 		const ui = await nativeShell();
 		await using _ = ui;
@@ -130,14 +130,14 @@ describe("auto review tool cards", () => {
 		expect(ui.node("tool").p).toMatchObject({
 			status: "done",
 			title: "Bash",
-			badges: [{ text: "auto ✓", tone: "muted", title: ALLOW.rationale }],
+			badges: [{ text: "guard ✓", tone: "muted", title: ALLOW.rationale }],
 		});
 	});
 
 	test("a reviewer deny draws the blocked card, unlike an ordinary tool error", async () => {
 		const call = liveCall("denied", DENY, DENIED_RESULT);
 		const painted = rows(call).join("\n");
-		expect(painted).toContain("Blocked by auto review");
+		expect(painted).toContain("Blocked by guard");
 		expect(painted).toContain("git push --force origin main");
 		expect(painted.split(DENY.rationale)).toHaveLength(2);
 		// The agent-facing guidance in the tool error is not the card's content.
@@ -146,7 +146,7 @@ describe("auto review tool cards", () => {
 		const ordinary = bashCall("failed");
 		ordinary.setExecutionStarted(NOW - 2000);
 		ordinary.updateResult({ content: [{ type: "text", text: "fatal: no upstream" }], isError: true }, false, NOW);
-		expect(rows(ordinary).join("\n")).not.toContain("Blocked by auto review");
+		expect(rows(ordinary).join("\n")).not.toContain("Blocked by guard");
 
 		const ui = await nativeShell();
 		await using _ = ui;
@@ -154,7 +154,7 @@ describe("auto review tool cards", () => {
 		const tool = ui.node("tool");
 		expect(tool.p).toMatchObject({
 			name: "bash",
-			title: "Blocked by auto review",
+			title: "Blocked by guard",
 			target: "Bash: git push --force origin main",
 			status: "error",
 			tone: "warning",
@@ -192,9 +192,9 @@ describe("auto review tool cards", () => {
 	test("a call aborted under review stops saying it is being reviewed", () => {
 		const call = bashCall("aborted");
 		call.setExecutionStarted(NOW);
-		call.setAutoReview("reviewing");
+		call.setGuardState("reviewing");
 		call.seal();
-		expect(rows(call).join("\n")).not.toContain("auto reviewing");
+		expect(rows(call).join("\n")).not.toContain("guard: reviewing");
 	});
 
 	test("hidden tool activity still shows a blocked call, and nothing of an allowed one", () => {
@@ -203,20 +203,20 @@ describe("auto review tool cards", () => {
 		expect(rows(allowed)).toEqual([]);
 		const denied = liveCall("loud", DENY, DENIED_RESULT);
 		denied.setActivityVisible(false);
-		expect(rows(denied).join("\n")).toContain("Blocked by auto review");
+		expect(rows(denied).join("\n")).toContain("Blocked by guard");
 	});
 
 	test("an escalated call keeps its ordinary card", () => {
 		const call = bashCall("asked");
 		call.setExecutionStarted(NOW);
 		const plain = rows(call);
-		call.setAutoReview("reviewing");
-		call.setAutoReview(undefined);
+		call.setGuardState("reviewing");
+		call.setGuardState(undefined);
 		expect(rows(call)).toEqual(plain);
 	});
 
 	test("reviewer text cannot inject escapes or rows, and the cards fit narrow widths", () => {
-		const hostile: AutoReviewVerdict = { ...DENY, rationale: "bad\x1b[31m idea\nsecond line\x07" };
+		const hostile: GuardVerdict = { ...DENY, rationale: "bad\x1b[31m idea\nsecond line\x07" };
 		const denied = liveCall("hostile", hostile, DENIED_RESULT);
 		const text = printRows(() => <ToolBlock call={denied} />, 80, { now: NOW }).join("\n");
 		expect(stripEscapes(text)).toContain("bad idea second line");
@@ -230,10 +230,10 @@ describe("auto review tool cards", () => {
 				for (const row of rows(call, width)) expect(Bun.stringWidth(row)).toBeLessThanOrEqual(width);
 	});
 
-	test("only verdicts auto review itself answered mark rebuilt cards", () => {
+	test("only verdicts guard itself answered mark rebuilt cards", () => {
 		const entry = (data: Record<string, unknown>) => ({ type: "custom", customType: "tool_approval_resolved", data });
 		const review = { decision: "allow", reason: ALLOW.rationale, via: "model" };
-		const verdicts = autoReviewVerdicts([
+		const verdicts = guardVerdicts([
 			entry({ toolCallId: "a", approved: true, by: "reviewer", review }),
 			entry({ toolCallId: "b", approved: true, by: "local", review: { ...review, decision: "ask" } }),
 			entry({ toolCallId: "c", approved: true, by: "extension" }),
