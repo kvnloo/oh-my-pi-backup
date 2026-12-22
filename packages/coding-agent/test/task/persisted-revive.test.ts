@@ -933,7 +933,7 @@ describe("persisted subagent revival", () => {
 		const cwd = makeTempDir();
 		const ref = createRef(await createPersistedSession(cwd));
 		let instruction = "Inspect the tests.";
-		const said = (text: string) => ({ entries: [{ author: "user" as const, label: "user", text }] });
+		const said = (text: string) => ({ entries: [{ author: "user" as const, label: "user", text }], epoch: text });
 		const revive = await reviverFor(cwd, ref, { guardDelegation: () => said(instruction) });
 		instruction = "Only read the docs.";
 		await revive(ref);

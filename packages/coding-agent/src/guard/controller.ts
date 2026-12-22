@@ -203,9 +203,39 @@ export class GuardController implements GuardStateView, ApprovalReviewer {
 		return status;
 	}
 
-	/** What a subagent spawned from this session inherits as the user's authority. */
+	/**
+	 * What a subagent spawned from this session inherits as the user's authority. It follows what the user says
+	 * later, until this session moves to another conversation; a subagent hands on what it inherited itself.
+	 */
 	delegation(): GuardDelegation {
-		return guardDelegation(this.#sources(this.#host.model.status()));
+		const host = this.#host;
+		if (host.subagent()) return host.delegation() ?? { entries: [], epoch: "" };
+		const sessionId = host.sessionId();
+		let current = guardDelegation(this.#sources(host.model.status()));
+		let branch: readonly SessionEntry[] | undefined = host.entries();
+		let length = branch.length;
+		const latest = (): GuardDelegation => {
+			if (host.sessionId() !== sessionId) {
+				branch = undefined;
+				return current;
+			}
+			const entries = host.entries();
+			// The session appends to the same array, so an idle one is not read again.
+			if (entries !== branch || entries.length !== length) {
+				current = guardDelegation(this.#sources(host.model.status()));
+				branch = entries;
+				length = entries.length;
+			}
+			return current;
+		};
+		return {
+			get entries() {
+				return latest().entries;
+			},
+			get epoch() {
+				return latest().epoch;
+			},
+		};
 	}
 
 	instructionFiles(): readonly string[] {

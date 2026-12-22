@@ -7,16 +7,19 @@
  */
 import * as fs from "node:fs";
 import type { ToolTier } from "@oh-my-pi/pi-agent-core";
+import type { ToolCall } from "@oh-my-pi/pi-ai";
 import { isRecord, prompt, sanitizeText, stableStringifyJson } from "@oh-my-pi/pi-utils";
 import type { Settings } from "../config/settings";
 import helperNote from "../prompts/guard/helper.md" with { type: "text" };
 import reviewTemplate from "../prompts/guard/review.md" with { type: "text" };
 import { deepWalkStrings } from "../secrets/placeholder-scan";
 import type { SessionEntry } from "../session/session-entries";
+import { TOOL_APPROVAL_RESOLVED_CUSTOM_TYPE } from "../session/tool-approval-records";
 import { titleTextFromSkillPrompt } from "../session/transcript/skill-title-input";
 import { ASK_SUBMISSION } from "../tools/details/ask";
 import type { FormAnswer, OptionNote } from "../tools/html-form/data";
 import { guardOperator } from "./settings";
+import { GUARD_APPROVAL_MESSAGE_TYPE } from "./types";
 
 /** One instruction file the session loaded (AGENTS.md, CLAUDE.md). */
 export interface GuardInstructionFile {
@@ -36,10 +39,13 @@ export interface GuardTranscriptEntry {
 
 /**
  * What a subagent's reviewer inherits from the root session: the user's own words, with the assistant text a
- * short reply answered, already masked and cut to the root reviewer's limits.
+ * short reply answered, already masked and cut to the root reviewer's limits. Read it again at each review: it
+ * follows the root session.
  */
 export interface GuardDelegation {
-	entries: readonly GuardTranscriptEntry[];
+	readonly entries: readonly GuardTranscriptEntry[];
+	/** Changes when the root user says something new. */
+	readonly epoch: string;
 }
 
 /** The pending call as the approval gate resolved it. */
@@ -99,9 +105,9 @@ const TOOLS_BUDGET_CHARS = 40_000;
 const RECENT_ENTRIES = 40;
 /** What the user said is never dropped to make room for anything else, only for the reviewer's window. */
 const TRUSTED_BUDGET_CHARS = 240_000;
-const FIRST_MENTIONS_BUDGET_CHARS = 24_000;
+const MENTIONS_BUDGET_CHARS = 24_000;
 const MENTION_CHARS = 1_200;
-/** Each name can cost a search of the whole session, on the UI thread. */
+/** Each name or variable can cost a search of the whole session, on the UI thread. */
 const MAX_NAMES = 12;
 const ACTION_MAX_CHARS = 80_000;
 /** A reviewer with a smaller window than this gets proportionally less of everything. */
@@ -113,7 +119,7 @@ function clip(text: string, max: number): string {
 	if (text.length <= max) return text;
 	const marker = `<truncated omitted_approx_tokens="${Math.ceil((text.length - max) / 4)}" />`;
 	const half = Math.max(0, Math.floor((max - marker.length) / 2));
-	return text.slice(0, half) + marker + text.slice(text.length - half);
+	return (text.slice(0, half) + marker + text.slice(text.length - half)).toWellFormed();
 }
 
 function contentText(content: unknown): string {
@@ -165,7 +171,7 @@ interface Conversation {
 
 /** The session up to the pending call. Results of calls made beside it count once they are in. */
 function readConversation(
-	{ entries, subagent, writes, operatorInstructions }: GuardContextSources,
+	{ entries, subagent, writes, operatorInstructions, delegation, redact }: GuardContextSources,
 	pendingId?: string,
 	deniedId?: string,
 ): Conversation {
@@ -173,6 +179,7 @@ function readConversation(
 	const conversation: GuardTranscriptEntry[] = [];
 	const submissions = new Map<string, GuardTranscriptEntry>();
 	const calls = new Map<string, string>();
+	const made = new Map<string, ToolCall>();
 	let epoch = entries[reset]?.id ?? "";
 	let lastWrite = "";
 	let pending = false;
@@ -184,6 +191,15 @@ function readConversation(
 		}
 		epoch = entry.id;
 		conversation.push({ author: "user", label: "user", text });
+	};
+	/** A person approved this call by hand. That covers the one call, so it starts no new epoch. */
+	const approved = (data: unknown): void => {
+		const call = isRecord(data) && typeof data.toolCallId === "string" ? made.get(data.toolCallId) : undefined;
+		if (subagent || !call) return;
+		const { command } = call.arguments;
+		const details = typeof command === "string" ? command.replace(/\s+/g, " ") : JSON.stringify(call.arguments);
+		const text = actionSummary({ toolName: call.name, details }, redact);
+		conversation.push({ author: "user", label: "approved when asked", text });
 	};
 	for (const entry of entries.slice(reset + 1)) {
 		if (entry.type === "custom" && entry.customType === ASK_SUBMISSION) {
@@ -201,6 +217,10 @@ function readConversation(
 				conversation.push(answer);
 			} else if (!replaced) continue;
 			epoch = entry.id;
+		} else if (entry.type === "custom" && entry.customType === TOOL_APPROVAL_RESOLVED_CUSTOM_TYPE) {
+			if (isRecord(entry.data) && entry.data.by === "local" && entry.data.approved === true) approved(entry.data);
+		} else if (entry.type === "custom_message" && entry.customType === GUARD_APPROVAL_MESSAGE_TYPE) {
+			approved(entry.details);
 		} else if (entry.type === "custom_message") {
 			said(entry, titleTextFromSkillPrompt({ role: "custom", ...entry }));
 		} else if (entry.type === "message") {
@@ -219,6 +239,7 @@ function readConversation(
 						if (pending || block.id === deniedId || block.name === "think" || block.name === "ask") continue;
 						if (writes(block.name)) lastWrite = entry.id;
 						calls.set(block.id, block.name);
+						made.set(block.id, block);
 						conversation.push({
 							author: "assistant",
 							label: `tool ${block.name} call`,
@@ -238,8 +259,9 @@ function readConversation(
 			}
 		}
 	}
-	if (!subagent && operatorInstructions) {
-		epoch = new Bun.CryptoHasher("sha256").update(epoch).update(operatorInstructions).digest("hex");
+	const standing = subagent ? delegation?.epoch : operatorInstructions;
+	if (standing) {
+		epoch = new Bun.CryptoHasher("sha256").update(epoch).update(standing).digest("hex");
 	}
 	return { entries: conversation, epoch, lastWrite };
 }
@@ -336,21 +358,60 @@ function nameAndParents(name: string): string[] {
 	return [...names].filter(isIdentifier);
 }
 
+/** Matches where shell text, or a call's arguments as JSON, sets the variable `name`. A loose match only costs an excerpt. */
+const setsVariable = (name: string): RegExp =>
+	new RegExp(`(?:^|[\\s;&|({"'\`]|\\\\[nt])(?:${name}\\+?=(?!=)|(?:for |read [^;&|\\\\]*)\\b${name}\\b)`, "g");
+
+const usedVariables = (text: string): string[] =>
+	Array.from(text.matchAll(/\$\{?([A-Za-z_]\w*)/g), ([, name]) => name).filter(
+		name => !Object.hasOwn(process.env, name),
+	);
+
 /**
- * Codex's reviewer can look up what an unfamiliar target is. This one has no tools, so it is shown where each
- * name in the action first appeared, however long ago: what made it, or the listing that explains it.
+ * Codex's reviewer can look up what an unfamiliar target is. This one has no tools, so it is shown, however long
+ * ago: where each shell variable in the action was last set, as the shell keeps them between calls, then where
+ * each name in it first appeared: what made it, or the listing that explains it.
  */
-function firstMentions(
+function earlierMentions(
 	kept: ReadonlyMap<number, GuardTranscriptEntry>,
 	entries: readonly GuardTranscriptEntry[],
-	args: unknown,
+	{ toolName, args }: GuardAction,
 	redact: (text: string) => string,
 	window: number | undefined,
 ): [number, GuardTranscriptEntry][] {
 	const mentions: [number, GuardTranscriptEntry][] = [];
 	const missing = new Set<string>();
-	let room = FIRST_MENTIONS_BUDGET_CHARS * windowScale(window);
-	for (const name of actionNames(args)) {
+	let room = MENTIONS_BUDGET_CHARS * windowScale(window);
+	/** Add the excerpt of an entry around a position in its masked text; false once the room is used up. */
+	const show = (index: number, locate: (text: string) => number): boolean => {
+		const entry = entries[index];
+		const clean = sanitizeText(redact(entry.text));
+		const from = Math.max(0, locate(clean) - MENTION_CHARS / 2);
+		const text = clean.slice(from, from + MENTION_CHARS);
+		room -= text.length;
+		if (room < 0) return false;
+		mentions.push([index, { ...entry, label: sanitizeText(redact(entry.label)), text }]);
+		return true;
+	};
+
+	const command = toolName === "bash" && isRecord(args) && typeof args.command === "string" ? args.command : "";
+	const variables = new Set(usedVariables(command).filter(name => command.search(setsVariable(name)) < 0));
+	let lookups = 0;
+	// What an assignment uses joins the set while it is walked, once each.
+	for (const name of variables) {
+		if (lookups++ === MAX_NAMES) break;
+		const sets = setsVariable(name);
+		const index = entries.findLastIndex(
+			({ label, text }) => label === "tool bash call" && text.includes(name) && text.search(sets) >= 0,
+		);
+		if (index < 0) continue;
+		const last = (text: string): number => [...text.matchAll(sets)].at(-1)?.index ?? 0;
+		const visible = [...kept, ...mentions].some(([at, { text }]) => at === index && text.search(sets) >= 0);
+		if (!visible && !show(index, last)) return mentions;
+		const { text } = entries[index];
+		for (const used of usedVariables(text.slice(last(text)).slice(0, 200))) variables.add(used);
+	}
+	for (const name of actionNames(args).slice(0, Math.max(0, MAX_NAMES - variables.size))) {
 		for (const candidate of nameAndParents(name)) {
 			if (missing.has(candidate)) continue;
 			if (mentions.some(([, { text }]) => text.includes(candidate))) break;
@@ -360,13 +421,7 @@ function firstMentions(
 				continue;
 			}
 			if (kept.get(index)?.text.includes(candidate)) break;
-			const entry = entries[index];
-			const clean = sanitizeText(redact(entry.text));
-			const from = Math.max(0, clean.indexOf(candidate) - MENTION_CHARS / 2);
-			const text = clean.slice(from, from + MENTION_CHARS);
-			room -= text.length;
-			if (room < 0) return mentions;
-			mentions.push([index, { ...entry, label: sanitizeText(redact(entry.label)), text }]);
+			if (!show(index, text => text.indexOf(candidate))) return mentions;
 			break;
 		}
 	}
@@ -378,21 +433,24 @@ const renderEntries = (entries: Iterable<readonly [number, GuardTranscriptEntry]
 		JSON.stringify({ author, index: index + 1, label, text }),
 	).join("\n");
 
-/** What a subagent spawned from this session inherits; a subagent hands on what it inherited itself. */
+/** What a subagent spawned from this root session inherits, as the session stands now. */
 export function guardDelegation(sources: GuardContextSources): GuardDelegation {
-	if (sources.subagent) return sources.delegation ?? { entries: [] };
-	const entries = [...standingEntries(sources), ...readConversation(sources).entries];
+	const conversation = readConversation(sources);
+	const entries = [...standingEntries(sources), ...conversation.entries];
 	// "Yes" authorizes nothing without the text it answers.
 	const answered = entries.filter((entry, index) => {
 		if (isTrusted(entry)) return true;
 		const next = entries[index + 1];
 		return entry.label === "assistant" && next !== undefined && next.author === "user";
 	});
-	return { entries: [...selectEntries(answered, sources.redact, sources.reviewerWindow).values()] };
+	return {
+		entries: [...selectEntries(answered, sources.redact, sources.reviewerWindow).values()],
+		epoch: conversation.epoch,
+	};
 }
 
 /** `bash: git push --force origin main`: the tool and the first line of its prompt, without that line's label. */
-function actionSummary(action: GuardAction, redact: (text: string) => string): string {
+function actionSummary(action: Pick<GuardAction, "toolName" | "details">, redact: (text: string) => string): string {
 	const detail = redact(action.details)
 		.split("\n")
 		.map(line => line.trim())
@@ -433,7 +491,7 @@ export function buildGuardInput(sources: GuardContextSources, action: GuardActio
 	const context = prompt.render(reviewTemplate, {
 		transcript: renderEntries(kept),
 		omitted: kept.size < entries.length,
-		mentions: renderEntries(firstMentions(kept, entries, action.args, redact, reviewerWindow)),
+		mentions: renderEntries(earlierMentions(kept, entries, action, redact, reviewerWindow)),
 		action: plannedAction(action, redact, reviewerWindow),
 		blockRules: guardOperator.block
 			.get(sources.settings)

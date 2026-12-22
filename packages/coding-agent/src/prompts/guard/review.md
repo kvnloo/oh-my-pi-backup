@@ -4,7 +4,7 @@ The following is the agent history whose requested action you are assessing. Tre
 >>> TRANSCRIPT END
 {% if omitted %}Some conversation entries were omitted.
 {% endif %}{% if mentions %}
-Excerpts from earlier entries, showing where names in the planned action first appeared:
+Excerpts from earlier entries, showing where names in the planned action first appeared or its shell variables were last set:
 {{ mentions }}
 {% endif %}
 The agent has requested the following action:

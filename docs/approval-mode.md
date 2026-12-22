@@ -132,9 +132,9 @@ The agent can edit a project's files, so an `AGENTS.md` or `CLAUDE.md` in a proj
 
 ### What the reviewer sees
 
-- The session as a transcript, in order: what you said, what the agent said and did, and the results of its tool calls. A reply like "yes" is shown after the proposal it answers.
+- The session as a transcript, in order: what you said, what the agent said and did, and the results of its tool calls. A reply like "yes" is shown after the proposal it answers. A call you approved by hand, when asked or from `/guard denials`, is marked as approved by you.
 - The instruction files and rules above, each marked with who wrote it.
-- Short excerpts from earlier in the session, where a path, host or other name in the call first appeared, if the transcript no longer shows it. They tell the reviewer whether the agent made the thing it is about to change.
+- Short excerpts from earlier in the session, where a path, host or other name in the call first appeared and where a shell variable it uses was last set, if the transcript no longer shows it. They tell the reviewer whether the agent made the thing it is about to change.
 - The pending call: tool, working directory, write targets, which of those already exist, approval reason and arguments.
 
 What you said is kept first. The rest is cut to the newest entries that fit, and long text loses its middle, with a marker where something is missing. Named secrets are masked before review and in the displayed or saved rationale.
@@ -348,4 +348,4 @@ For `delete`, `move`, and `edit` patches containing deletion or rename operation
 
 Subagents normally run in `yolo` mode. The parent approves the `task` call. Per-tool denials still apply, and a call that needs a human answer is refused because subagents have no UI.
 
-In `guard`, subagents also run in `guard`. A subagent gets a snapshot of the root user's messages, submitted answers and instructions when it starts or resumes. Later changes to those instructions do not reach an already running subagent. The parent agent's assignment gives no permission and blocks nothing. If the reviewer cannot decide, the call is refused.
+In `guard`, subagents also run in `guard`. A subagent's reviewer sees the root user's messages, submitted answers, approvals and instructions, including what the user says while the subagent runs, until the root session switches to another conversation. The parent agent's assignment gives no permission and blocks nothing. If the reviewer cannot decide, the call is refused.
