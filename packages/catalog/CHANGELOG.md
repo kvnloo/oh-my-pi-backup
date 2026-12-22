@@ -5,6 +5,7 @@
 ### Added
 
 - Added the `fireworks-nexus` provider: the `auto` router plus the open models and serving lanes your Nexus plan includes ([#23851](https://github.com/can1357/oh-my-pi/pull/23851) by [@eggpeat](https://github.com/eggpeat)).
+- Added GigaAM v4 (`local/gigaam-v4-ru-en`), a local dictation model for Russian and English ([#22958](https://github.com/can1357/oh-my-pi/pull/22958) by [@mttzzz](https://github.com/mttzzz)).
 
 ## [19.8.9] - 2026-12-22
 
