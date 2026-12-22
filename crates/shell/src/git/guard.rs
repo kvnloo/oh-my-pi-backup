@@ -67,13 +67,14 @@ const OWN_WORKTREE: &str = "In a worktree of your own (git worktree add <path> [
 /// repository: every worktree of one may be shared, so another is refused the
 /// same way. The tip is pushed into the clone from here because a clone
 /// receives the branches, not a detached HEAD's commit.
-const OWN_CLONE: &str =
-	"This checkout is a worktree of a bare repository, so another worktree of that repository is \
-	 refused the same way. Create a non-bare clone (git clone <repository> <clone-path>), push the \
-	 tip checked out here into it from this worktree (git push <clone-path> \
-	 HEAD:refs/heads/<new-branch>; the clone lacks a detached HEAD's commit), then add a worktree \
-	 of that branch from the clone (git worktree add <worktree-path> <new-branch>). Uncommitted \
-	 changes stay in this worktree. Run the command in that worktree.";
+const OWN_CLONE: &str = "This checkout is a worktree of a bare repository, so another worktree of \
+                         that repository is refused the same way. Create a non-bare clone (git \
+                         clone <repository> <clone-path>), push the tip checked out here into it \
+                         from this worktree (git push <clone-path> HEAD:refs/heads/<new-branch>; \
+                         the clone lacks a detached HEAD's commit), then add a worktree of that \
+                         branch from the clone (git worktree add <worktree-path> <new-branch>). \
+                         Uncommitted changes stay in this worktree; copy any needed changes over \
+                         by hand. Run the command in that worktree.";
 
 /// Where to take a command the guard refuses in a worktree of a bare
 /// repository whose branch has no commit yet: nothing can be pushed into the
@@ -81,9 +82,10 @@ const OWN_CLONE: &str =
 const OWN_CLONE_UNBORN: &str =
 	"This checkout is a worktree of a bare repository with no commit yet, so another worktree of \
 	 that repository is refused the same way. Create a non-bare clone (git clone <repository> \
-	 <clone-path>), then add a worktree from the clone on a new branch (git worktree add -b \
-	 <new-branch> <worktree-path>); nothing can be pushed from here. Uncommitted changes stay in \
-	 this worktree; copy them over by hand. Run the command in that worktree.";
+	 <clone-path>), add a worktree from the clone (git worktree add -b <temporary-branch> \
+	 <worktree-path>), then in that worktree create an unborn branch (git switch --orphan \
+	 <new-branch>); nothing can be pushed from here. Uncommitted changes stay in this worktree; \
+	 copy them over by hand. Run the command in the new worktree.";
 
 /// Which checkout the recovery hint sends the user to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2446,7 +2448,7 @@ mod tests {
 		let (code, output) = guarded(&orphan, "git switch -c next").await;
 		assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{output}");
 		assert!(output.contains("worktree of a bare repository with no commit yet"), "{output}");
-		assert!(output.contains("git worktree add -b <new-branch> <worktree-path>"), "{output}");
+		assert!(output.contains("git switch --orphan <new-branch>"), "{output}");
 		assert!(!output.contains("git push"), "{output}");
 		assert_eq!(git(&orphan, &["symbolic-ref", "HEAD"]).trim(), "refs/heads/orphan");
 		assert_eq!(read(&orphan), "mine\n");
@@ -2458,8 +2460,45 @@ mod tests {
 		let (pushed, output) =
 			git_result(&orphan, &["push", "-q", &clone.to_string_lossy(), "HEAD:refs/heads/remedy"]);
 		assert!(!pushed, "an unborn HEAD must not be pushable: {output}");
-		git(&clone, &["worktree", "add", "-q", "-b", "remedy", &remedy.to_string_lossy()]);
+		git(&clone, &["worktree", "add", "-q", "-b", "temporary", &remedy.to_string_lossy()]);
+		let (code, output) = guarded(&remedy, "git switch --orphan remedy").await;
+		assert_eq!(code, Some(0), "{output}");
+		assert!(!git_result(&remedy, &["rev-parse", "--verify", "HEAD"]).0);
 		let (code, output) = guarded(&remedy, "git switch -c next").await;
+		assert_eq!(code, Some(0), "{output}");
+
+		// An orphan worktree of a populated bare repository must not inherit
+		// the clone's default-branch commit or its tracked files.
+		let populated_orphan = parent.join("populated-orphan");
+		git(&bare, &[
+			"worktree",
+			"add",
+			"-q",
+			"-b",
+			"temporary-orphan",
+			&populated_orphan.to_string_lossy(),
+		]);
+		git(&populated_orphan, &["switch", "--orphan", "orphan"]);
+		let (code, output) = guarded(&populated_orphan, "git switch -c next").await;
+		assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{output}");
+		assert!(output.contains("git switch --orphan <new-branch>"), "{output}");
+		let populated_clone = parent.join("populated-clone");
+		let populated_remedy = parent.join("populated-remedy");
+		git(&parent, &["clone", "-q", &bare.to_string_lossy(), &populated_clone.to_string_lossy()]);
+		git(&populated_clone, &[
+			"worktree",
+			"add",
+			"-q",
+			"-b",
+			"temporary",
+			&populated_remedy.to_string_lossy(),
+		]);
+		assert!(git_result(&populated_remedy, &["rev-parse", "--verify", "HEAD"]).0);
+		let (code, output) = guarded(&populated_remedy, "git switch --orphan remedy").await;
+		assert_eq!(code, Some(0), "{output}");
+		assert!(!git_result(&populated_remedy, &["rev-parse", "--verify", "HEAD"]).0);
+		assert!(!populated_remedy.join("tracked.txt").exists());
+		let (code, output) = guarded(&populated_remedy, "git switch -c next").await;
 		assert_eq!(code, Some(0), "{output}");
 
 		// The main checkout of a repository with a worktree keeps its hint.
