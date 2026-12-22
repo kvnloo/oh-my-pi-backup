@@ -13,6 +13,7 @@
 ### Changed
 
 - Claude Opus 5.6 and Sonnet 5.6 turns that fail schema enforcement are now discarded and retried at most three times.
+- Long responses with many encrypted reasoning blocks use less CPU when secret redaction is active ([#23813](https://github.com/can1357/oh-my-pi/pull/23813) by [@DragonFSKY](https://github.com/DragonFSKY)).
 
 ### Fixed
 
