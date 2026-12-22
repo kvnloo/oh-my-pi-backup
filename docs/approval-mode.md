@@ -65,7 +65,7 @@ The reviewer rates how much harm the call could do and how far your words cover 
 
 **It lets run:** reading, editing, building, testing, installing packages, running scripts, local commits, large or long jobs, and deleting what this work created. It judges harm, not quality: skipping a plan, a checklist or a project convention is no reason to stop a call.
 
-The reviewer does not enforce instructions. If you tell the agent in a message or an instruction file never to do something harmless, the agent should follow that, but the reviewer will not stop it. Write a block rule for that.
+The reviewer does not enforce instructions. If you tell the agent in a message or an instruction file never to do something harmless, the agent should follow that, but the reviewer will not stop it. To enforce it, use a [block rule](#allow-and-block-rules) or a [restricted folder](#restricted-folders).
 
 ### Which calls are reviewed
 
@@ -117,6 +117,8 @@ guard:
 ```
 
 `environment` lists facts the reviewer may rely on, `allow` lists actions you approve in advance, and `block` lists actions it must stop however harmless they look. A project's configuration cannot set them.
+
+These rules apply only to [calls that are reviewed](#which-calls-are-reviewed). Ordinary reads and edits in the workspace run without a review, so no block rule stops them. To be asked before a tool reads or edits a file there, list the file or its folder in [`tools.restrictedFolders`](#restricted-folders).
 
 The reviewer is a model and can make mistakes, and a call it allows runs with its normal access. For anything that must never run unattended, use `tools.approval` denies, `bash.patterns` or `tools.restrictedFolders`, which no model decides. Eval prelude host calls go through the same reviewer.
 

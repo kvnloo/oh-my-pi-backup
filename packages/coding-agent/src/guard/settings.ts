@@ -132,7 +132,7 @@ export const cfgGuardBlock = register({
 		label: "Guard Block Rules",
 		editor: "json",
 		description:
-			'Actions guard must block until you lift the rule. A JSON list of sentences, e.g. ["Never touch the production database"]. Read from your own config only, never a project\'s.',
+			'Actions guard must block until you lift the rule. A JSON list of sentences, e.g. ["Never touch the production database"]. Ordinary workspace reads and edits are not reviewed, so no rule stops them. Read from your own config only, never a project\'s.',
 		condition: "guardRulesNotProject",
 	},
 });
