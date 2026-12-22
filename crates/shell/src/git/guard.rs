@@ -75,6 +75,27 @@ const OWN_CLONE: &str =
 	 of that branch from the clone (git worktree add <worktree-path> <new-branch>). Uncommitted \
 	 changes stay in this worktree. Run the command in that worktree.";
 
+/// Where to take a command the guard refuses in a worktree of a bare
+/// repository whose branch has no commit yet: nothing can be pushed into the
+/// clone, so the worktree is added there on a new branch.
+const OWN_CLONE_UNBORN: &str =
+	"This checkout is a worktree of a bare repository with no commit yet, so another worktree of \
+	 that repository is refused the same way. Create a non-bare clone (git clone <repository> \
+	 <clone-path>), then add a worktree from the clone on a new branch (git worktree add -b \
+	 <new-branch> <worktree-path>); nothing can be pushed from here. Uncommitted changes stay in \
+	 this worktree; copy them over by hand. Run the command in that worktree.";
+
+/// Which checkout the recovery hint sends the user to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Own {
+	/// A worktree of the checkout's own.
+	Worktree,
+	/// A worktree of a non-bare clone, on the tip pushed into it.
+	Clone,
+	/// A worktree of a non-bare clone, on a new branch: no tip to push.
+	CloneUnborn,
+}
+
 /// Whether `repo` is a linked worktree of a bare repository, where `git
 /// worktree add` does not give a checkout of one's own. The checkout
 /// classification reads it once and carries it to the recovery hint.
@@ -86,8 +107,9 @@ fn is_worktree_of_bare_repo(repo: &GitRepo) -> Option<bool> {
 	}
 }
 
-/// `bare_worktree` selects the hint for a worktree of a bare repository.
-fn own_checkout_hint(ovnfs: Option<&str>, bare_worktree: bool) -> Cow<'static, str> {
+/// The hint for a shared checkout: `own` selects it for a worktree of a bare
+/// repository.
+fn own_checkout_hint(ovnfs: Option<&str>, own: Own) -> Cow<'static, str> {
 	match ovnfs.map(str::trim).filter(|command| !command.is_empty()) {
 		Some(command) => {
 			// The hint is pasted into shell commands: the command is always
@@ -104,7 +126,8 @@ fn own_checkout_hint(ovnfs: Option<&str>, bare_worktree: bool) -> Cow<'static, s
 				 or another revision."
 			))
 		},
-		None if bare_worktree => Cow::Borrowed(OWN_CLONE),
+		None if own == Own::CloneUnborn => Cow::Borrowed(OWN_CLONE_UNBORN),
+		None if own == Own::Clone => Cow::Borrowed(OWN_CLONE),
 		None => Cow::Borrowed(OWN_WORKTREE),
 	}
 }
@@ -171,10 +194,17 @@ impl Review {
 		match Place::of(&site) {
 			Place::Private(repo) => in_private(&repo, sub, verdict, &site),
 			place => {
-				let bare_worktree = matches!(&place, Place::Shared(_, true));
-				in_shared(&place, sub, verdict, &site.dir).map_or(Decision::Run, |refusal| {
-					Decision::Refuse(refusal.message(ovnfs, bare_worktree))
-				})
+				// A worktree of a bare repository whose branch has no commit yet
+				// has nothing to push into the clone.
+				let own = match &place {
+					Place::Shared(repo, true) if repo.head_sha().is_ok_and(|head| head.is_none()) => {
+						Own::CloneUnborn
+					},
+					Place::Shared(_, true) => Own::Clone,
+					_ => Own::Worktree,
+				};
+				in_shared(&place, sub, verdict, &site.dir)
+					.map_or(Decision::Run, |refusal| Decision::Refuse(refusal.message(ovnfs, own)))
 			},
 		}
 	}
@@ -312,9 +342,9 @@ fn in_private(repo: &GitRepo, sub: Sub, verdict: Verdict, site: &Site) -> Decisi
 		| Verdict::CommitAmend
 		| Verdict::Clean => Decision::Run,
 		Verdict::Stash(Stash::Takes(op, entry)) => foreign_stash(repo, op, entry.as_deref())
-			.map_or(Decision::Run, |refusal| Decision::Refuse(refusal.message(None, false))),
+			.map_or(Decision::Run, |refusal| Decision::Refuse(refusal.message(None, Own::Worktree))),
 		Verdict::Stash(Stash::Clear) => foreign_stash(repo, "clear", None)
-			.map_or(Decision::Run, |refusal| Decision::Refuse(refusal.message(None, false))),
+			.map_or(Decision::Run, |refusal| Decision::Refuse(refusal.message(None, Own::Worktree))),
 		// `--soft` keeps the index and working tree. `--keep` keeps working-tree
 		// changes but can drop staged ones, so it saves first.
 		Verdict::ResetTo(_, true) => Decision::Run,
@@ -369,7 +399,7 @@ fn save_then_run(repo: &GitRepo, sub: Sub, site: &Site, targeted: bool) -> Decis
 			|| info.git_dir.join("modules").is_dir()
 			|| info.common_dir.join("modules").is_dir())
 	{
-		return Decision::Refuse(Refusal::Recursive(sub).message(None, false));
+		return Decision::Refuse(Refusal::Recursive(sub).message(None, Own::Worktree));
 	}
 	let id = match repo.stash_create() {
 		Ok(None) => return Decision::Run,
@@ -378,12 +408,14 @@ fn save_then_run(repo: &GitRepo, sub: Sub, site: &Site, targeted: bool) -> Decis
 			return Decision::Run;
 		},
 		Err(err) => {
-			return Decision::Refuse(Refusal::Unsaved(sub, err.to_string()).message(None, false));
+			return Decision::Refuse(
+				Refusal::Unsaved(sub, err.to_string()).message(None, Own::Worktree),
+			);
 		},
 	};
 	// Once the changes are written, a failure to keep them is never exempt.
 	if let Err(err) = repo.record_ref(DISCARDED_REF, &id, &format!("before git {}", site.command)) {
-		return Decision::Refuse(Refusal::Unsaved(sub, err.to_string()).message(None, false));
+		return Decision::Refuse(Refusal::Unsaved(sub, err.to_string()).message(None, Own::Worktree));
 	}
 	let short = repo
 		.short_id(&id)
@@ -1490,16 +1522,15 @@ enum Refusal {
 }
 
 impl Refusal {
-	/// `bare_worktree` selects the recovery hint for a worktree of a bare
-	/// repository.
-	fn message(&self, ovnfs: Option<&str>, bare_worktree: bool) -> String {
+	/// `own` selects the recovery hint for a worktree of a bare repository.
+	fn message(&self, ovnfs: Option<&str>, own: Own) -> String {
 		match self {
 			Self::Stash => format!(
 				"git stash is blocked by workspace policy — do not work around it.\nOther sessions \
 				 may be using this checkout (it is not a private checkout): stash takes their \
 				 uncommitted changes out of the working tree along with yours. git stash list, git \
 				 stash show, and git stash create run here.\n{}\n",
-				own_checkout_hint(ovnfs, bare_worktree)
+				own_checkout_hint(ovnfs, own)
 			),
 			Self::Destructive(sub) => format!(
 				"git {} is blocked: this form (--hard / --force / --discard-changes, or a whole-tree \
@@ -1509,14 +1540,14 @@ impl Refusal {
 				 git checkout/restore --ours|--theirs <path>. Unstage with git reset <path> or git \
 				 restore --staged <path>.\n{}\n",
 				sub.name(),
-				own_checkout_hint(ovnfs, bare_worktree)
+				own_checkout_hint(ovnfs, own)
 			),
 			Self::CommitMove => format!(
 				"git reset to another commit is blocked: it moves the branch checked out here, and \
 				 other sessions may be using this checkout (it is not a private checkout).\nUnstaging \
 				 is allowed — drop the commit argument: git reset [-q] [--] <path> (or bare git reset \
 				 to unstage everything), or git restore --staged <path>.\n{}\n",
-				own_checkout_hint(ovnfs, bare_worktree)
+				own_checkout_hint(ovnfs, own)
 			),
 			Self::BranchMove(sub) => format!(
 				"git {} to another branch or commit is blocked by workspace policy — do not work \
@@ -1528,7 +1559,7 @@ impl Refusal {
 				 run; put -- before a path that shares its name with a branch. Inspect other \
 				 revisions read-only with git show <rev>:<path> / git diff / git log.\n{}\n",
 				sub.name(),
-				own_checkout_hint(ovnfs, bare_worktree)
+				own_checkout_hint(ovnfs, own)
 			),
 			Self::OutsideConflict(sub) => format!(
 				"git {} is blocked by workspace policy — do not work around it.\nOther sessions may \
@@ -1539,7 +1570,7 @@ impl Refusal {
 				 To undo working-tree edits here, edit forward; inspect history read-only with git \
 				 diff/log/show.\n{}\n",
 				sub.name(),
-				own_checkout_hint(ovnfs, bare_worktree)
+				own_checkout_hint(ovnfs, own)
 			),
 			Self::Redirected(sub) => format!(
 				"git {} is blocked: the guard judges the checkout found from the working directory, \
@@ -1566,7 +1597,7 @@ impl Refusal {
 					 may be using this checkout (it is not a private checkout); it moves HEAD and \
 					 rewrites the working tree under them.{resume}\n{}\n",
 					sub.name(),
-					own_checkout_hint(ovnfs, bare_worktree)
+					own_checkout_hint(ovnfs, own)
 				)
 			},
 			Self::CommitAmend => format!(
@@ -1574,13 +1605,13 @@ impl Refusal {
 				 sessions may be using this checkout (it is not a private checkout); amending \
 				 rewrites HEAD under them. Make a new commit instead (prefer eval's commit.draft() in \
 				 a shared checkout), or amend in a separate checkout.\n{}\n",
-				own_checkout_hint(ovnfs, bare_worktree)
+				own_checkout_hint(ovnfs, own)
 			),
 			Self::Clean => format!(
 				"git clean is blocked by workspace policy — do not work around it.\nOther sessions \
 				 may be using this checkout (it is not a private checkout); clean deletes untracked \
 				 files they may rely on. Preview with git clean -n / --dry-run.\n{}\n",
-				own_checkout_hint(ovnfs, bare_worktree)
+				own_checkout_hint(ovnfs, own)
 			),
 			Self::ForeignStash { op, entry, subject, here } => {
 				let saver = match subject.as_deref().map(saved_on) {
@@ -1646,14 +1677,14 @@ mod tests {
 
 	#[test]
 	fn ovnfs_hint_keeps_the_command_one_literal_shell_word() {
-		let hint = own_checkout_hint(Some("C:/Program Files/$HOME/it's/ovnfs.exe"), true);
+		let hint = own_checkout_hint(Some("C:/Program Files/$HOME/it's/ovnfs.exe"), Own::Clone);
 		assert!(
 			hint.contains(r"('C:/Program Files/$HOME/it'\''s/ovnfs.exe' new --name <name>)"),
 			"{hint}"
 		);
 		// A leading `NAME=value` word is an environment assignment, not the
 		// command.
-		let hint = own_checkout_hint(Some("ovnfs=dev"), true);
+		let hint = own_checkout_hint(Some("ovnfs=dev"), Own::Clone);
 		assert!(hint.contains("('ovnfs=dev' new --name <name>)"), "{hint}");
 	}
 	#[test]
@@ -2404,6 +2435,33 @@ mod tests {
 		let (code, output) = guarded(&remedy, "git switch -c next").await;
 		assert_eq!(code, Some(0), "{output}");
 
+		// A worktree whose branch has no commit yet (here of an empty bare
+		// repository; `git worktree add --orphan` gives the same HEAD) is
+		// refused the same way but has nothing to push into the clone: the
+		// hint adds the worktree on a new branch there instead.
+		let (empty, orphan) = (parent.join("empty.git"), parent.join("orphan"));
+		git(&parent, &["init", "-q", "--bare", &empty.to_string_lossy()]);
+		git(&empty, &["worktree", "add", "-q", &orphan.to_string_lossy()]);
+		std::fs::write(orphan.join("tracked.txt"), "mine\n").expect("edit");
+		let (code, output) = guarded(&orphan, "git switch -c next").await;
+		assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{output}");
+		assert!(output.contains("worktree of a bare repository with no commit yet"), "{output}");
+		assert!(output.contains("git worktree add -b <new-branch> <worktree-path>"), "{output}");
+		assert!(!output.contains("git push"), "{output}");
+		assert_eq!(git(&orphan, &["symbolic-ref", "HEAD"]).trim(), "refs/heads/orphan");
+		assert_eq!(read(&orphan), "mine\n");
+		let clone = parent.join("orphan-clone");
+		let remedy = parent.join("orphan-worktree");
+		git(&parent, &["clone", "-q", &empty.to_string_lossy(), &clone.to_string_lossy()]);
+		// Nothing can be pushed from an unborn HEAD: the committed-tip recipe
+		// fails here.
+		let (pushed, output) =
+			git_result(&orphan, &["push", "-q", &clone.to_string_lossy(), "HEAD:refs/heads/remedy"]);
+		assert!(!pushed, "an unborn HEAD must not be pushable: {output}");
+		git(&clone, &["worktree", "add", "-q", "-b", "remedy", &remedy.to_string_lossy()]);
+		let (code, output) = guarded(&remedy, "git switch -c next").await;
+		assert_eq!(code, Some(0), "{output}");
+
 		// The main checkout of a repository with a worktree keeps its hint.
 		let linked = parent.join("linked");
 		git(&repo, &["worktree", "add", "-q", &linked.to_string_lossy()]);
@@ -2592,11 +2650,11 @@ mod tests {
 		assert_eq!(read(&worktree), "tracked\n");
 
 		// Refusal hints avoid `git -C` and `> <file>`.
-		let redirected = Refusal::Redirected(Sub::Checkout).message(None, false);
+		let redirected = Refusal::Redirected(Sub::Checkout).message(None, Own::Worktree);
 		assert!(!redirected.contains("git -C"), "{redirected}");
-		let unsaved = Refusal::Unsaved(Sub::Checkout, "boom".into()).message(None, false);
+		let unsaved = Refusal::Unsaved(Sub::Checkout, "boom".into()).message(None, Own::Worktree);
 		assert!(!unsaved.contains("> <file>"), "{unsaved}");
-		let recursive = Refusal::Recursive(Sub::Reset).message(None, false);
+		let recursive = Refusal::Recursive(Sub::Reset).message(None, Own::Worktree);
 		assert!(!recursive.contains("git -C"), "{recursive}");
 		assert!(!recursive.contains("> <file>"), "{recursive}");
 
