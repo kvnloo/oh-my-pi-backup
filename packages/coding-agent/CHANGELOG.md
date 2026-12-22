@@ -61,11 +61,13 @@
 - On Chromium, a screenshot of a page that stopped drawing now says that it may be out of date, and that it shows the whole viewport when an element or the full page was asked for
 - On Chromium, a browser call that has finished no longer waits for a busy page before answering, which could end with its result lost and the tab closed ([#24516](https://github.com/can1357/oh-my-pi/pull/24516) by [@will-bogusz](https://github.com/will-bogusz))
 - `tab.expect()` right after a click or `tab.act()` no longer judges a Chromium page from before that step had landed, which returned `false` for steps that worked ([#24517](https://github.com/can1357/oh-my-pi/pull/24517) by [@will-bogusz](https://github.com/will-bogusz))
+
 ### Added
 
 - omp warns once a day during the last 3 days before a Claude login expires, and names the `/login` command that renews it
 - `read`, pasted videos and `@`-mentioned videos send the video itself to models that take video input, and `read` sends audio to Gemini; `path:start-end` (`clip.mp4:1:30-2:30`) reads part of a recording ([#22568](https://github.com/can1357/oh-my-pi/pull/22568) by [@qt715](https://github.com/qt715))
 - `read` takes links to audio and video files, clips included, for models that take them ([#22571](https://github.com/can1357/oh-my-pi/pull/22571) by [@qt715](https://github.com/qt715))
+- Added `local/gigaam-v4-ru-en` for local dictation in Russian and English, with punctuation, from a download of about 250 MB ([#22958](https://github.com/can1357/oh-my-pi/pull/22958) by [@mttzzz](https://github.com/mttzzz)).
 - Pasted and `@`-mentioned MKV, AVI, WMV and M4V videos are converted to MP4 for models that take video ([#22570](https://github.com/can1357/oh-my-pi/pull/22570) by [@qt715](https://github.com/qt715))
 - The oldest audio and video is left out when a request would exceed the provider's size limit ([#22568](https://github.com/can1357/oh-my-pi/pull/22568) by [@qt715](https://github.com/qt715))
 - `models.yml` models can declare `video` input ([#22540](https://github.com/can1357/oh-my-pi/pull/22540) by [@qt715](https://github.com/qt715))
@@ -83,9 +85,11 @@
 - Sessions keep saving after the omp daemon takes more than 10 seconds to answer; before, every later save in that process could fail with "Another writer holds session" ([#24173](https://github.com/can1357/oh-my-pi/pull/24173) by [@wolfiesch](https://github.com/wolfiesch))
 - Entering `/vibe` with a checkpoint still open no longer makes the agent reply over and over that it cannot run `rewind` ([#23720](https://github.com/can1357/oh-my-pi/issues/23720)) ([#24077](https://github.com/can1357/oh-my-pi/pull/24077) by [@wolfiesch](https://github.com/wolfiesch))
 - Sessions whose saved assistant messages have no `model`, as some imported ones do, can be resumed and prompted again ([#24448](https://github.com/can1357/oh-my-pi/issues/24448))
+
 ### Fixed
 
 - Lines made only of tool commands no longer raise a critical bash prompt when a quoted argument contains `$`, `<`, `>`, or a backtick, such as a regex ending in `$` ([#24201](https://github.com/can1357/oh-my-pi/issues/24201)).
+
 ### Fixed
 
 - The agent no longer loses your answers to `ask` forms after `/shake` or automatic shake and Spotlight compaction, which could make it ask the same questions again ([#24075](https://github.com/can1357/oh-my-pi/issues/24075)).
