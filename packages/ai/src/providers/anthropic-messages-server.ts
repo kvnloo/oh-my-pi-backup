@@ -26,8 +26,7 @@ import {
 	type AnthropicSystem,
 	type AnthropicTool,
 	type AnthropicToolChoice,
-	type AnthropicToolResultContent,
-	type AnthropicUserContentBlock,
+		type AnthropicUserContentBlock,
 	anthropicMessagesRequestSchema,
 } from "./anthropic-messages-server-schema";
 import { isAnthropicServerToolHistoryBlock, THINKING_BINDING_CONTROLS_BETA } from "./anthropic-wire";
@@ -101,24 +100,38 @@ function makeUserMessage(parts: (TextContent | ImageContentPart)[], timestamp: n
 }
 
 function toolResultPartsFromBlocks(
-	content: (AnthropicToolResultContent | { type: string })[] | string | undefined,
+	content: unknown,
 ): (TextContent | ImageContentPart)[] {
 	if (content === undefined) return [];
 	if (typeof content === "string") return [{ type: "text", text: content }];
 	const out: (TextContent | ImageContentPart)[] = [];
-	for (const block of content) {
-		if (block.type === "text") {
-			out.push({ type: "text", text: block.text });
+	for (const value of content) {
+		if (typeof value !== "object" || value === null || !("type" in value) || typeof value.type !== "string") {
+			warnUnknownBlockType("user", "<malformed>");
+			out.push({ type: "text", text: "[malformed tool_result content block]" });
 			continue;
 		}
-		if (block.type !== "image") {
-			warnUnknownBlockType("user", block.type);
-			out.push({ type: "text", text: describeUnknownBlock(block) });
+		if (value.type === "text") {
+			if ("text" in value && typeof value.text === "string") out.push({ type: "text", text: value.text });
+			else {
+				warnUnknownBlockType("user", "text (malformed)");
+				out.push({ type: "text", text: "[text: malformed block]" });
+			}
 			continue;
 		}
-		// block.type === "image" — schema only accepts base64 sources.
-		if (block.source.type === "base64") {
-			out.push({ type: "image", data: block.source.data, mimeType: block.source.media_type });
+		if (value.type !== "image") {
+			warnUnknownBlockType("user", value.type);
+			out.push({ type: "text", text: describeUnknownBlock(value as { type: string }) });
+			continue;
+		}
+		if (!("source" in value) || typeof value.source !== "object" || value.source === null || !("type" in value.source)) {
+			warnUnknownBlockType("user", "image (malformed)");
+			out.push({ type: "text", text: "[image: malformed source]" });
+			continue;
+		}
+		const source = value.source;
+		if (source.type === "base64" && "data" in source && typeof source.data === "string" && "media_type" in source && typeof source.media_type === "string") {
+			out.push({ type: "image", data: source.data, mimeType: source.media_type });
 		}
 	}
 	return out;
@@ -172,9 +185,7 @@ function walkUserContent(
 				toolCallId: block.tool_use_id,
 				// Anthropic tool_results don't carry the tool name; downstream can rehydrate.
 				toolName: "",
-				content: toolResultPartsFromBlocks(
-					block.content as (AnthropicToolResultContent | { type: string })[] | string | undefined,
-				),
+				content: toolResultPartsFromBlocks(block.content),
 				isError: block.is_error === true,
 				timestamp,
 			});
