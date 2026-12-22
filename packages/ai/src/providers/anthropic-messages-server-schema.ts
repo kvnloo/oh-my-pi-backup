@@ -101,10 +101,33 @@ const toolResultContentBlockSchema = textBlockSchema
 	.or(imageBlockSchema)
 	.or(unknownContentBlockSchema(["text", "image"]));
 
+const toolResultContentArraySchema = type("unknown[]").narrow((content, ctx) => {
+	for (const block of content) {
+		if (typeof block !== "object" || block === null || !("type" in block) || typeof block.type !== "string") {
+			return ctx.mustBe("content blocks with a string type");
+		}
+		if (block.type === "text" && (!("text" in block) || typeof block.text !== "string")) {
+			return ctx.mustBe("text blocks with string text");
+		}
+		if (block.type === "image") {
+			const source = "source" in block ? block.source : undefined;
+			if (typeof source !== "object" || source === null || !("type" in source) || typeof source.type !== "string") {
+				return ctx.mustBe("image blocks with a source");
+			}
+			if (source.type === "base64" && (!("data" in source) || typeof source.data !== "string" || !("media_type" in source) || typeof source.media_type !== "string")) {
+				return ctx.mustBe("complete base64 image sources");
+			}
+			if (source.type === "url" && (!("url" in source) || typeof source.url !== "string")) return ctx.mustBe("URL image sources");
+			if (source.type === "file" && (!("file_id" in source) || typeof source.file_id !== "string")) return ctx.mustBe("file image sources");
+		}
+	}
+	return true;
+});
+
 const toolResultBlockSchema = type({
 	type: "'tool_result'",
 	tool_use_id: "string >= 1",
-	"content?": type("string").or(toolResultContentBlockSchema.array()),
+	"content?": type("string").or(toolResultContentArraySchema),
 	"is_error?": "boolean",
 	"cache_control?": cacheControlSchema,
 });
