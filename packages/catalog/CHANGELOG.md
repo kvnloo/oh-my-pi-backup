@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added GigaAM v4 (`local/gigaam-v4-ru-en`), a local dictation model for Russian and English ([#22958](https://github.com/can1357/oh-my-pi/pull/22958) by [@mttzzz](https://github.com/mttzzz)).
+
 ## [19.8.14] - 2026-12-24
 
 ### Changed

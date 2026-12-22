@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `local/gigaam-v4-ru-en` for local dictation in Russian and English, with punctuation, from a download of about 250 MB ([#22958](https://github.com/can1357/oh-my-pi/pull/22958) by [@mttzzz](https://github.com/mttzzz)).
+
 ## [19.8.14] - 2026-12-24
 
 ### Added
