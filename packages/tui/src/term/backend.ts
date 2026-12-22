@@ -1763,10 +1763,7 @@ export class TermBackend {
 		dropCutImages(window, 0);
 		for (let i = hits.length - 1; i >= 0; i--) {
 			const entry = hits[i]!;
-			if (
-				entry.hit.node.kind === "image" &&
-				!hasImageDraw(window, entry.minRow ?? 0, entry.maxRow ?? window.length)
-			)
+			if (entry.hit.node.kind === "image" && !hasImageDraw(window, entry.minRow ?? 0, entry.maxRow ?? window.length))
 				hits.splice(i, 1);
 		}
 		if (indicator) {
