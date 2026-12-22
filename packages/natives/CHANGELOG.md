@@ -6,6 +6,12 @@
 
 - Fixed `bash.gitGuard` refusals in a worktree of a bare repository recommending `git worktree add`, which only creates another shared checkout; they now recommend a non-bare clone with a worktree added from it ([#22657](https://github.com/can1357/oh-my-pi/pull/22657) by [@Bensonluo](https://github.com/Bensonluo)).
 
+## [19.8.9] - 2026-12-22
+
+### Added
+
+- Added `LiveSocketAudio` for live voice calls. It captures microphone audio with echo cancellation, noise suppression, and automatic gain control, and plays incoming audio. The host app sends and receives Opus packets over its own socket.
+
 ## [19.8.7] - 2026-12-21
 
 ### Changed
