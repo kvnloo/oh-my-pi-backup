@@ -101,7 +101,7 @@ function makeUserMessage(parts: (TextContent | ImageContentPart)[], timestamp: n
 }
 
 function toolResultPartsFromBlocks(
-	content: AnthropicToolResultContent[] | string | undefined,
+	content: (AnthropicToolResultContent | { type: string })[] | string | undefined,
 ): (TextContent | ImageContentPart)[] {
 	if (content === undefined) return [];
 	if (typeof content === "string") return [{ type: "text", text: content }];
@@ -109,6 +109,11 @@ function toolResultPartsFromBlocks(
 	for (const block of content) {
 		if (block.type === "text") {
 			out.push({ type: "text", text: block.text });
+			continue;
+		}
+		if (block.type !== "image") {
+			warnUnknownBlockType("user", block.type);
+			out.push({ type: "text", text: describeUnknownBlock(block) });
 			continue;
 		}
 		// block.type === "image" — schema only accepts base64 sources.
@@ -167,7 +172,9 @@ function walkUserContent(
 				toolCallId: block.tool_use_id,
 				// Anthropic tool_results don't carry the tool name; downstream can rehydrate.
 				toolName: "",
-				content: toolResultPartsFromBlocks(block.content as AnthropicToolResultContent[] | string | undefined),
+				content: toolResultPartsFromBlocks(
+					block.content as (AnthropicToolResultContent | { type: string })[] | string | undefined,
+				),
 				isError: block.is_error === true,
 				timestamp,
 			});

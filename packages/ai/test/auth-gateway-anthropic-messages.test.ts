@@ -172,6 +172,29 @@ describe("anthropic-messages parseRequest", () => {
 		expect(preface.context.messages).toMatchObject([{ role: "user", content: "preface" }, { role: "toolResult" }]);
 	});
 
+	it("accepts unknown blocks nested in tool_result content", () => {
+		const parsed = parse({
+			messages: [
+				{
+					role: "user",
+					content: [
+						{
+							type: "tool_result",
+							tool_use_id: "toolu_search",
+							content: [{ type: "tool_reference", tool_name: "lookup" }],
+						},
+					],
+				},
+			],
+		});
+		expect(parsed.context.messages).toMatchObject([
+			{
+				role: "toolResult",
+				content: [{ type: "text", text: expect.stringContaining("tool_reference") }],
+			},
+		]);
+	});
+
 	it("maps inbound output_config.effort onto options.reasoning 1:1", () => {
 		for (const effort of [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh, Effort.Max]) {
 			expect(parse({ output_config: { effort } }).options.reasoning).toBe(effort);

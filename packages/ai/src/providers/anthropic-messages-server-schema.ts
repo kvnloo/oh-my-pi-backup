@@ -78,16 +78,6 @@ const toolUseBlockSchema = type({
 	"cache_control?": cacheControlSchema,
 });
 
-const toolResultContentBlockSchema = textBlockSchema.or(imageBlockSchema);
-
-const toolResultBlockSchema = type({
-	type: "'tool_result'",
-	tool_use_id: "string >= 1",
-	"content?": type("string").or(toolResultContentBlockSchema.array()),
-	"is_error?": "boolean",
-	"cache_control?": cacheControlSchema,
-});
-
 // Catch-all for content block variants Anthropic ships that the gateway doesn't
 // natively understand (server_tool_use, web_search_tool_result, mcp_*,
 // container_upload, code_execution_*, document, …). The walker flattens these
@@ -106,6 +96,18 @@ function unknownContentBlockSchema(knownTypes: readonly string[]) {
 		return true;
 	});
 }
+
+const toolResultContentBlockSchema = textBlockSchema
+	.or(imageBlockSchema)
+	.or(unknownContentBlockSchema(["text", "image"]));
+
+const toolResultBlockSchema = type({
+	type: "'tool_result'",
+	tool_use_id: "string >= 1",
+	"content?": type("string").or(toolResultContentBlockSchema.array()),
+	"is_error?": "boolean",
+	"cache_control?": cacheControlSchema,
+});
 
 // ─── System ────────────────────────────────────────────────────────────────
 
