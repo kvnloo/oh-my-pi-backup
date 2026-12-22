@@ -6,6 +6,7 @@
 
 - The Fireworks Tier setting now also applies to Fireworks Nexus models that have a Priority lane ([#23851](https://github.com/can1357/oh-my-pi/pull/23851) by [@eggpeat](https://github.com/eggpeat)).
 - Explicitly free models on supported endpoints can refresh a large cached prefix once per reply, even without dollar savings ([#23485](https://github.com/can1357/oh-my-pi/pull/23485) by [@anagnorisis2peripeteia](https://github.com/anagnorisis2peripeteia)).
+- Providers can expose a metadata-only `cacheTouch` hook so extensions can refresh a durable prompt-cache handle without generating a reply or token usage; OpenAI-compatible replies deliver the handle privately as `cache_handle` ([#23870](https://github.com/can1357/oh-my-pi/pull/23870) by [@anagnorisis2peripeteia](https://github.com/anagnorisis2peripeteia)).
 
 ## [19.8.9] - 2026-12-22
 
