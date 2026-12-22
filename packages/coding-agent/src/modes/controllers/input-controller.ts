@@ -796,6 +796,7 @@ export class InputController {
 				void this.ctx.handleBtwCopyKey();
 				return true;
 			}
+			if (km.matches(key, "tui.input.tab") && this.ctx.handleBtwTabKey()) return true;
 		}
 		if (km.matches(key, "app.clipboard.pasteImage")) {
 			void this.handleImagePaste();
