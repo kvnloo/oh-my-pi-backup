@@ -67,25 +67,57 @@ const OWN_WORKTREE: &str = "In a worktree of your own (git worktree add <path> [
 /// repository: every worktree of one may be shared, so another is refused the
 /// same way. The tip is pushed into the clone from here because a clone
 /// receives the branches, not a detached HEAD's commit.
-const OWN_CLONE: &str = "This checkout is a worktree of a bare repository, so another worktree of \
-                         that repository is refused the same way. Create a non-bare clone (git \
-                         clone <repository> <clone-path>), push the tip checked out here into it \
-                         from this worktree (git push <clone-path> HEAD:refs/heads/<new-branch>; \
-                         the clone lacks a detached HEAD's commit), then add a worktree of that \
-                         branch from the clone (git worktree add <worktree-path> <new-branch>). \
-                         Uncommitted changes stay in this worktree; copy any needed changes over \
-                         by hand. Run the command in that worktree.";
+const OWN_CLONE: &str =
+	"This checkout is a worktree of a bare repository, so another worktree of that repository is \
+	 refused the same way. Create a non-bare clone (git clone <repository> <clone-path>), push the \
+	 tip checked out here into it from this worktree (git push <clone-path> \
+	 HEAD:refs/heads/<new-branch>; the clone lacks a detached HEAD's commit), then add a worktree \
+	 of that branch from the clone (git worktree add <worktree-path> <new-branch>). Uncommitted \
+	 changes stay in this worktree; copy any needed changes over by hand. Other local branches and \
+	 stash entries are not copied to the clone as local refs: use the clone's remote-tracking refs \
+	 or transfer the needed commits. Run the command in that worktree.";
+
+/// The same for a refused `git stash`: the stash list is not copied into the
+/// clone, so the refused command is not what applies an entry there.
+const OWN_CLONE_STASH: &str =
+	"This checkout is a worktree of a bare repository, so another worktree of that repository is \
+	 refused the same way. Create a non-bare clone (git clone <repository> <clone-path>), push the \
+	 tip checked out here into it from this worktree (git push <clone-path> \
+	 HEAD:refs/heads/<new-branch>; the clone lacks a detached HEAD's commit), then add a worktree \
+	 of that branch from the clone (git worktree add <worktree-path> <new-branch>). Uncommitted \
+	 changes stay in this worktree; copy any needed changes over by hand. The stash list is not \
+	 copied to the clone: git stash pop and git stash apply without an entry fail there (No stash \
+	 entries found). To apply an entry, push its commit from here (git push <clone-path> \
+	 <stash-commit>:refs/heads/<stash-branch>; git rev-parse refs/stash gives the newest), then in \
+	 the new worktree run git stash apply <stash-commit>. That applies the change only: the entry \
+	 stays in this repository's stash list.";
 
 /// Where to take a command the guard refuses in a worktree of a bare
-/// repository whose branch has no commit yet: nothing can be pushed into the
+/// repository whose branch has no commit yet: there is no HEAD to push into the
 /// clone, so the worktree is added there on a new branch.
 const OWN_CLONE_UNBORN: &str =
 	"This checkout is a worktree of a bare repository with no commit yet, so another worktree of \
 	 that repository is refused the same way. Create a non-bare clone (git clone <repository> \
 	 <clone-path>), add a worktree from the clone (git worktree add -b <temporary-branch> \
 	 <worktree-path>), then in that worktree create an unborn branch (git switch --orphan \
-	 <new-branch>); nothing can be pushed from here. Uncommitted changes stay in this worktree; \
-	 copy them over by hand. Run the command in the new worktree.";
+	 <new-branch>); there is no HEAD commit to push. Uncommitted changes stay in this worktree; \
+	 copy them over by hand. Other local branches and stash entries are not copied to the clone as \
+	 local refs: use the clone's remote-tracking refs or transfer the needed commits. Run the \
+	 command in the new worktree.";
+
+/// The stash variant of `OWN_CLONE_UNBORN`: an unborn branch has no commit to
+/// apply a stash onto.
+const OWN_CLONE_UNBORN_STASH: &str =
+	"This checkout is a worktree of a bare repository with no commit yet, so another worktree of \
+	 that repository is refused the same way. Create a non-bare clone (git clone <repository> \
+	 <clone-path>), add a worktree from the clone (git worktree add -b <temporary-branch> \
+	 <worktree-path>), then in that worktree create an unborn branch (git switch --orphan \
+	 <new-branch>); there is no HEAD commit to push. Uncommitted changes stay in this worktree; \
+	 copy them over by hand. The stash list is not copied to the clone, and an unborn branch \
+	 cannot apply a stash until it has an initial commit. Once it has one, push the entry's commit \
+	 from here (git push <clone-path> <stash-commit>:refs/heads/<stash-branch>; git rev-parse \
+	 refs/stash gives the newest), then in the new worktree run git stash apply <stash-commit>. \
+	 That applies the change only: the entry stays in this repository's stash list.";
 
 /// Which checkout the recovery hint sends the user to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +163,20 @@ fn own_checkout_hint(ovnfs: Option<&str>, own: Own) -> Cow<'static, str> {
 		None if own == Own::CloneUnborn => Cow::Borrowed(OWN_CLONE_UNBORN),
 		None if own == Own::Clone => Cow::Borrowed(OWN_CLONE),
 		None => Cow::Borrowed(OWN_WORKTREE),
+	}
+}
+
+/// The hint for a refused `git stash`: the stash list is not copied into a
+/// clone of the repository, so the refused command is not what applies an
+/// entry in the recovery worktree. Other checkouts keep the general hint.
+fn own_stash_hint(ovnfs: Option<&str>, own: Own) -> Cow<'static, str> {
+	let separate = ovnfs
+		.map(str::trim)
+		.is_some_and(|command| !command.is_empty());
+	match (separate, own) {
+		(false, Own::Clone) => Cow::Borrowed(OWN_CLONE_STASH),
+		(false, Own::CloneUnborn) => Cow::Borrowed(OWN_CLONE_UNBORN_STASH),
+		_ => own_checkout_hint(ovnfs, own),
 	}
 }
 
@@ -1532,7 +1578,7 @@ impl Refusal {
 				 may be using this checkout (it is not a private checkout): stash takes their \
 				 uncommitted changes out of the working tree along with yours. git stash list, git \
 				 stash show, and git stash create run here.\n{}\n",
-				own_checkout_hint(ovnfs, own)
+				own_stash_hint(ovnfs, own)
 			),
 			Self::Destructive(sub) => format!(
 				"git {} is blocked: this form (--hard / --force / --discard-changes, or a whole-tree \
@@ -2368,8 +2414,10 @@ mod tests {
 		assert_eq!(read(&worktree), "mine\n");
 
 		// Without ovnfs the hint cannot be `git worktree add`: a worktree added
-		// from the bare repository is refused the same way.
-		for command in ["git switch -c next", "git stash", "git clean -f"] {
+		// from the bare repository is refused the same way. Every refusal
+		// sends the user to a worktree of a clone; the other refusals keep
+		// the recipe's last step.
+		for command in ["git switch -c next", "git clean -f"] {
 			let (code, output) = guarded(&worktree, command).await;
 			assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{command}: {output}");
 			assert!(output.contains("git clone <repository> <clone-path>"), "{command}: {output}");
@@ -2382,10 +2430,37 @@ mod tests {
 				output.contains("git worktree add <worktree-path> <new-branch>"),
 				"{command}: {output}"
 			);
+			assert!(output.contains("remote-tracking refs"), "{command}: {output}");
 			assert!(
 				output.contains("Uncommitted changes stay in this worktree"),
 				"{command}: {output}"
 			);
+			assert!(output.contains("Run the command in that worktree."), "{command}: {output}");
+			assert!(!output.contains("git stash apply <stash-commit>"), "{command}: {output}");
+		}
+		// A stash entry lives in this repository's stash list, which a clone
+		// does not copy: the refused stash command is not what runs in the
+		// recovery worktree, so the hint names what does.
+		for command in ["git stash", "git stash pop"] {
+			let (code, output) = guarded(&worktree, command).await;
+			assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{command}: {output}");
+			assert!(output.contains("git clone <repository> <clone-path>"), "{command}: {output}");
+			assert!(
+				output.contains("git push <clone-path> HEAD:refs/heads/<new-branch>"),
+				"{command}: {output}"
+			);
+			assert!(
+				output.contains("git worktree add <worktree-path> <new-branch>"),
+				"{command}: {output}"
+			);
+			assert!(output.contains("No stash entries found"), "{command}: {output}");
+			assert!(
+				output.contains("<stash-commit>:refs/heads/<stash-branch>"),
+				"{command}: {output}"
+			);
+			assert!(output.contains("git stash apply <stash-commit>"), "{command}: {output}");
+			assert!(output.contains("stays in this repository's stash list"), "{command}: {output}");
+			assert!(!output.contains("Run the command in that worktree."), "{command}: {output}");
 		}
 		assert_eq!(git(&worktree, &["branch", "--show-current"]), "main\n");
 		assert_eq!(read(&worktree), "mine\n");
@@ -2412,6 +2487,31 @@ mod tests {
 		assert_eq!(git(&remedy, &["rev-parse", "HEAD"]).trim(), tip);
 		let (code, output) = guarded(&remedy, "git switch -c next").await;
 		assert_eq!(code, Some(0), "{output}");
+
+		// Clone-local names and stash reflogs are not copied. Transfer the
+		// selected stash commit without altering the original shared list.
+		assert!(!git_result(&remedy, &["show-ref", "--verify", "refs/heads/topic"]).0);
+		assert!(git_result(&remedy, &["rev-parse", "--verify", "refs/remotes/origin/topic"]).0);
+		std::fs::write(worktree.join("tracked.txt"), "stashed change\n").expect("edit");
+		git(&worktree, &["stash", "push", "-qm", "test stash"]);
+		let stash = git(&worktree, &["rev-parse", "refs/stash"]);
+		let stash = stash.trim();
+		let (listed, output) = git_result(&remedy, &["rev-parse", "--verify", "refs/stash"]);
+		assert!(!listed, "the clone must not carry the stash list: {output}");
+		// The refused command itself cannot be what runs there.
+		let (popped, output) = git_result(&remedy, &["stash", "pop"]);
+		assert!(!popped, "git stash pop must fail without a stash list: {output}");
+		assert!(output.contains("No stash entries found"), "{output}");
+		git(&worktree, &[
+			"push",
+			"-q",
+			&clone.to_string_lossy(),
+			&format!("{stash}:refs/heads/saved-stash"),
+		]);
+		let (code, output) = guarded(&remedy, &format!("git stash apply {stash}")).await;
+		assert_eq!(code, Some(0), "{output}");
+		assert_eq!(read(&remedy), "stashed change\n");
+		assert_eq!(git(&worktree, &["rev-parse", "refs/stash"]).trim(), stash);
 
 		// A detached HEAD at a commit no branch names is not in a clone of the
 		// bare repository, so no worktree can be added at it from the clone
@@ -2449,7 +2549,17 @@ mod tests {
 		assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{output}");
 		assert!(output.contains("worktree of a bare repository with no commit yet"), "{output}");
 		assert!(output.contains("git switch --orphan <new-branch>"), "{output}");
-		assert!(!output.contains("git push"), "{output}");
+		assert!(!output.contains("HEAD:refs/heads/<new-branch>"), "{output}");
+		assert!(output.contains("Run the command in the new worktree."), "{output}");
+		assert!(!output.contains("git stash apply <stash-commit>"), "{output}");
+		let (code, output) = guarded(&orphan, "git stash pop").await;
+		assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{output}");
+		assert!(output.contains("worktree of a bare repository with no commit yet"), "{output}");
+		assert!(output.contains("until it has an initial commit"), "{output}");
+		assert!(output.contains("git stash apply <stash-commit>"), "{output}");
+		assert!(output.contains("<stash-commit>:refs/heads/<stash-branch>"), "{output}");
+		assert!(!output.contains("HEAD:refs/heads/<new-branch>"), "{output}");
+		assert!(!output.contains("Run the command in the new worktree."), "{output}");
 		assert_eq!(git(&orphan, &["symbolic-ref", "HEAD"]).trim(), "refs/heads/orphan");
 		assert_eq!(read(&orphan), "mine\n");
 		let clone = parent.join("orphan-clone");
