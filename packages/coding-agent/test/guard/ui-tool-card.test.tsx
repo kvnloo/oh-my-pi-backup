@@ -8,12 +8,15 @@ import { describe, expect, test } from "bun:test";
 import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import type { GuardVerdict } from "../../src/guard/types";
+import { EventController } from "../../src/modes/controllers/event-controller";
 import { printRows } from "../../src/ui/print-rows";
 import "../../src/ui/styles/tools";
 import "../../src/ui/tools";
 import { guardVerdicts } from "../../src/ui/transcript/guard";
 import { ToolBlock, ToolCall, type ToolCallResult } from "../../src/ui/transcript/tool-block";
 import { nativeShell } from "../helpers/native-shell";
+import { createInteractiveModeContext } from "../helpers/interactive-mode-context";
+import { feed } from "../helpers/tcodingagen17";
 
 const NOW = 1_700_000_000_000;
 const PUSH = { command: "git push --force origin main" };
@@ -107,6 +110,36 @@ describe("guard tool cards", () => {
 			status: "running",
 			badges: [{ text: "guard: reviewing", tone: "accent" }],
 		});
+	});
+
+	test("denying one of two pending reviews leaves the other card reviewing", async () => {
+		const ctx = createInteractiveModeContext({ session: { sessionId: "session" } });
+		const controller = new EventController(ctx);
+		const pending = (id: string, args: Record<string, unknown>) => {
+			const card = ctx.presentToolCall({ id, args, name: "bash", tool: undefined, cwd: process.cwd() });
+			ctx.pendingTools.set(id, card);
+			card.call!.setExecutionStarted(NOW);
+			return card.call!;
+		};
+		try {
+			const denied = pending("publish", PUSH);
+			const reviewing = pending("test", { command: "bun test" });
+			const review = { type: "guard_review", toolName: "bash" };
+			await feed(
+				controller,
+				{ ...review, phase: "start", toolCallId: "publish" },
+				{ ...review, phase: "start", toolCallId: "test" },
+				{ ...review, phase: "end", toolCallId: "publish", verdict: DENY },
+			);
+			denied.updateResult(DENIED_RESULT, false, NOW);
+
+			expect(rows(denied).join("\n")).toContain(DENY.rationale);
+			expect(rows(reviewing).join("\n")).toContain("bun test");
+			expect(rows(reviewing).join("\n")).toContain("guard: reviewing");
+			expect(rows(reviewing).join("\n")).not.toContain(DENY.rationale);
+		} finally {
+			controller.dispose();
+		}
 	});
 
 	test("a reviewer allow leaves a compact mark, with the rationale when expanded", async () => {

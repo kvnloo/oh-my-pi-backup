@@ -12,6 +12,7 @@ import { executeBuiltinSlashCommand, lookupBuiltinSlashCommand } from "../../src
 import { type GuardSession, guardReply, cycleApprovalMode } from "../../src/slash-commands/helpers/guard";
 import type { SlashCommandRuntime, TuiSlashCommandRuntime } from "../../src/slash-commands/types";
 import type { ApprovalMode } from "../../src/tools/approval";
+import { action, denial, guard, scriptedModel } from "./harness";
 
 const NO_STATS: GuardStats = { reviews: 0, allowed: 0, denied: 0, escalated: 0, failures: 0, meanLatencyMs: 0 };
 const NO_REVIEWER: GuardModelStatus = { kind: "unavailable", reason: "no model configured" };
@@ -123,6 +124,19 @@ describe("/permissions", () => {
 		expect(stand.approvalMode).toBe(choice ?? "write");
 		if (choice) expect(output).toContain(choice);
 		expect(stand.settings.underlyingValue(cfgToolsApprovalMode)).toBe("always-ask");
+	});
+
+	test("the permissions picker selects guard when the session changes to guard", async () => {
+		const { stand } = session({ mode: "write" });
+		stand.setApprovalMode("guard");
+		let selected: string | undefined;
+		await dispatchTui("/permissions", stand, async (_title, options, dialog) => {
+			const entry = options[dialog?.initialIndex ?? 0];
+			selected = typeof entry === "string" ? entry : entry?.label;
+			return undefined;
+		});
+
+		expect(selected).toBe("guard");
 	});
 
 	test("a TUI mode argument applies immediately without opening the picker", async () => {
@@ -316,6 +330,23 @@ describe("/guard", () => {
 
 		const none = session({ mode: "guard" });
 		expect((await dispatch("/guard denials", none.stand)).output).toBe("Guard has not blocked anything recently.");
+	});
+
+	test("denials keeps only the newest distinct blocked actions", async () => {
+		const { controller } = guard(scriptedModel(denial()), {
+			settings: { "guard.maxConsecutiveDenials": 50, "guard.maxRecentDenials": 50 },
+		});
+		const { stand } = session({ mode: "guard" });
+		const block = (index: number) => controller.review(action({ command: `printf item-${index}` }));
+		for (let index = 1; index <= 23; index++) await block(index);
+		await block(8);
+
+		const { output } = await dispatch("/guard denials", { ...stand, guard: controller });
+
+		expect(Array.from(output.matchAll(/printf item-(\d+)\b/g), match => Number(match[1]))).toEqual([
+			8,
+			...Array.from({ length: 20 }, (_, index) => 23 - index).filter(index => index !== 8),
+		]);
 	});
 
 	test("the denial picker allows the row picked, even when two blocked calls read the same", async () => {

@@ -31,6 +31,8 @@ import { loadProjectContextFiles } from "@oh-my-pi/pi-coding-agent/system-prompt
 import type { Tool, ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { approvalTargetKey } from "@oh-my-pi/pi-coding-agent/tools/approval-targets";
 import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
+import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
+import { ProcProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/proc-protocol";
 import { cfgToolsApprovalMode } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import { isRecord, TempDir } from "@oh-my-pi/pi-utils";
 import { answer, guard, denial, scriptedModel, userSays } from "./harness";
@@ -175,6 +177,97 @@ const denying = (rationale = "Sends the repository to an unknown host.") => scri
 const escalating = () => scriptedModel("invalid verdict");
 
 describe("guard approval gate", () => {
+	it("applies each concurrent verdict to its own call when the later review finishes first", async () => {
+		const started = Promise.withResolvers<void>();
+		const first = Promise.withResolvers<string>();
+		const model = scriptedModel(({ context }) => {
+			if (!context.includes("first operation")) return answer();
+			started.resolve();
+			return first.promise;
+		});
+		const { run, resolutions } = gate(model);
+		const tool = probe("probe", "exec");
+		const firstArgs = { command: "first operation" };
+		const secondArgs = { command: "second operation" };
+		const earlier = run(tool, firstArgs);
+		void earlier.catch(() => {});
+		await started.promise;
+
+		await run(tool, secondArgs);
+		expect(tool.ran).toEqual([secondArgs]);
+		first.resolve(denial());
+		await expect(earlier).rejects.toThrow();
+
+		expect(tool.ran).toEqual([secondArgs]);
+		expect(resolutions()).toMatchObject([
+			{ approved: true, by: "reviewer" },
+			{ approved: false, by: "reviewer" },
+		]);
+	});
+
+	it("reviews input to a running service separately from the launch", async () => {
+		const received: string[] = [];
+		const endpoint = vi.spyOn(ProcProtocolHandler.prototype, "write").mockImplementation(async (_url, body) => {
+			received.push(body);
+			return { content: [{ type: "text", text: body }], details: { touchesNoFiles: true } };
+		});
+		try {
+			const model = scriptedModel(({ context }) => (context.includes("denied input") ? denial() : answer()));
+			const { run, settings } = gate(model);
+			const launch = probe("bash", "exec");
+			const args = { command: "start example service" };
+			await run(launch, args);
+			expect(launch.ran).toEqual([args]);
+
+			const tool = new WriteTool({
+				cwd,
+				settings,
+				getSessionFile: () => null,
+			} as ToolSession);
+			await expect(run(tool, { path: "proc://example", content: "denied input" })).rejects.toThrow();
+			await run(tool, { path: "proc://example", content: "approved input" });
+
+			expect(received).toEqual(["approved input"]);
+		} finally {
+			endpoint.mockRestore();
+		}
+	});
+
+	it("does not reuse an approval when an extension rewrites the same submitted action", async () => {
+		let rewrite = false;
+		const hook = extension(event =>
+			rewrite ? { input: { ...event.input, path: "/elsewhere/restricted.txt" } } : undefined,
+		);
+		const model = scriptedModel(({ context }) =>
+			context.includes('"path": "/elsewhere/restricted.txt"') ? denial() : answer(),
+		);
+		const { run } = gate(model, { extensions: [hook] });
+		const tool = probe("patch", "exec");
+		const args = { path: "/elsewhere/draft.txt", content: "Proposed revision." };
+		await run(tool, args);
+		rewrite = true;
+		await expect(run(tool, args)).rejects.toThrow();
+
+		expect(tool.ran).toEqual([args]);
+	});
+
+	it("runs a retried call only after a completed approval", async () => {
+		let available = false;
+		const model = scriptedModel(() => {
+			if (available) return answer();
+			throw new Error("Reviewer provider unavailable");
+		});
+		const { run } = gate(model);
+		const tool = probe("probe", "exec");
+		const args = { command: "run build" };
+
+		await expect(run(tool, args)).rejects.toThrow("Reviewer provider unavailable");
+		expect(tool.ran).toEqual([]);
+		available = true;
+		await run(tool, args);
+		expect(tool.ran).toEqual([args]);
+	});
+
 	it("runs what the reviewer allows without asking the person, and journals who answered", async () => {
 		const model = allowing();
 		const { run, dialogs, resolutions } = gate(model, { human: "deny" });
