@@ -2,11 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `extensionHandlers.sessionStopTimeoutMs` so `session_stop` handlers can run longer than the default 30-second budget ([#23812](https://github.com/can1357/oh-my-pi/pull/23812) by [@bowe0145](https://github.com/bowe0145)).
+
 ## [19.8.10] - 2026-12-22
 
 ### Added
 
-- Added `extensionHandlers.sessionStopTimeoutMs` so `session_stop` handlers can run longer than the default 30-second budget ([#23812](https://github.com/can1357/oh-my-pi/pull/23812) by [@bowe0145](https://github.com/bowe0145)).
 - With Steering Target set to `aside`, `Tab` on an empty prompt minimizes the open aside above it; a shown prediction still takes `Tab` first
 - The Fireworks Tier setting now also applies to Fireworks Nexus models that have a Priority lane ([#23851](https://github.com/can1357/oh-my-pi/pull/23851) by [@eggpeat](https://github.com/eggpeat)).
 - Added a hidden `--resume-prefix '<json argv array>'` flag so launchers that wrap omp are kept when a terminal restores the session ([#21064](https://github.com/can1357/oh-my-pi/pull/21064) by [@Dangerboi](https://github.com/Dangerboi))
