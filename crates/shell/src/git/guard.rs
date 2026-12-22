@@ -65,13 +65,15 @@ const OWN_WORKTREE: &str = "In a worktree of your own (git worktree add <path> [
 
 /// Where to take a command the guard refuses in a worktree of a bare
 /// repository: every worktree of one may be shared, so another is refused the
-/// same way.
-const OWN_CLONE: &str = "This checkout is a worktree of a bare repository, so another worktree of \
-                         that repository is refused the same way. Create a non-bare clone (git \
-                         clone <repository> <clone-path>), then add a worktree from the clone \
-                         that starts at the tip of the branch checked out here (git worktree add \
-                         -b <new-branch> <worktree-path> <start-point>). Uncommitted changes stay \
-                         in this worktree. Run the command in that worktree.";
+/// same way. The tip is pushed into the clone from here because a clone
+/// receives the branches, not a detached HEAD's commit.
+const OWN_CLONE: &str =
+	"This checkout is a worktree of a bare repository, so another worktree of that repository is \
+	 refused the same way. Create a non-bare clone (git clone <repository> <clone-path>), push the \
+	 tip checked out here into it from this worktree (git push <clone-path> \
+	 HEAD:refs/heads/<new-branch>; the clone lacks a detached HEAD's commit), then add a worktree \
+	 of that branch from the clone (git worktree add <worktree-path> <new-branch>). Uncommitted \
+	 changes stay in this worktree. Run the command in that worktree.";
 
 /// Whether `repo` is a linked worktree of a bare repository, where `git
 /// worktree add` does not give a checkout of one's own. The checkout
@@ -2026,6 +2028,29 @@ mod tests {
 		std::fs::read_to_string(checkout.join("tracked.txt")).expect("read tracked")
 	}
 
+	/// Whether `git` succeeds, with its output, for a call that is expected to
+	/// fail; the same config sources as [`git`].
+	#[cfg(unix)]
+	fn git_result(dir: &Path, args: &[&str]) -> (bool, String) {
+		let output = std::process::Command::new("git")
+			.args(args)
+			.current_dir(dir)
+			.env_remove("GIT_CONFIG_GLOBAL")
+			.env_remove("GIT_CONFIG_SYSTEM")
+			.env_remove("GIT_CONFIG_NOSYSTEM")
+			.env_remove("GIT_CONFIG_PARAMETERS")
+			.output()
+			.expect("run git");
+		(
+			output.status.success(),
+			format!(
+				"{}{}",
+				String::from_utf8_lossy(&output.stdout),
+				String::from_utf8_lossy(&output.stderr)
+			),
+		)
+	}
+
 	/// A linked worktree is one agent's: forms that discard changes run once
 	/// the guard has saved them, and the save brings them back, staged changes
 	/// staged. The main checkout and a clone stay guarded, whatever directory a
@@ -2317,7 +2342,11 @@ mod tests {
 			assert!(output.contains("git clone <repository> <clone-path>"), "{command}: {output}");
 			assert!(output.contains("worktree of a bare repository"), "{command}: {output}");
 			assert!(
-				output.contains("git worktree add -b <new-branch> <worktree-path> <start-point>"),
+				output.contains("git push <clone-path> HEAD:refs/heads/<new-branch>"),
+				"{command}: {output}"
+			);
+			assert!(
+				output.contains("git worktree add <worktree-path> <new-branch>"),
 				"{command}: {output}"
 			);
 			assert!(
@@ -2337,14 +2366,40 @@ mod tests {
 		let tip = tip.trim();
 
 		// The suggested clone is still shared; a worktree of that clone is
-		// private.
+		// private. The documented recipe: clone, push the tip from here, then
+		// add a worktree of the pushed branch.
 		let clone = parent.join("remedy-clone");
 		let remedy = parent.join("remedy-worktree");
 		git(&parent, &["clone", "-q", &bare.to_string_lossy(), &clone.to_string_lossy()]);
 		let (code, _) = guarded(&clone, "git switch -c next").await;
 		assert_eq!(code, Some(i32::from(REFUSED_EXIT)));
 		assert_ne!(git(&clone, &["rev-parse", "HEAD"]).trim(), tip);
-		git(&clone, &["worktree", "add", "-q", "-b", "remedy", &remedy.to_string_lossy(), tip]);
+		git(&worktree, &["push", "-q", &clone.to_string_lossy(), "HEAD:refs/heads/remedy"]);
+		git(&clone, &["worktree", "add", "-q", &remedy.to_string_lossy(), "remedy"]);
+		assert_eq!(git(&remedy, &["rev-parse", "HEAD"]).trim(), tip);
+		let (code, output) = guarded(&remedy, "git switch -c next").await;
+		assert_eq!(code, Some(0), "{output}");
+
+		// A detached HEAD at a commit no branch names is not in a clone of the
+		// bare repository, so no worktree can be added at it from the clone
+		// until the push from here carries the commit.
+		git(&worktree, &["switch", "-q", "--detach"]);
+		git(&worktree, &["commit", "-q", "--allow-empty", "-m", "detached"]);
+		let tip = git(&worktree, &["rev-parse", "HEAD"]);
+		let tip = tip.trim();
+		let clone = parent.join("detached-clone");
+		let remedy = parent.join("detached-worktree");
+		git(&parent, &[
+			"clone",
+			"-q",
+			"--no-local",
+			&bare.to_string_lossy(),
+			&clone.to_string_lossy(),
+		]);
+		let (found, output) = git_result(&clone, &["cat-file", "-e", &format!("{tip}^{{commit}}")]);
+		assert!(!found, "the clone must lack the detached tip {tip}: {output}");
+		git(&worktree, &["push", "-q", &clone.to_string_lossy(), "HEAD:refs/heads/remedy"]);
+		git(&clone, &["worktree", "add", "-q", &remedy.to_string_lossy(), "remedy"]);
 		assert_eq!(git(&remedy, &["rev-parse", "HEAD"]).trim(), tip);
 		let (code, output) = guarded(&remedy, "git switch -c next").await;
 		assert_eq!(code, Some(0), "{output}");
