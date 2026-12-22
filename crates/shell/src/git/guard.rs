@@ -69,30 +69,30 @@ const OWN_WORKTREE: &str = "In a worktree of your own (git worktree add <path> [
 /// receives the branches, not a detached HEAD's commit.
 const OWN_CLONE: &str =
 	"This checkout is a worktree of a bare repository, so another worktree of that repository is \
-	 refused the same way. Create a non-bare clone (git clone <repository> <clone-path>), push the \
-	 tip checked out here into it from this worktree (git push <clone-path> \
-	 HEAD:refs/heads/<new-branch>; the clone lacks a detached HEAD's commit), then add a worktree \
-	 of that branch from the clone (git worktree add <worktree-path> <new-branch>). Uncommitted \
-	 changes stay in this worktree; copy any needed changes over by hand, and stage them there \
-	 (git add) when the refused command works on the index, such as git commit --amend. Other \
-	 local branches and stash entries are not copied to the clone as local refs: use the clone's \
-	 remote-tracking refs or transfer the needed commits. A branch checked out in the clone cannot \
-	 be switched to in its worktree; use a new local branch at its remote-tracking ref instead. \
-	 Configure the intended upstream for commands such as git pull. Run the command in that \
-	 worktree.";
+	 refused the same way. Create a non-bare clone using an absolute clone path (git clone \
+	 <repository> <clone-path>), push the tip checked out here into it from this worktree (git \
+	 push <clone-path> HEAD:refs/heads/<new-branch>; the clone lacks a detached HEAD's commit), \
+	 then add a worktree of that branch from the clone (git worktree add <worktree-path> \
+	 <new-branch>). Uncommitted changes stay in this worktree; copy any needed changes over by \
+	 hand, and stage them there (git add) when the refused command works on the index, such as git \
+	 commit --amend. Other local branches and stash entries are not copied to the clone as local \
+	 refs: use the clone's remote-tracking refs or transfer the needed commits. A branch checked \
+	 out in the clone cannot be switched to in its worktree; use a new local branch at its \
+	 remote-tracking ref instead. Configure the intended upstream for commands such as git pull. \
+	 Run the command in that worktree.";
 
 /// The same for a refused `git stash`: the stash list is not copied into the
 /// clone, so the refused command is not what applies an entry there.
 const OWN_CLONE_STASH: &str =
 	"This checkout is a worktree of a bare repository, so another worktree of that repository is \
-	 refused the same way. Create a non-bare clone (git clone <repository> <clone-path>), push the \
-	 tip checked out here into it from this worktree (git push <clone-path> \
-	 HEAD:refs/heads/<new-branch>; the clone lacks a detached HEAD's commit), then add a worktree \
-	 of that branch from the clone (git worktree add <worktree-path> <new-branch>). Uncommitted \
-	 changes stay in this worktree. To save changes, copy them over by hand, including the index \
-	 state if needed, and run the stash command there. The stash list is not copied to the clone: \
-	 git stash pop and git stash apply without an entry fail there (No stash entries found). To \
-	 apply an entry, push its commit from here (git push <clone-path> \
+	 refused the same way. Create a non-bare clone using an absolute clone path (git clone \
+	 <repository> <clone-path>), push the tip checked out here into it from this worktree (git \
+	 push <clone-path> HEAD:refs/heads/<new-branch>; the clone lacks a detached HEAD's commit), \
+	 then add a worktree of that branch from the clone (git worktree add <worktree-path> \
+	 <new-branch>). Uncommitted changes stay in this worktree. To save changes, copy them over by \
+	 hand, including the index state if needed, and run the stash command there. The stash list is \
+	 not copied to the clone: git stash pop and git stash apply without an entry fail there (No \
+	 stash entries found). To apply an entry, push its commit from here (git push <clone-path> \
 	 <stash-commit>:refs/heads/<stash-branch>; git rev-parse refs/stash gives the newest), then in \
 	 the new worktree run git stash apply <stash-commit> (add --index if requested). That applies \
 	 the change only: the entry stays in this repository's stash list.";
@@ -102,35 +102,35 @@ const OWN_CLONE_STASH: &str =
 /// clone, so the worktree is added there on a new branch.
 const OWN_CLONE_UNBORN: &str =
 	"This checkout is a worktree of a bare repository with no commit yet, so another worktree of \
-	 that repository is refused the same way. Create a non-bare clone (git clone <repository> \
-	 <clone-path>), add a worktree from the clone (git worktree add -b <temporary-branch> \
-	 <worktree-path>), then in that worktree create an unborn branch (git switch --orphan \
-	 <new-branch>); there is no HEAD commit to push. Uncommitted changes stay in this worktree; \
-	 copy them over by hand, and stage them there (git add) when the refused command works on the \
-	 index, such as git commit --amend. Other local branches and stash entries are not copied to \
-	 the clone as local refs: use the clone's remote-tracking refs or transfer the needed commits. \
-	 A branch checked out in the clone cannot be switched to in its worktree; use a new local \
-	 branch at its remote-tracking ref instead. Configure the intended upstream for commands such \
-	 as git pull. Run the command in the new worktree.";
+	 that repository is refused the same way. Create a non-bare clone using an absolute clone path \
+	 (git clone <repository> <clone-path>), add a worktree from the clone (git worktree add -b \
+	 <temporary-branch> <worktree-path>), then in that worktree create an unborn branch (git \
+	 switch --orphan <new-branch>); there is no HEAD commit to push. Uncommitted changes stay in \
+	 this worktree; copy them over by hand, and stage them there (git add) when the refused \
+	 command works on the index, such as git commit --amend. Other local branches and stash \
+	 entries are not copied to the clone as local refs: use the clone's remote-tracking refs or \
+	 transfer the needed commits. A branch checked out in the clone cannot be switched to in its \
+	 worktree; use a new local branch at its remote-tracking ref instead. Configure the intended \
+	 upstream for commands such as git pull. Run the command in the new worktree.";
 
 /// The stash variant of `OWN_CLONE_UNBORN`: an unborn branch has no commit to
 /// apply a stash onto.
 const OWN_CLONE_UNBORN_STASH: &str =
 	"This checkout is a worktree of a bare repository with no commit yet, so another worktree of \
-	 that repository is  refused the same way. Create a non-bare clone (git clone <repository> \
-	 <clone-path>), add a worktree from the  clone (git worktree add -b <temporary-branch> \
-	 <worktree-path>), then in that worktree create an unborn branch  (git switch --orphan \
-	 <new-branch>); there is no HEAD commit to push. Uncommitted changes stay in this worktree.  \
-	 The stash list is not copied to the clone, and a branch with no commit cannot save a stash: \
-	 to save changes,  first create an initial commit in the new worktree, then copy the changes \
-	 and index state over by hand and run  the stash command there. A branch with no commit also \
-	 has no base to apply a stash onto: an entry that only  adds files applies there, one that \
-	 changes files of its base does not. To apply an entry, push its commit from  here (git push \
-	 <clone-path> <stash-commit>:refs/heads/<stash-branch>; git rev-parse refs/stash gives the  \
-	 newest), add a worktree from the clone at the base of that entry (git worktree add -b \
-	 <new-branch>  <worktree-path> <stash-branch>~1), then in that worktree run git stash apply \
-	 <stash-commit> (add --index if  requested). That applies the change only: the entry stays in \
-	 this repository's stash list.";
+	 that repository is refused the same way. Create a non-bare clone using an absolute clone path \
+	 (git clone <repository> <clone-path>). To save changes, add a worktree from the clone (git \
+	 worktree add -b <temporary-branch> <worktree-path>), then in that worktree create an unborn \
+	 branch  (git switch --orphan <new-branch>); there is no HEAD commit to push. Uncommitted \
+	 changes stay in this worktree.  The stash list is not copied to the clone, and a branch with \
+	 no commit cannot save a stash: to save changes,  first create an initial commit in the new \
+	 worktree, then copy the changes and index state over by hand and run  the stash command \
+	 there. A branch with no commit also has no base to apply a stash onto: an entry that only  \
+	 adds files applies there, one that changes files of its base does not. To apply an entry, \
+	 push its commit from  here (git push <clone-path> <stash-commit>:refs/heads/<stash-branch>; \
+	 git rev-parse refs/stash gives the  newest), instead add a separate worktree from the clone \
+	 at the base of that entry (git worktree add -b <stash-base-branch> <stash-worktree-path> \
+	 <stash-branch>~1), then in that worktree run git stash apply <stash-commit> (add --index if  \
+	 requested). That applies the change only: the entry stays in this repository's stash list.";
 
 /// Which checkout the recovery hint sends the user to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2434,6 +2434,7 @@ mod tests {
 			let (code, output) = guarded(&worktree, command).await;
 			assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{command}: {output}");
 			assert!(output.contains("git clone <repository> <clone-path>"), "{command}: {output}");
+			assert!(output.contains("using an absolute clone path"), "{command}: {output}");
 			assert!(output.contains("worktree of a bare repository"), "{command}: {output}");
 			assert!(
 				output.contains("git push <clone-path> HEAD:refs/heads/<new-branch>"),
@@ -2458,6 +2459,7 @@ mod tests {
 			let (code, output) = guarded(&worktree, command).await;
 			assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{command}: {output}");
 			assert!(output.contains("git clone <repository> <clone-path>"), "{command}: {output}");
+			assert!(output.contains("using an absolute clone path"), "{command}: {output}");
 			assert!(
 				output.contains("git push <clone-path> HEAD:refs/heads/<new-branch>"),
 				"{command}: {output}"
@@ -2596,6 +2598,13 @@ mod tests {
 		assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{output}");
 		assert!(output.contains("worktree of a bare repository with no commit yet"), "{output}");
 		assert!(output.contains("no base to apply a stash onto"), "{output}");
+		assert!(output.contains("using an absolute clone path"), "{output}");
+		assert!(output.contains("To save changes, add a worktree"), "{output}");
+		assert!(
+			output.contains("<stash-base-branch> <stash-worktree-path> <stash-branch>~1"),
+			"{output}"
+		);
+		assert!(!output.contains("<new-branch> <worktree-path> <stash-branch>~1"), "{output}");
 		assert!(output.contains("<stash-branch>~1"), "{output}");
 		assert!(output.contains("git stash apply <stash-commit>"), "{output}");
 		assert!(output.contains("<stash-commit>:refs/heads/<stash-branch>"), "{output}");
