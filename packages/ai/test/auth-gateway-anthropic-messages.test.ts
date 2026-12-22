@@ -181,7 +181,7 @@ describe("anthropic-messages parseRequest", () => {
 						{
 							type: "tool_result",
 							tool_use_id: "toolu_search",
-							content: [{ type: "tool_reference", tool_name: "lookup" }],
+							content: [{ type: "tool_reference", name: "lookup" }],
 						},
 					],
 				},
@@ -193,6 +193,15 @@ describe("anthropic-messages parseRequest", () => {
 				content: [{ type: "text", text: expect.stringContaining("tool_reference") }],
 			},
 		]);
+	});
+
+	it("rejects malformed known tool_result content blocks", () => {
+		for (const content of [
+			[{ type: "text", text: 42 }],
+			[{ type: "image", source: { type: "base64", data: "x" } }],
+		]) {
+			expect(() => parse({ messages: [{ role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content }] }] })).toThrow();
+		}
 	});
 
 	it("maps inbound output_config.effort onto options.reasoning 1:1", () => {
