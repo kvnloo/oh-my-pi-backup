@@ -104,6 +104,7 @@ function toolResultPartsFromBlocks(
 ): (TextContent | ImageContentPart)[] {
 	if (content === undefined) return [];
 	if (typeof content === "string") return [{ type: "text", text: content }];
+	if (!Array.isArray(content)) return [];
 	const out: (TextContent | ImageContentPart)[] = [];
 	for (const value of content) {
 		if (typeof value !== "object" || value === null || !("type" in value) || typeof value.type !== "string") {
