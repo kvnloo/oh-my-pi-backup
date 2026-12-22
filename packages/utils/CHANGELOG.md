@@ -6,6 +6,12 @@
 
 - `readSseEvents` no longer delivers buffered SSE frames or invokes the `[DONE]` callback after the abort signal fires ([#23000](https://github.com/can1357/oh-my-pi/pull/23000) by [@Yahiro025](https://github.com/Yahiro025)).
 
+## [19.8.7] - 2026-12-21
+
+### Added
+
+- Added `prompt.blocks(source)` to list the names of all `{% block %}` and `{% slot %}` anchors declared in a template.
+
 ## [19.8.3] - 2026-12-19
 
 ### Added
