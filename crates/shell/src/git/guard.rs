@@ -73,9 +73,13 @@ const OWN_CLONE: &str =
 	 tip checked out here into it from this worktree (git push <clone-path> \
 	 HEAD:refs/heads/<new-branch>; the clone lacks a detached HEAD's commit), then add a worktree \
 	 of that branch from the clone (git worktree add <worktree-path> <new-branch>). Uncommitted \
-	 changes stay in this worktree; copy any needed changes over by hand. Other local branches and \
-	 stash entries are not copied to the clone as local refs: use the clone's remote-tracking refs \
-	 or transfer the needed commits. Run the command in that worktree.";
+	 changes stay in this worktree; copy any needed changes over by hand, and stage them there \
+	 (git add) when the refused command works on the index, such as git commit --amend. Other \
+	 local branches and stash entries are not copied to the clone as local refs: use the clone's \
+	 remote-tracking refs or transfer the needed commits. A branch checked out in the clone cannot \
+	 be switched to in its worktree; use a new local branch at its remote-tracking ref instead. \
+	 Configure the intended upstream for commands such as git pull. Run the command in that \
+	 worktree.";
 
 /// The same for a refused `git stash`: the stash list is not copied into the
 /// clone, so the refused command is not what applies an entry there.
@@ -85,12 +89,13 @@ const OWN_CLONE_STASH: &str =
 	 tip checked out here into it from this worktree (git push <clone-path> \
 	 HEAD:refs/heads/<new-branch>; the clone lacks a detached HEAD's commit), then add a worktree \
 	 of that branch from the clone (git worktree add <worktree-path> <new-branch>). Uncommitted \
-	 changes stay in this worktree; copy any needed changes over by hand. The stash list is not \
-	 copied to the clone: git stash pop and git stash apply without an entry fail there (No stash \
-	 entries found). To apply an entry, push its commit from here (git push <clone-path> \
+	 changes stay in this worktree. To save changes, copy them over by hand, including the index \
+	 state if needed, and run the stash command there. The stash list is not copied to the clone: \
+	 git stash pop and git stash apply without an entry fail there (No stash entries found). To \
+	 apply an entry, push its commit from here (git push <clone-path> \
 	 <stash-commit>:refs/heads/<stash-branch>; git rev-parse refs/stash gives the newest), then in \
-	 the new worktree run git stash apply <stash-commit>. That applies the change only: the entry \
-	 stays in this repository's stash list.";
+	 the new worktree run git stash apply <stash-commit> (add --index if requested). That applies \
+	 the change only: the entry stays in this repository's stash list.";
 
 /// Where to take a command the guard refuses in a worktree of a bare
 /// repository whose branch has no commit yet: there is no HEAD to push into the
@@ -101,23 +106,31 @@ const OWN_CLONE_UNBORN: &str =
 	 <clone-path>), add a worktree from the clone (git worktree add -b <temporary-branch> \
 	 <worktree-path>), then in that worktree create an unborn branch (git switch --orphan \
 	 <new-branch>); there is no HEAD commit to push. Uncommitted changes stay in this worktree; \
-	 copy them over by hand. Other local branches and stash entries are not copied to the clone as \
-	 local refs: use the clone's remote-tracking refs or transfer the needed commits. Run the \
-	 command in the new worktree.";
+	 copy them over by hand, and stage them there (git add) when the refused command works on the \
+	 index, such as git commit --amend. Other local branches and stash entries are not copied to \
+	 the clone as local refs: use the clone's remote-tracking refs or transfer the needed commits. \
+	 A branch checked out in the clone cannot be switched to in its worktree; use a new local \
+	 branch at its remote-tracking ref instead. Configure the intended upstream for commands such \
+	 as git pull. Run the command in the new worktree.";
 
 /// The stash variant of `OWN_CLONE_UNBORN`: an unborn branch has no commit to
 /// apply a stash onto.
 const OWN_CLONE_UNBORN_STASH: &str =
 	"This checkout is a worktree of a bare repository with no commit yet, so another worktree of \
-	 that repository is refused the same way. Create a non-bare clone (git clone <repository> \
-	 <clone-path>), add a worktree from the clone (git worktree add -b <temporary-branch> \
-	 <worktree-path>), then in that worktree create an unborn branch (git switch --orphan \
-	 <new-branch>); there is no HEAD commit to push. Uncommitted changes stay in this worktree; \
-	 copy them over by hand. The stash list is not copied to the clone, and an unborn branch \
-	 cannot apply a stash until it has an initial commit. Once it has one, push the entry's commit \
-	 from here (git push <clone-path> <stash-commit>:refs/heads/<stash-branch>; git rev-parse \
-	 refs/stash gives the newest), then in the new worktree run git stash apply <stash-commit>. \
-	 That applies the change only: the entry stays in this repository's stash list.";
+	 that repository is  refused the same way. Create a non-bare clone (git clone <repository> \
+	 <clone-path>), add a worktree from the  clone (git worktree add -b <temporary-branch> \
+	 <worktree-path>), then in that worktree create an unborn branch  (git switch --orphan \
+	 <new-branch>); there is no HEAD commit to push. Uncommitted changes stay in this worktree.  \
+	 The stash list is not copied to the clone, and a branch with no commit cannot save a stash: \
+	 to save changes,  first create an initial commit in the new worktree, then copy the changes \
+	 and index state over by hand and run  the stash command there. A branch with no commit also \
+	 has no base to apply a stash onto: an entry that only  adds files applies there, one that \
+	 changes files of its base does not. To apply an entry, push its commit from  here (git push \
+	 <clone-path> <stash-commit>:refs/heads/<stash-branch>; git rev-parse refs/stash gives the  \
+	 newest), add a worktree from the clone at the base of that entry (git worktree add -b \
+	 <new-branch>  <worktree-path> <stash-branch>~1), then in that worktree run git stash apply \
+	 <stash-commit> (add --index if  requested). That applies the change only: the entry stays in \
+	 this repository's stash list.";
 
 /// Which checkout the recovery hint sends the user to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2459,6 +2472,8 @@ mod tests {
 				"{command}: {output}"
 			);
 			assert!(output.contains("git stash apply <stash-commit>"), "{command}: {output}");
+			assert!(output.contains("add --index if requested"), "{command}: {output}");
+			assert!(output.contains("To save changes"), "{command}: {output}");
 			assert!(output.contains("stays in this repository's stash list"), "{command}: {output}");
 			assert!(!output.contains("Run the command in that worktree."), "{command}: {output}");
 		}
@@ -2487,12 +2502,24 @@ mod tests {
 		assert_eq!(git(&remedy, &["rev-parse", "HEAD"]).trim(), tip);
 		let (code, output) = guarded(&remedy, "git switch -c next").await;
 		assert_eq!(code, Some(0), "{output}");
+		let (switched, _) = git_result(&remedy, &["switch", "main"]);
+		assert!(!switched, "the clone has main checked out");
+		let (code, output) = guarded(&remedy, "git switch -c private-main origin/main").await;
+		assert_eq!(code, Some(0), "{output}");
+		let (code, output) = guarded(&remedy, "git switch next").await;
+		assert_eq!(code, Some(0), "{output}");
+		std::fs::write(remedy.join("tracked.txt"), "copied change\n").expect("copy edit");
+		let (code, output) = guarded(&remedy, "git stash push -m copied").await;
+		assert_eq!(code, Some(0), "{output}");
+		assert_eq!(read(&remedy), "mine\n");
+		git(&remedy, &["stash", "drop", "-q"]);
 
 		// Clone-local names and stash reflogs are not copied. Transfer the
 		// selected stash commit without altering the original shared list.
 		assert!(!git_result(&remedy, &["show-ref", "--verify", "refs/heads/topic"]).0);
 		assert!(git_result(&remedy, &["rev-parse", "--verify", "refs/remotes/origin/topic"]).0);
 		std::fs::write(worktree.join("tracked.txt"), "stashed change\n").expect("edit");
+		git(&worktree, &["add", "tracked.txt"]);
 		git(&worktree, &["stash", "push", "-qm", "test stash"]);
 		let stash = git(&worktree, &["rev-parse", "refs/stash"]);
 		let stash = stash.trim();
@@ -2508,10 +2535,23 @@ mod tests {
 			&clone.to_string_lossy(),
 			&format!("{stash}:refs/heads/saved-stash"),
 		]);
-		let (code, output) = guarded(&remedy, &format!("git stash apply {stash}")).await;
+		let (code, output) = guarded(&remedy, &format!("git stash apply --index {stash}")).await;
 		assert_eq!(code, Some(0), "{output}");
 		assert_eq!(read(&remedy), "stashed change\n");
+		assert!(git(&remedy, &["diff", "--cached", "--name-only"]).contains("tracked.txt"));
 		assert_eq!(git(&worktree, &["rev-parse", "refs/stash"]).trim(), stash);
+
+		// A retried amend works on the index: the copied change has to be staged
+		// in the recovery worktree first, as the general hint says.
+		git(&remedy, &["config", "user.name", "t"]);
+		git(&remedy, &["config", "user.email", "t@t"]);
+		git(&remedy, &["config", "commit.gpgSign", "false"]);
+		let amend_parent = git(&remedy, &["rev-parse", "HEAD~1"]);
+		let (code, output) = guarded(&remedy, "git commit --amend --no-edit").await;
+		assert_eq!(code, Some(0), "{output}");
+		assert_eq!(git(&remedy, &["show", "-s", "--format=%s"]).trim(), "topic");
+		assert_eq!(git(&remedy, &["rev-parse", "HEAD~1"]), amend_parent);
+		assert_eq!(git(&remedy, &["show", "HEAD:tracked.txt"]).trim(), "stashed change");
 
 		// A detached HEAD at a commit no branch names is not in a clone of the
 		// bare repository, so no worktree can be added at it from the clone
@@ -2555,7 +2595,8 @@ mod tests {
 		let (code, output) = guarded(&orphan, "git stash pop").await;
 		assert_eq!(code, Some(i32::from(REFUSED_EXIT)), "{output}");
 		assert!(output.contains("worktree of a bare repository with no commit yet"), "{output}");
-		assert!(output.contains("until it has an initial commit"), "{output}");
+		assert!(output.contains("no base to apply a stash onto"), "{output}");
+		assert!(output.contains("<stash-branch>~1"), "{output}");
 		assert!(output.contains("git stash apply <stash-commit>"), "{output}");
 		assert!(output.contains("<stash-commit>:refs/heads/<stash-branch>"), "{output}");
 		assert!(!output.contains("HEAD:refs/heads/<new-branch>"), "{output}");
@@ -2610,6 +2651,45 @@ mod tests {
 		assert!(!populated_remedy.join("tracked.txt").exists());
 		let (code, output) = guarded(&populated_remedy, "git switch -c next").await;
 		assert_eq!(code, Some(0), "{output}");
+
+		// A stash that changes a tracked file has no base on an unborn branch:
+		// applying it there conflicts. The entry is applied in a worktree added
+		// at its base, once its commit is in the clone.
+		std::fs::write(worktree.join("tracked.txt"), "orphan apply\n").expect("edit");
+		git(&worktree, &["add", "tracked.txt"]);
+		git(&worktree, &["stash", "push", "-qm", "orphan apply"]);
+		let orphan_stash = git(&worktree, &["rev-parse", "refs/stash"]);
+		let orphan_stash = orphan_stash.trim();
+		git(&worktree, &[
+			"push",
+			"-q",
+			&populated_clone.to_string_lossy(),
+			&format!("{orphan_stash}:refs/heads/saved-stash"),
+		]);
+		let (applied, output) = git_result(&populated_remedy, &["stash", "apply", &orphan_stash]);
+		assert!(
+			!applied,
+			"an unborn branch has no base for a stash that changes a tracked file: {output}"
+		);
+		assert!(output.contains("CONFLICT"), "{output}");
+		let based = parent.join("populated-based");
+		git(&populated_clone, &[
+			"worktree",
+			"add",
+			"-q",
+			"-b",
+			"based",
+			&based.to_string_lossy(),
+			"saved-stash~1",
+		]);
+		assert_eq!(
+			git(&based, &["rev-parse", "HEAD"]),
+			git(&populated_clone, &["rev-parse", "saved-stash~1"])
+		);
+		let (code, output) = guarded(&based, &format!("git stash apply {orphan_stash}")).await;
+		assert_eq!(code, Some(0), "{output}");
+		assert_eq!(read(&based), "orphan apply\n");
+		assert_eq!(git(&worktree, &["rev-parse", "refs/stash"]).trim(), orphan_stash);
 
 		// The main checkout of a repository with a worktree keeps its hint.
 		let linked = parent.join("linked");
