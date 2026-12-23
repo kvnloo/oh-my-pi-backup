@@ -928,17 +928,21 @@ describe("persisted subagent revival", () => {
 		expect(() => direct(parentModel)).toThrow(/not approved/);
 	});
 
-	it("uses the root's current guard instructions when reviving a parked agent", async () => {
+	const modes = ["always-ask", "always-ask-cached", "write", "guard", "yolo"];
+	it.each(modes)("revives in guard mode only with the user's authority, from a root in %s mode", async mode => {
 		const created = stubCreate();
 		const cwd = makeTempDir();
 		const ref = createRef(await createPersistedSession(cwd));
-		let instruction = "Inspect the tests.";
-		const said = (text: string) => ({ entries: [{ author: "user" as const, label: "user", text }], epoch: text });
-		const revive = await reviverFor(cwd, ref, { guardDelegation: () => said(instruction) });
-		instruction = "Only read the docs.";
+		let delegation: ReturnType<AgentSession["guardDelegation"]> = { entries: [], epoch: "when parked" };
+		const settings = Settings.isolated({ "tools.approvalMode": mode });
+		const revive = await reviverFor(cwd, ref, { settings, guardDelegation: () => delegation });
+		delegation = undefined;
+		await revive(ref);
+		expect(cfgToolsApprovalMode.get(revivedSettings(created))).toBe("yolo");
+		delegation = { entries: [], epoch: "when revived" };
 		await revive(ref);
 		expect(cfgToolsApprovalMode.get(revivedSettings(created))).toBe("guard");
-		expect(created.options?.guardDelegation).toEqual(said("Only read the docs."));
+		expect(created.options?.guardDelegation).toBe(delegation);
 	});
 
 	it("restores the persisted per-agent advisor opt-in on cold revival", async () => {

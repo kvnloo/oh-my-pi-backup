@@ -426,15 +426,6 @@ describe("role priorities and chains", () => {
 		]);
 	});
 
-	test("guard follows the judge until the operator chooses a separate reviewer", () => {
-		const judge = rc("local", "judge-model");
-		const reviewer = rc("local", "review-model");
-		const settings = roles({ judge: "local/judge-model" });
-		expect(resolveRoleChain("guard", settings, [reviewer, judge])[0]?.model).toBe(judge);
-		settings.setModelRole("guard", "local/review-model");
-		expect(resolveRoleChain("guard", settings, [reviewer, judge])[0]?.model).toBe(reviewer);
-	});
-
 	test("memory inherits configured tiny without kind roles inheriting configured default", () => {
 		const tiny = rc("local", "tiny-model");
 		const defaultModel = rc("local", "default-model");

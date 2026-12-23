@@ -20,7 +20,6 @@ import type { ExtensionRows } from "../../../src/extensibility/extensions/render
 import { ExtensionUiController } from "../../../src/modes/controllers/extension-ui-controller";
 import { InputController } from "../../../src/modes/controllers/input-controller";
 import type { InteractiveModeContext } from "../../../src/modes/types";
-import { buildApprovalPrompt } from "../../../src/tools/approval";
 import { initTheme } from "../../../src/ui/theme/service";
 import * as externalEditor from "../../../src/utils/external-editor";
 import {
@@ -665,72 +664,40 @@ describe("ExtensionUiController tool approval", () => {
 		return { h, pending };
 	}
 
-	it.each(["terminal", "Tern"])(
-		"shows the reviewer once in the %s approval before and after expansion",
-		async face => {
-			const reviewed = await buildApprovalPrompt(
-				{
-					name: "write",
-					formatApprovalDetails: () => `Content:\nSummary line\nFull-only detail\n${"Body line\n".repeat(20)}`,
-				},
-				{},
-				{ reason: "File update requested" },
-			);
-			const h = makeHarness();
-			const native = nativeRendering();
-			const abort = new AbortController();
-			setNativeRenderingForTest(face === "Tern");
-			try {
-				const pending = h.controller.showCollabAwareApproval(
-					{ ...reviewed, review: "The destination needs a human check." },
-					{ signal: abort.signal },
-				);
-				const text = () =>
-					face === "Tern"
-						? JSON.stringify(describeTree(h.ctx.shell.focused()!, corpusEnvironment("dark")))
-						: h.screen();
-				const reason = "The destination needs a human check.";
-				const compact = text();
-				expect(compact.split(reason)).toHaveLength(2);
-				expect(compact).toContain(`Reviewer: ${reason}`);
-				expect(compact).toContain("Summary line");
-				expect(compact).not.toContain("Full-only detail");
-
-				h.press("ctrl+o");
-				const expanded = text();
-				expect(expanded.split(reason)).toHaveLength(2);
-				expect(expanded).toContain(`Reviewer: ${reason}`);
-				expect(expanded).toContain("Full-only detail");
-				h.press("escape");
-				expect(await pending).toBe("deny");
-			} finally {
-				abort.abort();
-				setNativeRenderingForTest(native);
-				h.term.dispose();
-			}
-		},
-	);
-
-	it("expands and collapses a long terminal handoff reason without changing the call details", async () => {
-		const review = `Check before applying. ${"Confirm the destination and the intended environment. ".repeat(6)}End of review.`;
-		const { h, pending } = approving({ review });
+	it.each([
+		["terminal", "a long call", "\nFull-only detail"],
+		["Tern", "a long call", "\nFull-only detail"],
+		["terminal", "a short call", ""],
+	])("%s shows the reviewer's reason for %s once, whole on demand", async (face, _name, detail) => {
+		const native = nativeRendering();
+		setNativeRenderingForTest(face === "Tern");
+		const { h, pending } = approving({
+			compact: "Allow tool: write\nReason: Protected path\nSummary line",
+			full: `Allow tool: write\nReason: Protected path\nSummary line${detail}`,
+			review: `The destination needs a check. ${"Confirm the intended environment. ".repeat(9)}End of review.`,
+		});
+		const shown = () =>
+			face === "Tern" ? JSON.stringify(describeTree(h.ctx.shell.focused()!, corpusEnvironment("dark"))) : h.screen();
 		try {
-			const compact = h.screen();
-			expect(compact).toContain("Reviewer: Check before applying.");
-			expect(compact).not.toContain("End of review.");
-			expect(compact).toContain("Command: rm -rf build");
+			const compact = shown();
+			expect(compact.split("Reviewer: The destination needs a check.")).toHaveLength(2);
+			expect(compact).toContain("Summary line");
+			expect(compact).not.toContain("Full-only detail");
+			// Tern clips the reason as it paints, so its tree holds the whole text.
+			if (face === "terminal") expect(compact).not.toContain("End of review.");
 
 			h.press("ctrl+o");
-			const expanded = h.screen();
-			expect(expanded.split("Check before applying.")).toHaveLength(2);
+			const expanded = shown();
+			expect(expanded.split("Reviewer: The destination needs a check.")).toHaveLength(2);
 			expect(expanded).toContain("End of review.");
-			expect(expanded).toContain("Command: rm -rf build");
+			expect(expanded).toContain(detail.trim());
 
 			h.press("ctrl+o");
-			expect(h.screen()).toBe(compact);
+			expect(shown()).toBe(compact);
 			h.press("escape");
 			expect(await pending).toBe("deny");
 		} finally {
+			setNativeRenderingForTest(native);
 			h.term.dispose();
 		}
 	});

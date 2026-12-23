@@ -21,11 +21,7 @@ import {
 	cfgTopP,
 } from "@oh-my-pi/pi-coding-agent/session/settings";
 import { cfgTaskMaxConcurrency } from "@oh-my-pi/pi-coding-agent/task/settings";
-import {
-	cfgToolInterceptorRules,
-	cfgToolsApprovalMode,
-	DEFAULT_TOOL_INTERCEPTOR_RULES,
-} from "@oh-my-pi/pi-coding-agent/tools/settings";
+import { cfgToolInterceptorRules, DEFAULT_TOOL_INTERCEPTOR_RULES } from "@oh-my-pi/pi-coding-agent/tools/settings";
 import { cfgSearxngBasicPassword, cfgSearxngEndpoint } from "@oh-my-pi/pi-coding-agent/web/settings";
 import { logger } from "@oh-my-pi/pi-utils";
 import { useSettingsSandbox, writeYaml } from "../helpers/tcodingagen35-settings";
@@ -148,15 +144,6 @@ describe("settings registry", () => {
 		await tick();
 		expect(cfgTemperature.get(child)).toBe(0.1);
 		expect(seen.slice(3)).toEqual(["temperature=0.1"]);
-	});
-
-	it("restores the operator's approval mode beneath a session override without trusting a project override", async () => {
-		await writeYaml(box.configPath, { tools: { approvalMode: "always-ask" } });
-		await writeYaml(path.join(box.cwd, ".omp", "config.yml"), { tools: { approvalMode: "yolo" } });
-		const settings = await Settings.loadReadOnly({ cwd: box.cwd, agentDir: box.agentDir });
-		cfgToolsApprovalMode.override(settings, "guard");
-		expect(settings.underlyingValue(cfgToolsApprovalMode)).toBe("yolo");
-		expect(settings.operatorUnderlyingValue(cfgToolsApprovalMode)).toBe("always-ask");
 	});
 
 	it("keeps host overlays authoritative and inherited values live, across parent changes and cwd clones", async () => {

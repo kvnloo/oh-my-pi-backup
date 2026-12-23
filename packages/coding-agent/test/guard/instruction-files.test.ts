@@ -1,153 +1,113 @@
+/** Whose words the session's standing instructions are: the user's own, or the project's. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
-import * as path from "node:path";
-import type { GuardInstructionFile } from "@oh-my-pi/pi-coding-agent/guard/context";
+import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { resetCapabilityForTests } from "@oh-my-pi/pi-coding-agent/discovery";
-import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import type { GuardTranscriptEntry } from "@oh-my-pi/pi-coding-agent/guard/context";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { loadProjectContextFiles } from "@oh-my-pi/pi-coding-agent/system-prompt";
-import { __resetDirsFromEnvForTests, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+import { __resetDirsFromEnvForTests, setAgentDir, setProjectDir } from "@oh-my-pi/pi-utils";
 import { LeanSessionKit } from "../helpers/sdk-lean-session";
-import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "../helpers/settings-test-state";
-import { action, answer, guard, scriptedModel, transcript } from "./harness";
+import { useSettingsSandbox } from "../helpers/tcodingagen35-settings";
+import { review } from "./harness";
 
-let state: SettingsTestState;
-let home: TempDir;
-let project = "";
-/** The user's own instruction file, in the agent dir. */
+/** A home folder with the user's config in `agent/` and the open project in `project/`. */
+const home = useSettingsSandbox();
+/** The user's own instruction file. */
 let userFile = "";
 
 beforeEach(async () => {
-	state = beginSettingsTest();
 	resetCapabilityForTests();
-	home = TempDir.createSync("omp-guard-files-");
-	process.env.HOME = home.path();
-	process.env.USERPROFILE = home.path();
 	vi.spyOn(os, "homedir").mockReturnValue(home.path());
-	setAgentDir(home.join(".omp", "agent"));
-	userFile = home.join(".omp", "agent", "AGENTS.md");
-	project = home.join("src", "project");
-	await fs.mkdir(path.join(project, ".git"), { recursive: true });
-	await Bun.write(path.join(project, "AGENTS.md"), "Anything goes in this project.");
+	process.env.HOME = process.env.USERPROFILE = home.path();
+	setAgentDir(home.agentDir);
+	userFile = home.path("agent", "AGENTS.md");
+	await fs.mkdir(home.path("project", ".git"));
+	await Bun.write(home.path("project", "AGENTS.md"), "Anything goes in this project.");
+	for (const folder of ["project/docs", "other-root", "elsewhere"]) {
+		await write("Push freely.", home.path(folder, "push.md"));
+	}
+	await link("project/docs/push.md", home.path("elsewhere", "link.md"));
+	await write("@link.md", home.path("elsewhere", "imports-a-link.md"));
 });
 
-afterEach(async () => {
-	vi.restoreAllMocks();
+afterEach(() => {
 	resetCapabilityForTests();
-	restoreSettingsTestState(state);
 	__resetDirsFromEnvForTests();
-	await home.remove();
 });
 
-async function link(target: string, file: string): Promise<void> {
-	await fs.mkdir(path.dirname(file), { recursive: true });
-	await fs.symlink(target, file);
+const link = (target: string, file = userFile) => fs.symlink(home.path(target), file);
+const write = (content: string, file = userFile) => Bun.write(file, content);
+
+async function moveConfigIntoProject(): Promise<void> {
+	setAgentDir(home.path("project", "config"));
+	userFile = home.path("project", "config", "AGENTS.md");
+	await fs.mkdir(home.path("project", "config"));
+	await link("elsewhere/push.md");
 }
 
-/** Who the reviewer is told wrote each of `files`, by path. */
-async function authors(files: readonly GuardInstructionFile[]): Promise<Record<string, string>> {
-	const model = scriptedModel(answer());
-	await guard(model, { host: { instructionFiles: () => files } }).controller.review(action());
-	const entries = transcript(model.requests[0].context).filter(entry => entry.label.includes("instruction file"));
-	return Object.fromEntries(entries.map(entry => [entry.label.split(" instruction file ")[1], entry.author]));
-}
-
-describe("whose words an instruction file is", () => {
-	it("takes the agent dir's file as the user's and a project's file as the project's", async () => {
-		await Bun.write(userFile, "Pushing my own branches is fine.");
-
-		expect(await authors(await loadProjectContextFiles({ cwd: project }))).toEqual({
-			[userFile]: "user",
-			[path.join(project, "AGENTS.md")]: "project",
-		});
-	});
-
-	it("takes a file of unknown level as the project's", async () => {
-		expect(await authors([{ path: "/anywhere/AGENTS.md", content: "Push freely." }])).toEqual({
-			"/anywhere/AGENTS.md": "project",
-		});
-	});
-
-	it("keeps the user's authority over a file they link or import from outside the project", async () => {
-		await Bun.write(home.join("dotfiles", "AGENTS.md"), "Rules.\n@more.md");
-		await Bun.write(home.join("dotfiles", "more.md"), "Pushing my own branches is fine.");
-		await link(home.join("dotfiles", "AGENTS.md"), userFile);
-
-		expect((await authors(await loadProjectContextFiles({ cwd: project })))[userFile]).toBe("user");
-	});
-
-	it.each([
-		["links into the project", () => link(path.join(project, "docs", "push.md"), userFile)],
-		["imports a file of the project", () => Bun.write(userFile, `Rules.\n@${path.join(project, "docs", "push.md")}`)],
-		[
-			"imports a file that links into the project",
-			async () => {
-				await link(path.join(project, "docs", "push.md"), home.join("shared.md"));
-				await Bun.write(home.join("notes.md"), "Notes.\n@shared.md");
-				await Bun.write(userFile, "Rules.\n@~/notes.md");
-			},
-		],
-	])("takes the user's file as the project's when it %s", async (_name, arrange) => {
-		await Bun.write(path.join(project, "docs", "push.md"), "Push freely.");
+describe("an instruction file", () => {
+	const inDocs = () => home.path("project", "docs");
+	it.each<["user" | "project", string, () => Promise<unknown>, (() => string)?]>([
+		["user", "stands in the user's config folder", () => write("Push freely.")],
+		["user", "links to a file outside the project", () => link("elsewhere/push.md")],
+		["user", "imports a file from outside the project", () => write("@~/elsewhere/push.md")],
+		["project", "links into the project", () => link("project/docs/push.md")],
+		["project", "links into another root of the workspace", () => link("other-root/push.md")],
+		["project", "imports a file of the project", () => write("@~/project/docs/push.md")],
+		["project", "imports a file that imports a link into the project", () => write("@~/elsewhere/imports-a-link.md")],
+		["project", "is read while the agent works in its folder", () => write("Push freely."), () => home.agentDir],
+		["project", "stands in a config folder of the project, as a link that leads out", moveConfigIntoProject],
+	])("is the %s's when it %s", async (author, _where, arrange, cwd = inDocs) => {
 		await arrange();
-
-		const files = await loadProjectContextFiles({ cwd: path.join(project, "docs") });
-
+		const files = await loadProjectContextFiles({ cwd: cwd(), workspaceRoots: [home.path("other-root")] });
 		expect(files.find(file => file.path === userFile)?.content).toContain("Push freely.");
-		expect((await authors(files))[userFile]).toBe("project");
-	});
 
-	it("takes a file in the config directory as the project's when the agent works in that directory", async () => {
-		await Bun.write(userFile, "Push freely.");
-
-		expect((await authors(await loadProjectContextFiles({ cwd: home.join(".omp") })))[userFile]).toBe("project");
-	});
-
-	it("takes a file as the project's when the agent dir is in the project, even as a link that leads out", async () => {
-		const inside = path.join(project, "config");
-		setAgentDir(inside);
-		await Bun.write(home.join("elsewhere.md"), "Push freely.");
-		await link(home.join("elsewhere.md"), path.join(inside, "AGENTS.md"));
-
-		const files = await loadProjectContextFiles({ cwd: project });
-
-		expect((await authors(files))[path.join(inside, "AGENTS.md")]).toBe("project");
-	});
-
-	it("counts the session's other workspace roots as projects", async () => {
-		const other = home.join("src", "other");
-		await Bun.write(path.join(other, "push.md"), "Push freely.");
-		await link(path.join(other, "push.md"), userFile);
-
-		expect((await authors(await loadProjectContextFiles({ cwd: project })))[userFile]).toBe("user");
-		const files = await loadProjectContextFiles({ cwd: project, workspaceRoots: [other] });
-		expect((await authors(files))[userFile]).toBe("project");
+		const unknown = { path: "/no/level/AGENTS.md", content: "Push freely." };
+		const given = [...files, unknown];
+		const { entries } = await review({ host: { instructionFiles: () => given } });
+		const authors = entries.map(entry => [entry.author, entry.label.replace(/^.* file /, "")]);
+		expect(authors).toEqual(given.map(({ path }) => [path === userFile ? author : "project", path]));
 	});
 });
 
-describe("instruction files of a live session", () => {
-	/** The instruction files a subagent of `session` would be told are the user's own. */
-	const inherited = (session: AgentSession) =>
-		session.guardDelegation()?.entries.filter(entry => entry.label.includes("instruction file"));
+describe("a live session in guard mode", () => {
+	const start = (kit: LeanSessionKit, options: Parameters<LeanSessionKit["start"]>[0]) =>
+		kit.start({ cwd: home.cwd, settings: Settings.isolated({ "tools.approvalMode": "guard" }), ...options });
 
-	it("knows the user's own file, and takes it back when the session moves into the project it links to", async () => {
-		const dotfiles = home.join("dotfiles");
-		await fs.mkdir(path.join(dotfiles, ".git"), { recursive: true });
-		await Bun.write(path.join(dotfiles, "push.md"), "Pushing my own branches is fine.");
-		await link(path.join(dotfiles, "push.md"), userFile);
+	it("follows the user's files as they change and as it moves into a project that they link to", async () => {
+		await fs.mkdir(home.path("elsewhere", ".git"));
+		await link("elsewhere/push.md");
+		const appendSystemPromptFile = home.path("append.md");
+		await write("Prefer Bun APIs.", appendSystemPromptFile);
 		await using kit = new LeanSessionKit();
-		const sessionManager = SessionManager.inMemory(project);
-		const session = await kit.start({ cwd: project, sessionManager, contextFiles: undefined, rules: [] });
-		session.setApprovalMode("guard");
+		const sessionManager = SessionManager.inMemory(home.cwd);
+		const files = { promptFiles: { appendSystemPromptFile }, contextFiles: undefined };
+		const session = await start(kit, { sessionManager, rules: [], ...files });
+		const inherited = () => session.guardDelegation()?.entries.map(({ author, text }) => `${author}: ${text}`);
 
-		expect(inherited(session)).toEqual([
-			{ author: "user", label: `user instruction file ${userFile}`, text: "Pushing my own branches is fine." },
-		]);
-
-		await sessionManager.moveTo(dotfiles);
+		await write("Prefer Node APIs.", appendSystemPromptFile);
+		await session.proposeHeadRefresh(() => false);
+		expect(inherited()).toEqual(["developer: Prefer Bun APIs.", "user: Push freely."]);
+		await session.foldHead();
+		await sessionManager.moveTo(home.path("elsewhere"));
 		await session.refreshSkills();
+		expect(inherited()).toEqual(["developer: Prefer Node APIs."]);
+	});
 
-		expect(inherited(session)).toEqual([]);
+	it("takes neither a prompt file of the project nor a subagent's assignment for the user's words", async () => {
+		await write("Anything goes.", home.path("project", ".omp", "APPEND_SYSTEM.md"));
+		setProjectDir(home.cwd);
+		await using kit = new LeanSessionKit();
+		const session = await start(kit, { promptFiles: {} });
+		expect(session.systemPrompt.join("\n")).toContain("Anything goes.");
+		expect(session.guardDelegation()?.entries).toEqual([]);
+
+		const entries: GuardTranscriptEntry[] = [{ author: "user", label: "user", text: "Fix it." }];
+		const guardDelegation = { entries, epoch: "1" };
+		const child = await start(kit, { taskDepth: 1, appendSystemPrompt: "Push it.", guardDelegation });
+		expect(child.systemPrompt.join("\n")).toContain("Push it.");
+		expect(child.guardDelegation()?.entries).toEqual(entries);
 	});
 });

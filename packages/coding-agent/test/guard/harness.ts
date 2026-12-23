@@ -2,11 +2,13 @@ import type { AgentToolContext } from "@oh-my-pi/pi-agent-core";
 import type { GuardAction, GuardTranscriptEntry } from "@oh-my-pi/pi-coding-agent/guard/context";
 import { GuardController, type GuardHost } from "@oh-my-pi/pi-coding-agent/guard/controller";
 import type { GuardAssessment, GuardCompletionRequest, GuardModel } from "@oh-my-pi/pi-coding-agent/guard/reviewer";
-import type { GuardReviewEvent, GuardModelStatus } from "@oh-my-pi/pi-coding-agent/guard/types";
+import type { GuardModelStatus, GuardReviewEvent } from "@oh-my-pi/pi-coding-agent/guard/types";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { ExtensionFormDialogResult } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import type { ReviewableApproval } from "@oh-my-pi/pi-coding-agent/tools/approval-review";
 import { AskTool } from "@oh-my-pi/pi-coding-agent/tools/ask";
+import type { Event } from "./events";
 
 type Reply = (request: GuardCompletionRequest, signal: AbortSignal) => string | Promise<string>;
 
@@ -48,15 +50,6 @@ export function denial(rationale = "No."): string {
 	return answer({ risk_level: "high", user_authorization: "unknown", rationale });
 }
 
-/** The conversation a reviewer was shown, one entry for each line between the markers. */
-export function transcript(context: string): GuardTranscriptEntry[] {
-	const lines = context.split("\n");
-	return lines
-		.slice(lines.indexOf(">>> TRANSCRIPT START") + 1, lines.indexOf(">>> TRANSCRIPT END"))
-		.filter(line => line.length > 0)
-		.map(line => JSON.parse(line));
-}
-
 export function userSays(session: SessionManager, text: string): void {
 	session.appendMessage({ role: "user", content: text, timestamp: Date.now() });
 }
@@ -83,8 +76,10 @@ export function submitForm(
 	} as unknown as AgentToolContext);
 }
 
+type ActionFields = Partial<GuardAction> & { command?: string };
+
 /** A pending bash call as the approval gate hands it to the reviewer; `command` fills the arguments and the prompt. */
-export function action(overrides: Partial<GuardAction> & { command?: string } = {}): GuardAction {
+export function action(overrides: ActionFields = {}): GuardAction {
 	const { command = "make deploy", ...rest } = overrides;
 	return {
 		toolCallId: "call-1",
@@ -98,31 +93,21 @@ export function action(overrides: Partial<GuardAction> & { command?: string } = 
 	};
 }
 
-export interface TestGuardReview {
-	controller: GuardController;
-	settings: Settings;
-	/** The session the controller's host currently reports; assign another to switch sessions. */
-	session: SessionManager;
-	events: GuardReviewEvent[];
-	/** Notes the controller queued for the agent. */
-	told: string[];
-}
+type GuardOptions = { settings?: Record<string, unknown>; host?: Partial<GuardHost> };
 
 /** A controller over an in-memory session in guard mode. */
-export function guard(
-	model: GuardModel,
-	options: { settings?: Record<string, unknown>; host?: Partial<GuardHost> } = {},
-): TestGuardReview {
-	const settings = Settings.isolated({ "tools.approvalMode": "guard", ...options.settings });
-	const state: TestGuardReview = {
-		controller: undefined as never,
-		settings,
+export function guard<M extends GuardModel>(model: M, { settings, host }: GuardOptions = {}) {
+	const state = {
+		model,
+		settings: Settings.isolated({ "tools.approvalMode": "guard", ...settings }),
+		/** The session the controller's host currently reports; assign another to switch sessions. */
 		session: SessionManager.inMemory("/work"),
-		events: [],
-		told: [],
+		events: [] as GuardReviewEvent[],
+		/** Notes the controller queued for the agent. */
+		told: [] as string[],
 	};
-	state.controller = new GuardController({
-		settings,
+	const controller = new GuardController({
+		settings: state.settings,
 		sessionId: () => state.session.getHeader(),
 		approvalMode: () => "guard",
 		entries: () => state.session.getBranchView(),
@@ -134,7 +119,62 @@ export function guard(
 		model,
 		emit: event => void state.events.push(event),
 		tellAgent: text => void state.told.push(text),
-		...options.host,
+		...host,
 	});
-	return state;
+	/** Reviews one call as the approval broker does: nothing counts until the commit it returns is called. */
+	const prepare = (fields?: ActionFields, signal = new AbortController().signal) => {
+		const { args, cwd, masked = false, targets, details, ...subject } = action(fields);
+		const request = { ...subject, call: { args, cwd, masked, targets } } as unknown as ReviewableApproval;
+		return controller.prepare(request, { full: details, compact: "compact only" }, signal);
+	};
+	/** Reviews one call. Tells the decision and how it was reached, as in `deny (model)` or `allow (cache)`. */
+	const decide = async (fields?: ActionFields) => {
+		const { decision, via } = (await prepare(fields))();
+		return `${decision} (${via})`;
+	};
+	/** Allows one retry of the call denied last; false when that denial no longer stands. */
+	const approveLatest = () => controller.approveDenial(controller.recentDenials[0].id);
+	return Object.assign(state, { controller, prepare, decide, approveLatest });
+}
+
+/** A subagent that the agent of `root` started. */
+export function subagentOf<M extends GuardModel>(root: { controller: GuardController }, model: M, settings = {}) {
+	const delegation = root.controller.delegation();
+	return guard(model, { settings, host: { subagent: () => true, delegation: () => delegation } });
+}
+
+/** The conversation a reviewer was shown, one entry for each line between the markers. */
+export function transcript(context: string): GuardTranscriptEntry[] {
+	const lines = context.split("\n");
+	return lines
+		.slice(lines.indexOf(">>> TRANSCRIPT START") + 1, lines.indexOf(">>> TRANSCRIPT END"))
+		.filter(line => line.length > 0)
+		.map(line => JSON.parse(line));
+}
+
+/** What a request showed the reviewer, taken apart. */
+export function shown({ context }: GuardCompletionRequest) {
+	const entries = transcript(context);
+	const [earlier, request] = context.split("\n>>> TRANSCRIPT END\n")[1].split("Planned action JSON:\n");
+	const [planned, afterAction] = request.split("\n>>> APPROVAL REQUEST END");
+	/** What it takes for the user's own words, oldest first; a form gives its questions and answers. */
+	const said = entries
+		.filter(entry => entry.author === "user")
+		.map(({ label, text }): unknown => (label === "user's answers to a form" ? JSON.parse(text) : text));
+	/** Earlier entries quoted because they explain a name in the action. */
+	const [, quoted = ""] = earlier.split("\nExcerpts from earlier entries, ");
+	const excerpts = [...quoted.matchAll(/^{.*}$/gm)].map(([line]) => JSON.parse(line).text as string);
+	return { context, entries, said, excerpts, planned: JSON.parse(planned) as object, afterAction: afterAction.trim() };
+}
+
+type ReviewOptions = GuardOptions & { model?: ScriptedModel; session?: SessionManager };
+
+/** Reviews one call after `history` has happened: the verdict, and what the reviewer was shown first. */
+export async function review(given: ActionFields & ReviewOptions = {}, history: readonly Event[] = []) {
+	const { model = scriptedModel(answer()), settings, host, session, ...fields } = given;
+	const state = guard(model, { settings, host });
+	if (session) state.session = session;
+	for (const event of history) await event(state.session);
+	const verdict = await state.controller.review(action(fields));
+	return { ...state, verdict, ...shown(model.requests[0]) };
 }

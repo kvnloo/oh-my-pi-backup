@@ -116,18 +116,15 @@ afterEach(() => {
 });
 
 describe("AskTool form dialog", () => {
-	it("does not journal extra form data outside guard mode", async () => {
+	it.each([
+		["outside guard mode", "write", false],
+		["under auto-approve", "guard", true],
+	])("does not journal the submission %s", async (_name, mode, autoApprove) => {
 		const sessionManager = SessionManager.inMemory();
-		await ask({ formDialog: async () => ({ data: { store: "redis" } }) }, DB_FORM, { sessionManager });
-		expect(sessionManager.getBranchView()).toEqual([]);
-	});
-
-	it("keeps the journal quiet when auto-approve overrides guard mode", async () => {
-		const sessionManager = SessionManager.inMemory();
-		const settings = Settings.isolated({ "tools.approvalMode": "guard", "ask.notify": "off" });
-		const tool = new AskTool(createSession({ sessionManager, settings }));
+		const settings = Settings.isolated({ "tools.approvalMode": mode, "ask.notify": "off" });
 		const context = createContext({ formDialog: async () => ({ data: { store: "redis" } }) });
-		await tool.execute("ask", { html: DB_FORM }, undefined, undefined, { ...context, autoApprove: true });
+		const tool = new AskTool(createSession({ sessionManager, settings }));
+		await tool.execute("ask", { html: DB_FORM }, undefined, undefined, { ...context, autoApprove });
 		expect(sessionManager.getBranchView()).toEqual([]);
 	});
 

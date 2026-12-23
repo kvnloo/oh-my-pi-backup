@@ -1,164 +1,92 @@
-/** The requests behind one review: which one answers when a provider is slow, hangs or fails. */
-import { afterEach, describe, expect, it, vi } from "bun:test";
+/** The requests behind one review: which model gets them, and which one answers when a provider is slow, hangs or fails. */
+import { expect, it, vi } from "bun:test";
 import { AuthStorage } from "@oh-my-pi/pi-ai";
-import { createMockModel, type MockHandler, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
+import { createMockModel, type MockHandler, type MockModel, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createGuardModel } from "@oh-my-pi/pi-coding-agent/guard/model";
+import { createGuardModel, type GuardModelDeps } from "@oh-my-pi/pi-coding-agent/guard/model";
 
 registerMockApi();
 
 const HANGS = 60_000;
+const overloaded: MockHandler = { stopReason: "error", errorMessage: "503 Service Unavailable" };
 
-/** A guard whose reviewer gives `responses` in order. It asks a second time after 20 ms. */
-async function reviewer(responses: MockHandler[], timeoutMs = 120) {
-	const model = createMockModel({ responses });
+const nameOf = ({ provider, id }: MockModel) => `${provider}/${id}`;
+
+/** Asks for a review by the models of `roles`, or by the session's own. A second request goes out after a sixth of the time. */
+async function reviewer(roles: Record<string, MockModel>, deps: Partial<GuardModelDeps> = {}, timeoutMs = 120) {
+	const models = Object.values(roles);
 	const auth = await AuthStorage.create(":memory:");
-	auth.keys.setRuntime(model.provider, "test-key");
+	for (const { provider } of models) auth.keys.setRuntime(provider, `${provider}-key`);
 	const registry = new ModelRegistry(auth, "/nonexistent/guard-models.yml");
-	vi.spyOn(registry, "getAvailable").mockReturnValue([model]);
-	const settings = Settings.isolated({
-		modelRoles: { guard: `${model.provider}/${model.id}` },
-		"guard.timeoutMs": timeoutMs,
-	});
+	vi.spyOn(registry, "getAvailable").mockReturnValue(models);
+	const { session, ...set } = roles;
+	const modelRoles = Object.fromEntries(Object.entries(set).map(([role, model]) => [role, nameOf(model)]));
 	const guard = createGuardModel({
-		settings,
+		settings: Settings.isolated({ modelRoles, "guard.timeoutMs": timeoutMs }),
 		registry,
-		sessionModel: () => undefined,
+		sessionModel: () => session,
 		sessionId: () => "session",
 		usageLedger: () => undefined,
+		...deps,
 	});
-	return {
-		model,
-		ask: (signal = new AbortController().signal) =>
-			guard.complete({ system: "Judge.", context: "An action." }, signal),
-	};
+	return (signal = new AbortController().signal) =>
+		guard.complete({ system: "Judge.", context: "An action." }, signal);
 }
 
-describe("guard model", () => {
-	afterEach(() => {
-		vi.restoreAllMocks();
-	});
+const says = (text: string, delayMs = 0) => ({ content: [text], delayMs });
+const fails = (error: string): MockHandler => ({ throw: error, delayMs: 40 });
 
-	it("sends one request when the reviewer answers in time", async () => {
-		const { model, ask } = await reviewer([{ content: ["first"] }]);
+it.each<[string, string, string[], MockHandler[], number?]>([
+	["the first answer when it is in time", "one", ["session"], [says("one")]],
+	["a second request, on a new session, when one hangs", "two", ["session", "new"], [says("one", HANGS), says("two")]],
+	["the first answer when it is late but faster", "one", ["session", "new"], [says("one", 60), says("two", HANGS)]],
+	["the second answer when the first request fails", "two", ["session", "new"], [fails("400 one"), says("two", 60)]],
+	["a retry's answer after a passing error", "two", ["session", "session"], [overloaded, says("two")], HANGS],
+])("settles on %s", async (_name, expected, sessions, responses, timeoutMs = 120) => {
+	const model = createMockModel({ responses });
+	const ask = await reviewer({ guard: model }, {}, timeoutMs);
+	expect((await ask()).text).toBe(expected);
+	expect(model.calls.map(({ options }) => options?.sessionId?.replace(/^[\da-f-]{36}$/, "new"))).toEqual(sessions);
+	expect(model.calls.every(({ options }) => options?.signal?.aborted)).toBe(true);
+});
 
-		expect((await ask()).text).toBe("first");
-		expect(model.calls).toHaveLength(1);
-	});
+it("fails with the first error when both requests fail", async () => {
+	const model = createMockModel({ responses: [fails("400 one"), fails("400 two")] });
+	const ask = await reviewer({ guard: model });
+	await expect(ask()).rejects.toThrow("400 one");
+});
 
-	it("answers from a second request, on another session, when the first hangs", async () => {
-		const { model, ask } = await reviewer([{ content: ["first"], delayMs: HANGS }, { content: ["second"] }]);
+it("cancels both unanswered requests with the review, even when an answer still comes", async () => {
+	const second = Promise.withResolvers<void>();
+	const late = Promise.withResolvers<{ content: string[] }>();
+	const answerLate = () => {
+		if (model.calls.length === 2) second.resolve();
+		return late.promise;
+	};
+	const model = createMockModel({ responses: [answerLate, answerLate] });
+	const cancel = new AbortController();
+	const reply = (await reviewer({ guard: model }))(cancel.signal);
+	await second.promise;
+	cancel.abort(new Error("review cancelled"));
+	expect(model.calls.map(call => call.options?.signal?.aborted)).toEqual([true, true]);
+	late.resolve({ content: ["allow"] });
+	await expect(reply).rejects.toThrow("review cancelled");
+	expect(model.calls).toHaveLength(2);
+});
 
-		expect((await ask()).text).toBe("second");
-		const [first, second] = model.calls.map(call => call.options);
-		expect(first?.sessionId).toBe("session");
-		expect(second?.sessionId).not.toBe("session");
-		expect(first?.signal?.aborted).toBe(true);
-	});
-
-	it("still takes the first answer when it arrives before the second", async () => {
-		const { model, ask } = await reviewer([
-			{ content: ["first"], delayMs: 60 },
-			{ content: ["second"], delayMs: HANGS },
-		]);
-
-		expect((await ask()).text).toBe("first");
-		expect(model.calls[1]?.options?.signal?.aborted).toBe(true);
-	});
-
-	it("waits for the second answer when the first request fails late", async () => {
-		const { ask } = await reviewer([
-			{ throw: "400 bad request", delayMs: 40 },
-			{ content: ["second"], delayMs: 60 },
-		]);
-
-		expect((await ask()).text).toBe("second");
-	});
-
-	it.each(["guard", "judge", "actor"] as const)("uses the %s provider's own review connection", async role => {
-		const actor = createMockModel({ provider: "test-actor", responses: [{ content: ["actor"] }] });
-		const judge = createMockModel({ provider: "test-judge", responses: [{ content: ["judge"] }] });
-		const reviewer = createMockModel({ provider: "test-guard", responses: [{ content: ["guard"] }] });
-		const expected = { guard: reviewer, judge, actor }[role];
-		const auth = await AuthStorage.create(":memory:");
-		try {
-			for (const { provider } of [actor, judge, reviewer]) auth.keys.setRuntime(provider, `${provider}-key`);
-			const registry = new ModelRegistry(auth, "/nonexistent/guard-models.yml");
-			vi.spyOn(registry, "getAvailable").mockReturnValue([actor, judge, reviewer]);
-			const settings = Settings.isolated({
-				modelRoles: {
-					...(role === "guard" && { guard: `${reviewer.provider}/${reviewer.id}` }),
-					...(role !== "actor" && { judge: `${judge.provider}/${judge.id}` }),
-				},
-			});
-			const model = createGuardModel({
-				settings,
-				registry,
-				sessionModel: () => actor,
-				sessionId: () => "actor-session",
-				usageLedger: () => undefined,
-				metadataResolver: provider => ({ provider }),
-			});
-			const request = { system: "Judge the action.", context: "The planned action." };
-
-			await expect(model.complete(request, new AbortController().signal)).resolves.toEqual({
-				text: role,
-				model: `${expected.provider}/${expected.id}`,
-			});
-			expect(expected.calls[0]?.options).toMatchObject({
-				apiKey: `${expected.provider}-key`,
-				sessionId: "actor-session",
-				metadata: { provider: expected.provider },
-				preferWebsockets: false,
-			});
-			expect(expected.calls[0]?.context.systemPrompt).toEqual([request.system]);
-		} finally {
-			auth.close();
-		}
-	});
-
-	it("recovers from a transient provider error before returning the review", async () => {
-		const { model, ask } = await reviewer(
-			[{ stopReason: "error", errorMessage: "503 Service Unavailable" }, { content: ["recovered"] }],
-			60_000,
-		);
-
-		expect((await ask()).text).toBe("recovered");
-		expect(model.calls.map(call => call.options?.sessionId)).toEqual(["session", "session"]);
-	});
-
-	it("cancels both unanswered reviewer requests without starting another", async () => {
-		const second = Promise.withResolvers<void>();
-		const release = Promise.withResolvers<{ content: string[] }>();
-		const cancel = new AbortController();
-		const { model, ask } = await reviewer([
-			() => release.promise,
-			() => {
-				second.resolve();
-				return release.promise;
-			},
-		]);
-		const reply = ask(cancel.signal);
-		void reply.catch(() => {});
-		await second.promise;
-		try {
-			cancel.abort(new Error("review cancelled"));
-
-			expect(model.calls.map(call => call.options?.signal?.aborted)).toEqual([true, true]);
-		} finally {
-			release.resolve({ content: ["late answer"] });
-		}
-		await expect(reply).rejects.toThrow("review cancelled");
-		expect(model.calls).toHaveLength(2);
-	});
-
-	it("reports the provider's error when both requests fail", async () => {
-		const { ask } = await reviewer([
-			{ throw: "400 first failure", delayMs: 40 },
-			{ throw: "400 second failure", delayMs: 40 },
-		]);
-
-		await expect(ask()).rejects.toThrow("400 first failure");
-	});
+it.each([
+	["guard", ["session", "judge", "guard"]],
+	["judge", ["session", "judge"]],
+	["session", ["session"]],
+])("asks the %s model when the roles set are %p, with that provider's own credentials", async (expected, names) => {
+	const model = (name: string) => createMockModel({ provider: `test-${name}`, responses: [says(name)] });
+	const roles = Object.fromEntries(names.map(name => [name, model(name)]));
+	const { provider, calls } = roles[expected];
+	const ask = await reviewer(roles, { metadataResolver: provider => ({ provider }) });
+	expect(await ask()).toEqual({ text: expected, model: nameOf(roles[expected]) });
+	const messages = [{ role: "user", content: "An action." }];
+	expect(calls[0].context).toMatchObject({ systemPrompt: ["Judge."], messages });
+	const credentials = { apiKey: `${provider}-key`, sessionId: "session", metadata: { provider } };
+	expect(calls[0].options).toMatchObject({ ...credentials, preferWebsockets: false });
 });

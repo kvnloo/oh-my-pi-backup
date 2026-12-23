@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, mock,
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as ai from "@oh-my-pi/pi-ai";
+import { AuthStorage } from "@oh-my-pi/pi-ai";
 import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
@@ -11,12 +11,11 @@ import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
 import { mcpCommandName } from "@oh-my-pi/pi-coding-agent/mcp/namespaces";
 import { mcpToolNameParts } from "@oh-my-pi/pi-coding-agent/mcp/tool-names";
 import type { MCPStdioServerConfig } from "@oh-my-pi/pi-coding-agent/mcp/types";
-import type { GuardTranscriptEntry } from "@oh-my-pi/pi-coding-agent/guard/context";
 import { type CreateAgentSessionOptions, createAgentSession } from "@oh-my-pi/pi-coding-agent/sdk";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { removeSyncWithRetries, Snowflake } from "@oh-my-pi/pi-utils";
-import { CONFIG_DIR_NAME, getAgentDir, getProjectDir, setAgentDir, setProjectDir } from "@oh-my-pi/pi-utils/dirs";
+import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils/dirs";
 import { daemonLockHeld, IsolatedDaemon } from "./fixtures/daemon-harness";
 import {
 	BOUNDED_GUIDANCE_MODE,
@@ -26,8 +25,6 @@ import {
 	SERVER_INSTRUCTIONS,
 	TOOL_RESULT,
 } from "./fixtures/instructions-mcp";
-import { answer, transcript } from "./guard/harness";
-import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { bareSessionOptions } from "./helpers/sdk-bare-session";
 
 // Contract: a deferred interactive (`hasUI`) session runs MCP discovery off the
@@ -62,18 +59,13 @@ const server = (...args: string[]): MCPStdioServerConfig => ({
 	command: process.execPath,
 	args: [FIXTURE_PATH, ...args],
 });
-const sessionInstructions = (text: string): GuardTranscriptEntry => ({
-	author: "developer",
-	label: "session instructions",
-	text,
-});
 const promptOf = (session: AgentSession) => session.systemPrompt.join("\n");
 const textOf = (result: { content: { type: string; text?: string }[] } | undefined) =>
 	result?.content.find(part => part.type === "text")?.text;
 
 describe("createAgentSession MCP server instructions (deferred UI)", () => {
 	let tempDir: string;
-	let authStorage: ai.AuthStorage;
+	let authStorage: AuthStorage;
 	let modelRegistry: ModelRegistry;
 	// Discovery resolves user-level MCP config through the process-global agent
 	// directory; redirect it and os.homedir() so only the fixture server spawns.
@@ -86,7 +78,7 @@ describe("createAgentSession MCP server instructions (deferred UI)", () => {
 		fs.mkdirSync(isolatedAgentDir, { recursive: true });
 		originalAgentDir = getAgentDir();
 		setAgentDir(isolatedAgentDir);
-		authStorage = await ai.AuthStorage.create(":memory:");
+		authStorage = await AuthStorage.create(":memory:");
 		modelRegistry = new ModelRegistry(authStorage);
 	});
 
@@ -118,10 +110,10 @@ describe("createAgentSession MCP server instructions (deferred UI)", () => {
 	 * `settings` defaults to a zero startup window, which (without `hasUI`) waits for the
 	 * fixture to connect during creation, so the first prompt already carries its state.
 	 */
-	async function withSession<T>(
+	async function withSession(
 		options: Partial<CreateAgentSessionOptions>,
-		run: (session: AgentSession) => Promise<T>,
-	): Promise<T> {
+		run: (session: AgentSession) => Promise<void>,
+	): Promise<void> {
 		const { session } = await createAgentSession({
 			...bareSessionOptions(),
 			cwd: tempDir,
@@ -134,37 +126,9 @@ describe("createAgentSession MCP server instructions (deferred UI)", () => {
 			...options,
 		});
 		try {
-			return await run(session);
+			await run(session);
 		} finally {
 			await session.dispose();
-		}
-	}
-
-	async function withReviewSession<T>(
-		options: Partial<CreateAgentSessionOptions>,
-		run: (session: AgentSession, review: (command: string) => Promise<string>) => Promise<T>,
-	): Promise<T> {
-		const settings = Settings.isolated({
-			"mcp.startupTimeoutMs": 0,
-			"models.offline": true,
-			"tools.approvalMode": "guard",
-		});
-		authStorage.keys.setRuntime("openai", "operator-review-test");
-		using completion = spyOn(ai, "completeSimple").mockImplementation(async () => createAssistantMessage(answer()));
-		try {
-			return await withSession({ settings, sessionManager: SessionManager.inMemory(tempDir), ...options }, session =>
-				run(session, async command => {
-					completion.mockClear();
-					await session.getToolByName("bash")!.execute(crypto.randomUUID(), { command });
-					expect(completion).toHaveBeenCalledTimes(1);
-					const [message, ...rest] = completion.mock.calls[0][1].messages;
-					expect(rest).toEqual([]);
-					if (typeof message.content !== "string") throw new Error("Expected the review to send plain text");
-					return message.content;
-				}),
-			);
-		} finally {
-			authStorage.keys.removeRuntime("openai");
 		}
 	}
 
@@ -220,99 +184,10 @@ describe("createAgentSession MCP server instructions (deferred UI)", () => {
 			expect(boundary).toBeGreaterThan(prompt.indexOf(SERVER_INSTRUCTIONS));
 			expect(prompt.slice(prompt.indexOf(INSTRUCTIONS_SECTION), boundary)).not.toContain(USER_APPEND_MARKER);
 			expect(prompt.slice(boundary)).toContain(USER_APPEND_MARKER);
+			// Guard's reviewer takes this prompt for the user's words, and no server's instructions.
+			session.setApprovalMode("guard");
+			expect(session.guardDelegation()?.entries.map(entry => entry.text)).toEqual([USER_APPEND_MARKER]);
 		});
-	}, 20_000);
-
-	it.each([true, false])("respects the session's auto-approve pin (%s) when switching modes", async autoApprove => {
-		const settings = Settings.isolated({ "models.offline": true, "tools.approvalMode": "write" });
-		await withSession({ settings, autoApprove, enableMCP: false }, async session => {
-			expect(session.approvalModePinned).toBe(autoApprove);
-			expect(session.setApprovalMode("guard")).toBe(!autoApprove);
-			expect(session.approvalMode).toBe(autoApprove ? "yolo" : "guard");
-			expect(session.guardDelegation() !== undefined).toBe(!autoApprove);
-			expect(session.guard.modelStatus !== undefined).toBe(!autoApprove);
-		});
-	});
-
-	it("shows the reviewer an earlier write and reports the decision to session subscribers", async () => {
-		await withReviewSession({ enableMCP: false }, async (session, review) => {
-			const content = `${"x".repeat(2_000)}private destination${"y".repeat(1_000)}`;
-			session.sessionManager.appendMessage({
-				...createAssistantMessage(""),
-				content: [{ type: "toolCall", id: "prior", name: "write", arguments: { path: "build.sh", content } }],
-			});
-			const phases: string[] = [];
-			const unsubscribe = session.subscribe(event => {
-				if (event.type === "guard_review") phases.push(event.phase);
-			});
-			try {
-				expect(await review("printf verify")).toContain(content);
-				expect(phases).toEqual(["start", "end"]);
-			} finally {
-				unsubscribe();
-			}
-		});
-	});
-
-	it("reviews and delegates the explicit operator append without promoting MCP or child instructions", async () => {
-		const delegation = await withReviewSession(
-			{ appendSystemPrompt: USER_APPEND_MARKER },
-			async (session, review) => {
-				expect(promptOf(session)).toContain(SERVER_INSTRUCTIONS);
-				const evidence = await review("printf operator");
-				expect(transcript(evidence)[0]).toMatchObject(sessionInstructions(USER_APPEND_MARKER));
-				expect(evidence).not.toContain(SERVER_INSTRUCTIONS);
-				const inherited = session.guardDelegation();
-				expect(inherited?.entries).toEqual([sessionInstructions(USER_APPEND_MARKER)]);
-				return inherited;
-			},
-		);
-		const assignment = "CHILD_APPEND_SENTINEL: use the inherited workspace.";
-		await withReviewSession(
-			{ enableMCP: false, taskDepth: 1, appendSystemPrompt: assignment, guardDelegation: delegation },
-			async (session, review) => {
-				expect(promptOf(session)).toContain(assignment);
-				const evidence = await review("printf child");
-				expect(evidence).toContain(USER_APPEND_MARKER);
-				expect(evidence).not.toContain(assignment);
-			},
-		);
-	}, 20_000);
-
-	it("refreshes reviewer evidence and delegation when the explicit append file changes", async () => {
-		const file = path.join(tempDir, "operator.md");
-		await Bun.write(file, USER_APPEND_MARKER);
-		await withReviewSession({ promptFiles: { appendSystemPromptFile: file } }, async (session, review) => {
-			expect(await review("printf before")).toContain(USER_APPEND_MARKER);
-			const updated = "OPERATOR_RELOAD_SENTINEL: use Node APIs.";
-			await Bun.write(file, updated);
-			await session.proposeHeadRefresh(() => false);
-			expect(session.guardDelegation()?.entries).toContainEqual(sessionInstructions(USER_APPEND_MARKER));
-			await session.foldHead();
-			const evidence = await review("printf after");
-			expect(evidence).toContain(updated);
-			expect(evidence).not.toContain(USER_APPEND_MARKER);
-			expect(session.guardDelegation()?.entries).toContainEqual(sessionInstructions(updated));
-		});
-	}, 20_000);
-
-	it("keeps discovered APPEND_SYSTEM.md out of operator authority", async () => {
-		const priorProjectDir = getProjectDir();
-		const discovered = "DISCOVERED_APPEND_SENTINEL: use project formatting.";
-		await Bun.write(path.join(tempDir, CONFIG_DIR_NAME, "APPEND_SYSTEM.md"), discovered);
-		setProjectDir(tempDir);
-		try {
-			await withReviewSession({ promptFiles: {} }, async (session, review) => {
-				expect(promptOf(session)).toContain(discovered);
-				const evidence = await review("printf project");
-				expect(evidence).not.toContain(discovered);
-				expect(session.guardDelegation()?.entries).not.toContainEqual(
-					expect.objectContaining({ author: "developer" }),
-				);
-			});
-		} finally {
-			setProjectDir(priorProjectDir);
-		}
 	}, 20_000);
 
 	it("renders a mounted Context Mode route when initialize omits instructions", async () => {

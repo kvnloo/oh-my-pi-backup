@@ -1,74 +1,49 @@
 import { describe, expect, it } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentTool, ToolApproval, ToolTier } from "@oh-my-pi/pi-agent-core";
+import type { ToolTier } from "@oh-my-pi/pi-agent-core";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import {
-	BUILTIN_TOOLS,
-	createToolCommandState,
-	HIDDEN_TOOLS,
-	type Tool,
-	type ToolSession,
-} from "@oh-my-pi/pi-coding-agent/tools";
+import { BUILTIN_TOOLS, createToolCommandState, HIDDEN_TOOLS, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
 import { type ApprovalMode, resolveApproval } from "@oh-my-pi/pi-coding-agent/tools/approval";
 import { approvalTargetKey } from "@oh-my-pi/pi-coding-agent/tools/approval-targets";
 import { GlobTool } from "@oh-my-pi/pi-coding-agent/tools/glob";
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { WriteTool } from "@oh-my-pi/pi-coding-agent/tools/write";
 
-// Resolution never touches the disk. The directory sits outside the OS temp directory, which `guard` also trusts.
-const cwd = path.join(os.homedir(), "pi-guard-routing", "work");
+const unreviewed = { policy: "allow", source: "mode" };
+const reviewed = { policy: "prompt", source: "mode" };
 
-function tool(name: string, approval: ToolApproval): AgentTool {
+interface RouteOptions {
+	mode?: ApprovalMode;
+	policies?: Record<string, unknown>;
+	restricted?: string[];
+	/** The session directory; `null` when it is unknown. */
+	cwd?: string | null;
+}
+
+/** How guard mode, or `mode`, answers a call before any review. */
+function route(tool: Parameters<typeof resolveApproval>[0], args: unknown = {}, options: RouteOptions = {}) {
+	const { mode = "guard", policies, restricted = [], cwd = "/work" } = options;
+	const restrictions = cwd === null ? undefined : { restrictedFolders: restricted, cwd };
+	return resolveApproval(tool, args, mode, policies, undefined, restrictions);
+}
+
+/**
+ * A tool that reports `targets` (paths relative to `cwd`, absolute paths or URLs) as what it writes and,
+ * when given, names `touched` as the files it really rewrites.
+ */
+function writing(targets?: string[], { touched, cwd = "/work" }: { touched?: string[]; cwd?: string } = {}) {
+	const key = (target: string) => (target.includes("://") ? target : approvalTargetKey(cwd, target)!);
 	return {
-		name,
-		label: name,
-		description: name,
-		parameters: {} as never,
-		approval,
-		execute: async () => ({ content: [{ type: "text" as const, text: "executed" }] }),
+		name: "write",
+		approval: "write" as ToolTier,
+		approvalCacheTargets: () => targets?.map(key),
+		...(touched && { touchedFiles: () => touched.map(key) }),
 	};
 }
 
-/** A tool that reports `args.paths` as the files it writes, as write and edit do. */
-function pathTool(tier: ToolTier): AgentTool {
-	return {
-		...tool("write", tier),
-		approvalCacheTargets: (args: unknown) =>
-			isRecord(args) && Array.isArray(args.paths)
-				? args.paths.map(target =>
-						String(target).includes("://") ? String(target) : approvalTargetKey(cwd, target)!,
-					)
-				: undefined,
-	};
-}
-
-const outside = () => path.join(os.homedir(), ".zshrc");
-
-function resolve(
-	subject: Tool,
-	args: unknown = {},
-	options: {
-		mode?: ApprovalMode;
-		policies?: Record<string, unknown>;
-		restricted?: string[];
-		cwd?: string | null;
-	} = {},
-) {
-	const sessionCwd = options.cwd === null ? undefined : (options.cwd ?? cwd);
-	const { policy, source } = resolveApproval(
-		subject,
-		args,
-		options.mode ?? "guard",
-		options.policies,
-		undefined,
-		sessionCwd === undefined ? undefined : { restrictedFolders: options.restricted ?? [], cwd: sessionCwd },
-	);
-	return { policy, source };
-}
-
-describe("guard routing", () => {
+describe("reads in guard mode", () => {
 	const session: ToolSession = {
-		cwd,
+		cwd: "/work",
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
@@ -77,11 +52,6 @@ describe("guard routing", () => {
 	};
 	session.toolCommands = createToolCommandState(session, new Map(), new Set());
 	const factories = { ...BUILTIN_TOOLS, ...HIDDEN_TOOLS };
-	async function builtin(name: keyof typeof factories) {
-		const subject = await factories[name](session);
-		if (!subject) throw new Error(`Missing built-in ${name}`);
-		return subject;
-	}
 
 	it.each([
 		["read", { path: "src/a.ts:10-25" }],
@@ -95,7 +65,7 @@ describe("guard routing", () => {
 		["todo", {}],
 		["bash", { command: 'reject "wrong file"' }],
 	] as const)("runs a local read-tier %s without review", async (name, args) => {
-		expect(resolve(await builtin(name), args)).toEqual({ policy: "allow", source: "mode" });
+		expect(route((await factories[name](session))!, args)).toMatchObject(unreviewed);
 	});
 
 	it.each([
@@ -111,115 +81,120 @@ describe("guard routing", () => {
 		["find", { path: "mcp://server/data" }],
 		["web_search", { query: "private query" }],
 	] as const)("reviews a remote read-tier %s", async (name, args) => {
-		expect(resolve(await builtin(name), args)).toEqual({ policy: "prompt", source: "mode" });
+		expect(route((await factories[name](session))!, args)).toMatchObject(reviewed);
 	});
 
 	it.each(["read", "ask", "bash", "github", "external_lookup"])("reviews an undeclared read named %s", name => {
-		expect(resolve(tool(name, "read"), { path: "src/a.ts" })).toEqual({ policy: "prompt", source: "mode" });
+		expect(route({ name, approval: "read" }, { path: "src/a.ts" })).toMatchObject(reviewed);
 	});
 
-	it("reviews a glob delegated to a custom filesystem even with a relative path", () => {
+	it("reviews a relative glob delegated to a custom filesystem", () => {
 		const glob = new GlobTool(session, { operations: { exists: () => true, glob: () => [] } });
-		expect(resolve(glob, { path: "src" })).toEqual({ policy: "prompt", source: "mode" });
-	});
-
-	it.each([
-		["inside the session directory", () => ["src/a.ts"]],
-		["in the OS temp directory", () => [path.join(os.tmpdir(), "scratch", "out.txt")]],
-		["at an internal URL", () => ["local://notes.md"]],
-		["at several places, all inside", () => ["a.ts", path.join(os.tmpdir(), "b.txt"), "local://c.md"]],
-	])("runs a write %s", (_name, paths) => {
-		expect(resolve(pathTool("write"), { paths: paths() })).toEqual({ policy: "allow", source: "mode" });
-	});
-
-	it.each([
-		["outside the session directory", () => [outside()]],
-		["that leaves the session directory through ..", () => ["../sibling/a.ts"]],
-		["with one target outside", () => ["a.ts", outside()]],
-		["that reports no targets", () => undefined],
-		["that reports an empty target list", () => []],
-	])("sends a write %s to the reviewer", (_name, paths) => {
-		expect(resolve(pathTool("write"), { paths: paths() })).toEqual({ policy: "prompt", source: "mode" });
-	});
-
-	it("sends a write to the reviewer when the session directory is unknown", () => {
-		expect(resolve(pathTool("write"), { paths: ["a.ts"] }, { cwd: null })).toEqual({
-			policy: "prompt",
-			source: "mode",
-		});
-	});
-
-	it("sends every exec call to the reviewer, wherever it writes", () => {
-		expect(resolve(tool("bash", "exec"))).toEqual({ policy: "prompt", source: "mode" });
-		expect(resolve(pathTool("exec"), { paths: ["a.ts"] })).toEqual({ policy: "prompt", source: "mode" });
-	});
-
-	it("treats a tool without a declared tier as exec", () => {
-		const undeclared = { ...tool("custom", "exec"), approval: undefined };
-
-		expect(resolve(undeclared)).toEqual({ policy: "prompt", source: "mode" });
+		expect(route(glob, { path: "src" })).toMatchObject(reviewed);
 	});
 });
 
-describe("explicit gates in guard mode", () => {
-	it.each([
-		["a user deny", "deny", { policy: "deny", source: "user" }],
-		["a user prompt", "prompt", { policy: "prompt", source: "user" }],
-		["a user allow", "allow", { policy: "allow", source: "user" }],
-	] as const)("keeps %s away from the reviewer", (_name, userPolicy, expected) => {
-		expect(resolve(tool("bash", "exec"), {}, { policies: { bash: userPolicy } })).toEqual(expected);
-	});
+describe("writes in guard mode", () => {
+	const outside = path.join(os.homedir(), ".zshrc");
+	const scratch = path.join(os.tmpdir(), "scratch");
 
 	it.each([
-		["deny", { policy: "deny", source: "tool" }],
-		["prompt", { policy: "prompt", source: "tool" }],
-		["allow", { policy: "allow", source: "tool" }],
-	] as const)("keeps a tool's own %s policy away from the reviewer", (policy, expected) => {
-		const declared = tool("bash", () => ({ tier: "exec", policy, override: true, reason: "pattern rule" }));
-
-		expect(resolve(declared)).toEqual(expected);
+		["to the session and OS temp directories and a sandboxed URL", writing(["src/a.ts", scratch, "local://c.md"])],
+		["to a URL that rewrites a file in the session directory", writing(["conflict://3"], { touched: ["src/a.ts"] })],
+		["to a name that only resembles a protected one", writing(["docs/agents-guide.md", ".github/workflows/ci.yml"])],
+	])("runs one %s without review", (_name, tool) => {
+		expect(route(tool)).toMatchObject(unreviewed);
 	});
 
-	it("keeps an operator prompt on a read even when the tool would grant itself access", () => {
-		const subject = tool("lookup", () => ({ tier: "read", policy: "allow" }));
-		expect(resolve(subject, {}, { policies: { lookup: "prompt" } })).toEqual({ policy: "prompt", source: "user" });
+	it.each([
+		["outside the session directory", writing([outside])],
+		["that leaves the session directory through ..", writing(["../sibling/a.ts"])],
+		["with one target outside", writing(["a.ts", outside])],
+		["without targets", writing()],
+		["with an empty target list", writing([])],
+		["to a URL that rewrites a file outside", writing(["conflict://3"], { touched: [outside] })],
+		["to a protected name in the temp directory", writing([path.join(scratch, ".git", "config")])],
+		["of exec tier in the session directory", { ...writing(["a.ts"]), approval: "exec" as const }],
+		["of undeclared tier in the session directory", { ...writing(["a.ts"]), approval: undefined }],
+	])("reviews one %s", (_name, tool) => {
+		expect(route(tool)).toMatchObject(reviewed);
 	});
 
-	it("asks a person for a write in a restricted folder inside the session directory", () => {
-		const restricted = path.join(cwd, "secrets");
+	it.each([
+		["input to a running service", "proc://example"],
+		["a note in a vault", "vault://Notes/x.md"],
+		["a setting", "cfg://tools.approvalMode"],
+	])("reviews the write tool sending %s", (_name, url) => {
+		const write = new WriteTool({ cwd: "/work" } as ToolSession);
+		expect(route(write, { path: url, content: "text" })).toMatchObject(reviewed);
+	});
 
-		expect(resolve(pathTool("write"), { paths: ["secrets/key.pem"] }, { restricted: [restricted] })).toEqual({
-			policy: "prompt",
-			source: "restriction",
+	it("reviews one while the session directory is unknown", () => {
+		expect(route(writing(["a.ts"]), {}, { cwd: null })).toMatchObject(reviewed);
+	});
+
+	it.each([
+		".git/hooks/pre-commit",
+		".omp/config.yml",
+		".pi/settings.json",
+		".claude/settings.json",
+		".codex/config.toml",
+		".cursor/rules/style.mdc",
+		".agents/skills/deploy/SKILL.md",
+		".agent/SYSTEM.md",
+		".mcp.json",
+		"nested/mcp.json",
+		".envrc",
+		".husky/pre-commit",
+		"AGENTS.md",
+		"packages/app/CLAUDE.md",
+		"docs/GEMINI.md",
+		"packages/app/agents.md",
+	])("reviews one to %s in the session directory, naming the path", target => {
+		expect(route(writing([target]))).toMatchObject({
+			...reviewed,
+			reason: expect.stringContaining(path.basename(target)),
 		});
 	});
 
-	it("asks a person for an exec call run from a restricted folder", () => {
-		expect(resolve(tool("bash", "exec"), {}, { restricted: [cwd] })).toEqual({
-			policy: "prompt",
-			source: "restriction",
-		});
+	it("treats a checkout below an agent directory as an ordinary session directory", () => {
+		const cwd = path.join(os.homedir(), ".cursor", "worktrees", "repo");
+		expect(route(writing(["src/a.ts"], { cwd }), {}, { cwd })).toMatchObject(unreviewed);
+		expect(route(writing([".git/config"], { cwd }), {}, { cwd })).toMatchObject(reviewed);
 	});
 });
 
-describe("other approval modes", () => {
-	it.each(["always-ask", "always-ask-cached", "write", "yolo"] as const)(
-		"keeps read-tier web searches ungated in %s",
-		mode => {
-			expect(resolve(tool("web_search", "read"), { query: "news" }, { mode })).toEqual({
-				policy: "allow",
-				source: "mode",
-			});
-		},
-	);
-
-	it.each([
-		["always-ask", "prompt"],
-		["write", "allow"],
-		["yolo", "allow"],
-	] as const)("%s decides a write by tier alone, wherever it lands", (mode, policy) => {
-		for (const paths of [["a.ts"], [outside()]]) {
-			expect(resolve(pathTool("write"), { paths }, { mode })).toEqual({ policy, source: "mode" });
-		}
+describe("answers a guard review never replaces", () => {
+	const exec = { name: "bash", approval: "exec" as const };
+	const own = (policy: "allow" | "deny" | "prompt") => ({
+		name: "bash",
+		approval: () => ({ tier: "exec" as const, policy, override: true, reason: "pattern rule" }),
 	});
+	const read = { name: "bash", approval: () => ({ tier: "read" as const, policy: "allow" as const }) };
+	const restricted = { policy: "prompt", source: "restriction" };
+
+	it.each<[string, Parameters<typeof route>[0], RouteOptions, object]>([
+		["a user's deny", exec, { policies: { bash: "deny" } }, { policy: "deny", source: "user" }],
+		["a user's prompt", exec, { policies: { bash: "prompt" } }, { policy: "prompt", source: "user" }],
+		["a user's allow", exec, { policies: { bash: "allow" } }, { policy: "allow", source: "user" }],
+		["a tool's own deny", own("deny"), {}, { policy: "deny", source: "tool" }],
+		["a tool's own prompt", own("prompt"), {}, { policy: "prompt", source: "tool" }],
+		["a tool's own allow", own("allow"), {}, { policy: "allow", source: "tool" }],
+		["a user's prompt on a read", read, { policies: { bash: "prompt" } }, { policy: "prompt", source: "user" }],
+		["a restricted working directory", exec, { restricted: ["/work"] }, restricted],
+		["a restricted target", writing(["secrets/key.pem"]), { restricted: ["/work/secrets"] }, restricted],
+	])("keeps %s", (_name, tool, options, answer) => {
+		expect(route(tool, {}, options)).toMatchObject(answer);
+	});
+});
+
+it.each<[ApprovalMode, ToolTier, "allow" | "prompt", string[]]>([
+	["always-ask", "read", "allow", []],
+	["always-ask-cached", "read", "allow", []],
+	["write", "read", "allow", []],
+	["always-ask", "write", "prompt", ["a.ts"]],
+	["write", "write", "allow", ["/elsewhere/a.ts"]],
+	["yolo", "write", "allow", ["/elsewhere/a.ts"]],
+])("%s mode answers a %s by its tier alone: %s", (mode, approval, policy, targets) => {
+	expect(route({ ...writing(targets), approval }, {}, { mode })).toMatchObject({ policy, source: "mode" });
 });

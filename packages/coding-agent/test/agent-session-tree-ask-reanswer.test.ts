@@ -122,31 +122,23 @@ function seedRead(sm: SessionManager): string {
 }
 
 describe("AgentSession tree navigation onto an ask toolResult", () => {
-	it.each(["submitted", "timeout", "untrusted"])("replaces the old permission on a %s re-answer", async kind => {
+	it.each(["submitted", "timed-out", "untrusted"])("replaces the old permission on a %s re-answer", async kind => {
 		const { session, sm } = createTestSession();
 		session.setApprovalMode("guard");
 		const permissions = () => session.guardDelegation()?.entries.map(entry => entry.text);
-		sm.appendMessage(userMsg("Choose a deploy target."));
-		sm.appendMessage(toolCallMsg(ASK_CALL));
-		await submitForm(sm, ASK_ID, ORIGINAL_HTML, { data: { deploy_target: "staging" } });
-		sm.appendCustomEntry("tool_execution_end", { toolCallId: ASK_ID });
-		const original = sm.appendMessage(toolResultMsg(ASK_ID, "ask", "staging", answer("staging").details));
-		expect(permissions()).toEqual(["Choose a deploy target.", expect.stringContaining("staging")]);
-
-		const reanswer =
-			kind === "untrusted"
-				? answer("production")
-				: await submitForm(undefined, "tree-reanswer", ORIGINAL_HTML, {
-						data: { deploy_target: "production" },
-						timedOut: kind === "timeout",
-					});
-		await session.navigateTree(original, { allowAskReopen: true, reanswerAskResult: reanswer });
-		expect(permissions()).toEqual([
-			"Choose a deploy target.",
-			...(kind === "submitted" ? [expect.stringContaining("production")] : []),
-		]);
-		sm.branch(original);
-		expect(permissions()).toEqual(["Choose a deploy target.", expect.stringContaining("staging")]);
+		const submitted = () => {
+			sm.appendAskSubmission({ toolCallId: ASK_ID, answers: answer("staging").details!.answers });
+			sm.appendCustomEntry("tool_execution_end", { toolCallId: ASK_ID });
+		};
+		const { tr1Id } = seedAsk(sm, { between: submitted, reply: false });
+		const submission = { data: { deploy_target: "production" }, timedOut: kind === "timed-out" };
+		const reanswerAskResult =
+			kind === "untrusted" ? answer("production") : await submitForm(undefined, "again", ORIGINAL_HTML, submission);
+		await session.navigateTree(tr1Id, { allowAskReopen: true, reanswerAskResult });
+		const replaced = kind === "submitted" ? [expect.stringContaining("production")] : [];
+		expect(permissions()).toEqual(["please deploy", ...replaced]);
+		sm.branch(tr1Id);
+		expect(permissions()).toEqual(["please deploy", expect.stringContaining("staging")]);
 	});
 
 	it.each<[string, SeedOptions]>([
