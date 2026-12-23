@@ -6,6 +6,10 @@
 
 - Resuming an `antigravity-cli` session at a clean turn-end checkpoint now reloads the existing conversation in place instead of forking to a new `cascade_id`, preserving prompt cache reuse across `omp --resume` ([#23932](https://github.com/can1357/oh-my-pi/issues/23932)).
 
+### Changed
+
+- Claude Haiku 5.5 judgments send the answer schema as a forced strict tool on the first attempt and fall back to the keyword path when the provider rejects it ([#21003](https://github.com/can1357/oh-my-pi/issues/21003), [#21498](https://github.com/can1357/oh-my-pi/pull/21498) by [@JamieJ5926](https://github.com/JamieJ5926))
+
 ## [19.8.10] - 2026-12-22
 
 ### Added
