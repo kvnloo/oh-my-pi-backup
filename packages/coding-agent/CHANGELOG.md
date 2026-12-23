@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Hindsight reading session transcripts as git commits in banks set up by its coding-agents plugin, which stored far more low-value memories per session.
+
 ## [19.8.11] - 2026-12-23
 
 ### Added

@@ -5,7 +5,7 @@ import { memoryNoticeErrorText } from "../memory-backend/messages";
 import { findPersistedRecall, persistRecall } from "../memory-backend/recall-entry";
 import type { MemoryPromptPreparation } from "../memory-backend/types";
 import type { AgentSession } from "../session/agent-session";
-import { type BankScope, ensureBankExists, type HindsightBankSet } from "./bank";
+import { type BankScope, ensureBankExists, type HindsightBankSet, resolveTranscriptStrategy } from "./bank";
 import type { HindsightClientApi } from "./client";
 import type { HindsightConfig } from "./config";
 import {
@@ -558,6 +558,7 @@ export class HindsightSessionState implements HindsightSessionStateApi {
 
 		options.signal?.throwIfAborted();
 		await ensureBankExists(this.client, this.bankId, this.config, this.banksSet);
+		const strategy = await resolveTranscriptStrategy(this.client, this.bankId, options.signal);
 		const send = async () => {
 			options.signal?.throwIfAborted();
 			await this.client.retain(this.bankId, transcript, {
@@ -567,6 +568,7 @@ export class HindsightSessionState implements HindsightSessionStateApi {
 				tags,
 				timestamp: sourceTimestamp,
 				async: true,
+				strategy,
 				// Same mode as an outbox replay, so both paths overwrite the document identically.
 				updateMode: "replace",
 				signal: options.signal,
