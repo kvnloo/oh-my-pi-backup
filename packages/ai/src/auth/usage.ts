@@ -848,6 +848,19 @@ export class UsageService implements UsageApi {
 		return credential?.type === "oauth" ? credential : undefined;
 	}
 
+	/** Only rule out empty providers. The resolver can change overrides, so select the actual key afterwards. */
+	#hasUsageCredentialCandidate(provider: Provider): boolean {
+		const { overrides, pool } = this.#deps;
+		if (overrides.runtimeKey(provider) || overrides.configKey(provider) !== undefined) return true;
+		const entries = pool.entries(provider);
+		const oauthTokenEnv = authPolicyFor(provider)?.oauthTokenEnv;
+		if (oauthTokenEnv) {
+			return entries.some(entry => entry.credential.type === "oauth") || Boolean($pickenv(...oauthTokenEnv));
+		}
+		if (entries.length > 0 || this.#runtimeUsageProviderOverrides.get(provider)?.apiKey) return true;
+		return Boolean(getEnvApiKey(provider));
+	}
+
 	/** Collect resolved account requests, restricted to runtime providers when the store owns aggregate reports. */
 	async #collectUsageRequests(
 		options?: UsageReportsOptions,
@@ -867,6 +880,10 @@ export class UsageService implements UsageApi {
 			const provider = providerId as Provider;
 			const providerImpl = this.providerFor(provider);
 			if (!providerImpl) continue;
+			// Looking up an endpoint can project the whole model catalog.
+			if (options?.baseUrlResolver && !providerImpl.usesRequestKey && !this.#hasUsageCredentialCandidate(provider)) {
+				continue;
+			}
 			const baseUrl = options?.baseUrlResolver?.(provider);
 			if (providerImpl.usesRequestKey === true) {
 				// Probe with exactly the key inference would send, never every stored row.
