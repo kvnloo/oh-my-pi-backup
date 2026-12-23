@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Local quota refreshes skip endpoint lookups for providers with no candidate credentials.
+- Local quota refreshes skip endpoint lookups for providers with no candidate credentials ([#23965](https://github.com/can1357/oh-my-pi/pull/23965) by [@DragonFSKY](https://github.com/DragonFSKY)).
 
 ## [19.8.11] - 2026-12-23
 
