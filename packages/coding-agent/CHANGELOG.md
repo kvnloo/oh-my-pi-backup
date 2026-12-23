@@ -5,7 +5,7 @@
 ### Added
 
 - `omp auth-broker` and `omp auth-gateway` accept `-e` and `--no-extensions`, as `omp usage` does ([#23405](https://github.com/can1357/oh-my-pi/pull/23405) by [@Xytronix](https://github.com/Xytronix)).
-- Set `composer.predictionModel` to a model or role to get suggestions without switching your conversation model ([#16287](https://github.com/can1357/oh-my-pi/issues/16287)).
+- Set `composer.predictionModel` to a model or role to get suggestions without switching your conversation model ([#16287](https://github.com/can1357/oh-my-pi/issues/16287)) ([#24030](https://github.com/can1357/oh-my-pi/pull/24030) by [@wolfiesch](https://github.com/wolfiesch))
 
 ### Changed
 
