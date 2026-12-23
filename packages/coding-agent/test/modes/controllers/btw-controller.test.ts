@@ -622,7 +622,9 @@ describe("BtwController", () => {
 				2,
 				expect.stringContaining("latest"),
 			]);
-			expect(notesIn(ctx.shell).every(note => note.folded)).toBe(true);
+			const restoredNotes = notesIn(ctx.shell);
+		expect(restoredNotes.every(note => note.folded)).toBe(true);
+		expect(restoredNotes.every(note => isSettled(note.block.node))).toBe(true);
 		});
 	});
 
