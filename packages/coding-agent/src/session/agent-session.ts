@@ -613,6 +613,7 @@ import {
 	type CacheBridgeEstimate,
 	type CacheBridgeOutcome,
 	type CacheRefreshOutcome,
+	type CacheRefreshOwner,
 	type CacheWarmer,
 	type CacheWarmingMode,
 	type CacheWarmingStatus,
@@ -3110,8 +3111,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#cacheWarmer = config.cacheWarmer;
 		if (config.cacheWarmer) {
 			const warmer = config.cacheWarmer;
-			warmer.onWarmed = (message, extensionOverride, refresh) =>
-				this.#recordCacheWarmUsage(message, extensionOverride, refresh);
+			// The transcript's id, not `this.sessionId`: that is the provider's, which `/fresh`, `/clear` and a
+			// pinned provider session id make a different one.
+			warmer.usageOwner = () => ({
+				sessionId: this.sessionManager.getSessionId(),
+				parentId: this.sessionManager.getLeafId(),
+			});
+			warmer.onWarmed = (message, extensionOverride, refresh, owner) => {
+				if (owner) this.#recordCacheWarmUsage(message, extensionOverride, refresh, owner);
+			};
 			warmer.onRefreshStart = refresh => void this.#emitSessionEvent({ type: "cache_warming_start", ...refresh });
 			warmer.onRefreshEnd = refresh => void this.#emitSessionEvent({ type: "cache_warming_end", ...refresh });
 			this.subscribeRunState(state => {
@@ -8381,6 +8389,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		message: AssistantMessage,
 		extensionOverride: boolean,
 		refresh: CacheRefreshOutcome | undefined,
+		owner: CacheRefreshOwner,
 	): void {
 		try {
 			this.sessionManager.appendModelUsage(
@@ -8396,7 +8405,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					ttft: message.ttft,
 					...(refresh ? { cacheRefresh: refresh } : {}),
 				},
-				{ sessionId: this.sessionId, parentId: this.sessionManager.getLeafId() },
+				owner,
 			);
 		} catch (error) {
 			logger.debug("Failed to persist cache-warm usage", { error: String(error) });
