@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed a Tern startup warning while keeping the `/btw` steer action’s hover highlight sized to its label ([#24058](https://github.com/can1357/oh-my-pi/pull/24058) by [@bowe0145](https://github.com/bowe0145)).
+
 ## [19.8.14] - 2026-12-24
 
 ### Added
