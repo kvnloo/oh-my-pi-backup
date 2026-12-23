@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Fixed Hindsight reading session transcripts as git commits in banks set up by its coding-agents plugin, which stored far more low-value memories per session.
+- Fixed Hindsight reading session transcripts as git commits in banks set up by its coding-agents plugin, which stored far more low-value memories per session ([#23980](https://github.com/can1357/oh-my-pi/pull/23980) by [@pedropaulovc](https://github.com/pedropaulovc)).
 
 ## [19.8.11] - 2026-12-23
 
