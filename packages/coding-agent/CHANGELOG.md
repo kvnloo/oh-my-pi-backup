@@ -118,7 +118,7 @@
 ### Fixed
 
 - The agent no longer loses your answers to `ask` forms after `/shake` or automatic shake and Spotlight compaction, which could make it ask the same questions again ([#24075](https://github.com/can1357/oh-my-pi/issues/24075)).
-- Shake and Spotlight keep your newest message intact unless the usual compaction doesn't free enough room for a large fenced or XML block ([#24135](https://github.com/can1357/oh-my-pi/pull/24135) by [@brainage04](https://github.com/brainage04)).
+- Coming back to a long session after a break no longer cuts what you typed out of the context. In your older messages only large fenced or XML blocks are cut, and your newest message loses one only when the usual compaction doesn't free enough room ([#24135](https://github.com/can1357/oh-my-pi/pull/24135) by [@brainage04](https://github.com/brainage04)).
 
 ## [19.8.14] - 2026-12-24
 
