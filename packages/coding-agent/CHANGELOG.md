@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- `omp models PROVIDER --kind` now lists LiteLLM speech, transcription, embedding, image, rerank, and video models under their own kinds instead of dropping them ([#22688](https://github.com/can1357/oh-my-pi/issues/22688)).
 - An extension that takes over a provider registered by another extension now keeps its own request, image, web search, and discovery hooks and rules, and a rejected takeover leaves the current one untouched.
 - Pressing Escape right after approving a plan or continuing with `.` stops only that turn, instead of sometimes rewinding the session to before your last typed prompt and dropping the work since.
 

@@ -21,7 +21,7 @@ import {
 	fetchLiteLLMRichModels,
 	fetchLmStudioNativeModelMetadata,
 	fetchOpenRouterChatModels,
-	isSelectableLiteLLMModelMode,
+	isSelectableLiteLLMModel,
 	OPENAI_COMPAT_DISCOVERY_DEFAULT_CONTEXT_WINDOW,
 	OPENAI_COMPAT_DISCOVERY_DEFAULT_MAX_TOKENS,
 	OPENROUTER_BASE_URL,
@@ -1289,7 +1289,6 @@ export async function discoverOpenAIModelsList(
 						output?: unknown;
 						output_modalities?: unknown;
 						architecture?: unknown;
-						mode?: unknown;
 						metadata?: unknown;
 						pricing?: unknown;
 						supported_reasoning_levels?: unknown;
@@ -1313,10 +1312,11 @@ export async function discoverOpenAIModelsList(
 	const models = payload.data ?? [];
 	const references = getBundledModelReferenceIndex();
 	const specs: ModelSpec<Api>[] = [];
+	const liteLLM = providerConfig.discovery.type === "litellm";
 	for (const item of models) {
 		const id = item.id;
 		if (!id) continue;
-		if (providerConfig.discovery.type === "litellm" && !isSelectableLiteLLMModelMode(item.mode)) continue;
+		if (liteLLM && !isSelectableLiteLLMModel(item)) continue;
 		const nativeMetadataForModel = nativeMetadata?.get(id);
 		// Thin OpenAI-compatible proxies frequently omit `context_length`/
 		// `max_model_len` on `/v1/models`, leaving discovered models pinned at
@@ -1360,6 +1360,8 @@ export async function discoverOpenAIModelsList(
 			reportedLimitsContextWindow ??
 			reference?.contextWindow ??
 			null;
+		const api = liteLLM ? resolveLiteLLMApi(item, id, providerConfig.api) : providerConfig.api;
+		const kind = runnerApiKind(api);
 		// A row that advertises a dedicated task answers through that task's
 		// runner, not the provider's chat API: leaving it on chat both hides it
 		// from its own role and offers the picker a model the chat endpoint
@@ -1368,7 +1370,9 @@ export async function discoverOpenAIModelsList(
 		// `/v1/decisions`, OpenAI's Decisions API.
 		const task: { kind: ModelKind; api: Api } | undefined = nativeMetadataForModel?.decision
 			? { kind: "judge", api: "openai-decisions" }
-			: extractOpenAIModelsListOutputTask(item);
+			: liteLLM && kind !== undefined
+				? { kind, api }
+				: extractOpenAIModelsListOutputTask(item);
 		if (task) {
 			specs.push({
 				id,
@@ -1380,7 +1384,7 @@ export async function discoverOpenAIModelsList(
 				reasoning: false,
 				input,
 				supportsTools: false,
-				cost: perTokenPricingCost(task.kind === "embedding" ? item.pricing : undefined),
+				cost: perTokenPricingCost(task.kind === "embedding" || task.kind === "judge" ? item.pricing : undefined),
 				// Embeddings, judges, speech and transcription cap their input by
 				// context; image jobs carry no token window. None produces output tokens.
 				contextWindow: task.kind === "image" ? null : reportedContextWindow,
@@ -1389,10 +1393,6 @@ export async function discoverOpenAIModelsList(
 			} as ModelSpec<Api>);
 			continue;
 		}
-		const api =
-			providerConfig.discovery.type === "litellm"
-				? resolveLiteLLMApi(item, id, providerConfig.api)
-				: providerConfig.api;
 		const contextWindow = reportedContextWindow ?? DISCOVERY_DEFAULT_CONTEXT_WINDOW;
 		// A row that advertises its own reasoning ladder (codex-lb `metadata`
 		// fields, or the top-level equivalents) is authoritative for its route:
@@ -1409,7 +1409,7 @@ export async function discoverOpenAIModelsList(
 			id,
 			name: advertisedName || reference?.name || id,
 			api,
-			kind: runnerApiKind(api),
+			kind,
 			provider: providerConfig.provider,
 			baseUrl,
 			reasoning: reference?.reasoning,

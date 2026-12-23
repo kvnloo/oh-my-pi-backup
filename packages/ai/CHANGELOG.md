@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- LiteLLM video jobs now return their status and provider error messages instead of failing to decode the response ([#22688](https://github.com/can1357/oh-my-pi/issues/22688)).
 - Resuming an `antigravity-cli` session at a clean turn-end checkpoint now reloads the existing conversation in place instead of forking to a new `cascade_id`, preserving prompt cache reuse across `omp --resume` ([#23932](https://github.com/can1357/oh-my-pi/issues/23932)).
 - Fixed handoffs and other capped requests failing with HTTP 400 on `pi-native` gateways whose models declare `omit-max-output-tokens` ([#23946](https://github.com/can1357/oh-my-pi/issues/23946)).
 
