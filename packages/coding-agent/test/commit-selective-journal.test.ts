@@ -69,6 +69,22 @@ describe("change journal", () => {
 		expect(await bytesUnder(dir)).toBeLessThan(versions[0].length);
 	});
 
+	it("keeps the chain coherent across journal instances", async () => {
+		const dir = await artifactsDir();
+		const main = new ChangeJournal(dir);
+		const worker = new ChangeJournal(dir);
+		record(main, null, "v1\n");
+		record(worker, "v1\n", "v2\n");
+		record(main, "v2\n", "v3\n");
+		await main.flush();
+		await worker.flush();
+		expect(await replay(main)).toEqual([
+			[null, "v1\n"],
+			["v1\n", "v2\n"],
+			["v2\n", "v3\n"],
+		]);
+	});
+
 	it("continues a path after a restart and drops history written against content it cannot see", async () => {
 		const dir = await artifactsDir();
 		const first = new ChangeJournal(dir);

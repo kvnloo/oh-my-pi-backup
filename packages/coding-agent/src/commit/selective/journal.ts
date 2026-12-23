@@ -128,6 +128,10 @@ interface Content {
 	text: string | null;
 }
 
+function isAlreadyExists(error: unknown): boolean {
+	return error instanceof Error && "code" in error && (error as NodeJS.ErrnoException).code === "EEXIST";
+}
+
 function contentSum(text: string | null): string {
 	return text === null ? "-" : Bun.hash(text).toString(36);
 }
@@ -167,6 +171,8 @@ function applyDelta(lines: readonly string[], delta: LineDelta): readonly string
 }
 
 const journals = new Map<string, ChangeJournal>();
+const JOURNAL_LOCK = `${CHANGE_JOURNAL_FILE}.lock`;
+const LOCK_RETRY_MS = 1;
 
 /** Journal for one artifacts directory, shared by every session writing to it. */
 export class ChangeJournal {
@@ -202,7 +208,10 @@ export class ChangeJournal {
 	recordChange(input: ChangeInput): void {
 		if (input.before === input.after) return;
 		const at = Date.now();
-		this.#enqueue(async () => {
+		this.#enqueue(async () => this.#withLock(async () => {
+			// A journal can be written by several Bun worker threads. Refresh from disk
+			// while holding the lock so a thread-local tip never describes an old chain.
+			await this.#syncTip(input.path);
 			const record: ChangeRecord = {
 				type: "change",
 				at,
@@ -230,7 +239,7 @@ export class ChangeJournal {
 			}
 			await this.#append(record);
 			if (stored) this.#setTip(input.path, input.after);
-		});
+		}));
 	}
 
 	/** Resolve once every queued record is on disk. */
@@ -289,6 +298,42 @@ export class ChangeJournal {
 		const gap = await this.#loadDelta(record.gap);
 		const lines = gap && applyDelta(tip.lines, gap);
 		return lines && { lines, text: fromLines(lines) };
+	}
+
+	async #withLock<T>(task: () => Promise<T>): Promise<T> {
+		const lock = path.join(this.dir, JOURNAL_LOCK);
+		await this.#ensureDir();
+		for (;;) {
+			try {
+				await fs.mkdir(lock);
+				break;
+			} catch (error) {
+				if (!isAlreadyExists(error)) throw error;
+				await new Promise(resolve => setTimeout(resolve, LOCK_RETRY_MS));
+			}
+		}
+		try {
+			return await task();
+		} finally {
+			await fs.rm(lock, { recursive: true, force: true });
+		}
+	}
+
+	async #syncTip(file: string): Promise<void> {
+		let text: string;
+		try {
+			text = await Bun.file(path.join(this.dir, CHANGE_JOURNAL_FILE)).text();
+		} catch (error) {
+			if (isEnoent(error)) return;
+			throw error;
+		}
+		const records = parseJsonlLenient<ChangeRecord | null>(text).filter(
+			(record): record is ChangeRecord => record?.type === "change" && record.path === file,
+		);
+		const writes = await this.snapshots(records);
+		const last = writes?.at(-1);
+		this.#tips.delete(file);
+		if (last) this.#setTip(file, last.after);
 	}
 
 	#enqueue(task: () => Promise<void>): void {
