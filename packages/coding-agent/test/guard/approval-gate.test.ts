@@ -107,8 +107,8 @@ describe("what a guard review covers", () => {
 
 	it.each([
 		{ approval: "read", reply: answer(), told: /^$/, runs: [["synthetic-value"]], asked: 1 },
-		// What its risk alone does not clear takes a full assessment, which is asked for again when unusable.
-		{ approval: "exec", reply: denial(), told: BLOCKED, runs: [], asked: 2 },
+		// What its risk alone does not clear takes a full assessment, which is repeated once if unusable and twice if it refuses.
+		{ approval: "exec", reply: denial(), told: BLOCKED, runs: [], asked: 4 },
 		{ approval: "exec", reply: "invalid", told: /the reviewer did not approve it/, runs: [], asked: 3 },
 	] as const)("reviews a $approval prelude named like a built-in", async ({ approval, reply, told, runs, asked }) => {
 		const { token, toolSecrets } = masking("synthetic-value");

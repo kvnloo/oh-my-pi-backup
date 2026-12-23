@@ -2,7 +2,7 @@
  * Asks a model whether one action may run. The policy it applies and the parser started from the guardian of
  * OpenAI Codex (https://github.com/openai/codex, Apache-2.0, Copyright 2025 OpenAI).
  */
-import { isRecord, prompt, sanitizeText, tryParseJson } from "@oh-my-pi/pi-utils";
+import { isRecord, prompt, sanitizeText, tryParseJson, untilAborted } from "@oh-my-pi/pi-utils";
 import noteTemplate from "../prompts/guard/note.md" with { type: "text" };
 import policyPrompt from "../prompts/guard/policy.md" with { type: "text" };
 import type { GuardAuthorization, GuardModelStatus, GuardRisk, GuardVerdict } from "./types";
@@ -114,11 +114,16 @@ export function guardFailure(note: GuardNote, model?: string): GuardJudgment {
  * Most actions are settled by their risk, and a model asked for nothing else answers in half the time. Only an
  * action that its risk does not clear gets the full assessment, which also weighs what the user approved.
  *
- * @throws whatever `model.complete` throws (no model, provider error, abort).
+ * A refusal is asked about twice more, and overturned only when both answers allow the action. A model rarely changes
+ * its mind about a harmful one, and often about one that it refused by chance.
+ *
+ * @throws whatever `model.complete` throws (no model, provider error, abort), unless it already refused.
  */
 export async function runGuardReview(model: GuardModel, context: string, signal: AbortSignal): Promise<GuardJudgment> {
 	const assess = async (riskOnly: boolean): Promise<GuardJudgment> => {
-		const reply = await model.complete({ system: prompt.render(policyPrompt, { riskOnly }), context }, signal);
+		const request = { system: prompt.render(policyPrompt, { riskOnly }), context };
+		// Raced against the signal too, so a model that ignores it cannot hold the call.
+		const reply = await untilAborted(signal, () => model.complete(request, signal));
 		const assessment = parseAssessment(reply.text, riskOnly);
 		if (!assessment) return guardFailure({ kind: "invalid" }, reply.model);
 		const { effect, risk_level, user_authorization, rationale } = assessment;
@@ -135,6 +140,9 @@ export async function runGuardReview(model: GuardModel, context: string, signal:
 	};
 	const triage = await assess(true);
 	if (triage.outcome === "allow") return triage;
-	const assessment = await assess(false);
-	return assessment.source === "failure" ? assess(false) : assessment;
+	let judgment = await assess(false);
+	if (judgment.source === "failure") judgment = await assess(false);
+	if (judgment.outcome !== "deny") return judgment;
+	const again = await Promise.all([assess(false), assess(false)]).catch(() => [judgment]);
+	return again.every(({ outcome }) => outcome === "allow") ? again[0] : judgment;
 }

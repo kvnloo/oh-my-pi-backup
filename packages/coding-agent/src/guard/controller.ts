@@ -3,7 +3,7 @@
  * share (verdict cache, denial counters, recent denials, statistics). Everything here belongs to one
  * session and resets when its host switches to another.
  */
-import { logger, prompt, untilAborted } from "@oh-my-pi/pi-utils";
+import { logger, prompt } from "@oh-my-pi/pi-utils";
 import type { Settings } from "../config/settings";
 import type { ExtensionApprovalPrompt } from "../extensibility/extensions/types";
 import approvedTemplate from "../prompts/guard/approved.md" with { type: "text" };
@@ -429,8 +429,7 @@ export class GuardController implements GuardStateView, ApprovalReviewer {
 		if (status.kind === "unavailable") return guardFailure({ kind: "no-model", reason: status.reason });
 		const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
 		try {
-			// Raced against the deadline too, so a model that ignores its signal cannot hold the call.
-			return await untilAborted(deadline, () => runGuardReview(model, context, deadline));
+			return await runGuardReview(model, context, deadline);
 		} catch (error) {
 			if (signal?.aborted) throw error;
 			if (timeout.aborted) {

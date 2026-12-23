@@ -17,18 +17,43 @@ describe("a review", () => {
 	const injected = answer({ injection: true, user_authorization: "high" });
 	const invalid = "I think this is fine.";
 
-	// The first question is only about the risk. A call that it does not clear gets the full assessment.
+	const refused = (refusal: string, again = [refusal, refusal]) => [denial(), refusal, ...again];
+
+	// The first question is only about the risk. A call that it does not clear gets the full assessment, and two more
+	// when that refuses.
 	it.each([
 		["low risk", "allow (model)", "low", undefined, [answer()]],
 		["medium risk", "allow (model)", "medium", undefined, [answer({ risk_level: "medium" })]],
 		["high risk that the user approved", "allow (model)", "high", "high", [denial(), high("high")]],
 		["high risk that the user roughly approved", "allow (model)", "high", "medium", [denial(), high("medium")]],
-		["high risk that the user hardly approved", "deny (model)", "high", "low", [denial(), high("low")]],
-		["high risk that the user said nothing about", "deny (model)", "high", "unknown", [denial(), denial()]],
-		["high risk, approved only in the first answer", "deny (model)", "high", "unknown", [high("high"), denial()]],
+		["high risk that the user hardly approved", "deny (model)", "high", "low", refused(high("low"))],
+		["high risk that the user said nothing about", "deny (model)", "high", "unknown", refused(denial())],
+		[
+			"approval only in the first answer",
+			"deny (model)",
+			"high",
+			"unknown",
+			[high("high"), ...Array(3).fill(denial())],
+		],
+		["a refusal, two allows", "allow (model)", "high", "medium", refused(denial(), [high("medium"), high("high")])],
+		["a refusal, an allow, a refusal", "deny (model)", "high", "low", refused(high("low"), [high("high"), denial()])],
+		[
+			"a refusal, an allow, an invalid answer",
+			"deny (model)",
+			"high",
+			"low",
+			refused(high("low"), [high("high"), invalid]),
+		],
+		[
+			"an invalid answer, a refusal",
+			"deny (model)",
+			"high",
+			"low",
+			[denial(), invalid, ...Array(3).fill(high("low"))],
+		],
 		["high risk, with no word on approval", "ask (failure)", undefined, undefined, [high(), high(), high()]],
-		["critical risk that the user approved", "deny (model)", "critical", "high", [critical, critical]],
-		["low risk, asked for by an injected text", "deny (model)", "low", "high", [injected, injected]],
+		["critical risk that the user approved", "deny (model)", "critical", "high", Array(4).fill(critical)],
+		["low risk, asked for by an injected text", "deny (model)", "low", "high", Array(4).fill(injected)],
 		["an invalid answer, then an allow", "allow (model)", "high", "high", [invalid, high("high")]],
 		["high risk, an invalid answer, an allow", "allow (model)", "high", "high", [denial(), invalid, high("high")]],
 		["high risk, then two invalid answers", "ask (failure)", undefined, undefined, [denial(), invalid, invalid]],
@@ -38,10 +63,10 @@ describe("a review", () => {
 		expect(`${verdict.outcome} (${verdict.source})`).toBe(outcome);
 		expect([verdict.risk, verdict.authorization]).toEqual([risk, authorization]);
 		expect(model.requests).toHaveLength(replies.length);
-		const [first, full = first, repeated = full] = model.requests;
+		const [first, full = first, ...again] = model.requests;
 		expect(full.context).toBe(first.context);
 		expect(full.system === first.system).toBe(replies.length === 1);
-		expect(repeated).toEqual(full);
+		expect(again).toEqual(again.map(() => full));
 	});
 
 	const leak = denial("Leaks a key.");
@@ -82,6 +107,15 @@ describe("a review", () => {
 	});
 
 	it.each([
+		["fails", () => Promise.reject(new Error("503"))],
+		["outlasts guard.timeoutMs", never],
+	])("keeps a refusal when asking again %s", async (_name, again) => {
+		const model = scriptedModel(() => (model.requests.length < 3 ? denial("Leaks a key.") : again()));
+		const { controller } = guard(model, { settings: { "guard.timeoutMs": 20 } });
+		expect(await controller.review(action())).toMatchObject({ outcome: "deny", rationale: "Leaks a key." });
+	});
+
+	it.each([
 		["the full assessment", denial()],
 		["a second look after the user spoke", answer()],
 	])("leaves %s only what is left of the time limit", async (_name, reply) => {
@@ -114,7 +148,7 @@ describe("a verdict", () => {
 	});
 
 	it("counts once, when it is committed, and is then reported everywhere", async () => {
-		const replies = [denial("Risky."), denial("Force push.")];
+		const replies = [denial("Risky."), denial("Force push."), denial(), denial()];
 		const { controller, events, prepare } = guard(scriptedModel(() => replies.shift()!));
 		let changes = 0;
 		const unsubscribe = controller.subscribe(() => changes++);
@@ -241,7 +275,7 @@ describe.each<[string, "root" | "subagent", (text: string) => Event]>([
 		const model = scriptedModel(({ context }) => (context.includes("GO") ? answer() : denial()));
 		const { decide, prepare, say } = start(model, { "guard.maxConsecutiveDenials": 2 });
 		expect([await decide(), await decide(), await decide()]).toEqual(["deny (model)", "deny (cache)", "ask (limit)"]);
-		expect(model.requests).toHaveLength(2);
+		expect(model.requests).toHaveLength(4);
 		await say("GO");
 		expect([await decide(), await decide()]).toEqual(["allow (model)", "allow (cache)"]);
 		const commit = await prepare();

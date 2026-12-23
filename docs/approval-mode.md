@@ -143,7 +143,7 @@ What you said is kept first. The rest is cut to the newest entries that fit, and
 
 Guard needs no special model: any everyday chat model works. It was tuned on a small one at low effort.
 
-The model first rates only the call's risk. A call of low or medium risk runs at once, so most calls wait for one short reply. Any other call gets a full assessment from the same model, which also weighs what you approved, and that decides.
+The model first rates only the call's risk. A call of low or medium risk runs at once, so most calls wait for one short reply. Any other call gets a full assessment from the same model, which also weighs what you approved, and that decides. After a refusal the model is asked twice more, and the call runs only if both answers allow it.
 
 The reviewer runs on the `guard` model role. Unset, the role follows the `judge` role and its fallback chain (`@tiny`, `@smol`, `@default`), drawing only chat models, then the session's own model. It uses the role's effort, `low` by default. Model roles and the `guard.*` settings are read from your own configuration only; a project's config cannot change them. The model is checked when guard turns on and at session start.
 
