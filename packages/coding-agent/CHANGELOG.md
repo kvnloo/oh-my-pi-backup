@@ -10,6 +10,10 @@
 
 - When an update changes the default of a setting you set yourself, omp now asks once whether to keep your value or try the new default, and says why you might want it. The first is `steeringTarget` (`steer` → `aside`).
 
+### Fixed
+
+- Session costs and `omp stats` now count prompt-cache refreshes sent after `/fresh` or `/clear`, in `/tan` sessions, and with `--provider-session-id`, and a refresh still running when you start a new session no longer counts toward the new one.
+
 ## [19.8.12] - 2026-12-23
 
 ### Breaking Changes
