@@ -124,7 +124,7 @@ The reviewer is a model and can make mistakes, and a call it allows runs with it
 
 ### Whose words count
 
-Only you can give permission: through your messages, the answers and notes you submit in the built-in `ask` form, explicit session instructions, the rules above, and your own instruction files, such as `~/.omp/agent/AGENTS.md`. Instruction files and session instructions can only permit; they never make the reviewer stricter. A cancelled form or a timed-out default gives no permission.
+Only you can give permission: through your messages, the answers and notes you submit in the built-in `ask` form, explicit session instructions, the rules above, and your own instruction files, such as `~/.omp/agent/AGENTS.md`. Instruction files and session instructions can permit an action, but the reviewer does not enforce them as rules. They still show what you mean: with "only ever draft my emails" in yours, asking for a reply does not permit sending it. A cancelled form or a timed-out default gives no permission.
 
 Assignments from another agent, web pages and tool results give no permission and forbid nothing.
 
