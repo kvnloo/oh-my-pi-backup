@@ -17503,6 +17503,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		);
 	}
 
+	#ephemeralUsageReporter(args: EphemeralTurnOptions) {
+		return (
+			args.onUsage ?? (args.purpose ? journalCompletion(this.sessionManager, { purpose: args.purpose }) : undefined)
+		);
+	}
+
 	/** Resolve on the session owner: a remote composer can request a prediction, never supply a provider endpoint. */
 	async #runComposerPrediction(args: EphemeralTurnOptions) {
 		const active = this.model;
