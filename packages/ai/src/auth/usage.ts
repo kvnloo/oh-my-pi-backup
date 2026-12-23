@@ -848,7 +848,7 @@ export class UsageService implements UsageApi {
 		return credential?.type === "oauth" ? credential : undefined;
 	}
 
-	/** Only rule out empty providers. The resolver can change overrides, so select the actual key afterwards. */
+	/** Rule out empty providers without resolving key references or selecting an account. */
 	#hasUsageCredentialCandidate(provider: Provider): boolean {
 		const { overrides, pool } = this.#deps;
 		if (overrides.runtimeKey(provider) || overrides.configKey(provider) !== undefined) return true;
@@ -880,8 +880,13 @@ export class UsageService implements UsageApi {
 			const provider = providerId as Provider;
 			const providerImpl = this.providerFor(provider);
 			if (!providerImpl) continue;
-			// Looking up an endpoint can project the whole model catalog.
-			if (options?.baseUrlResolver && !providerImpl.usesRequestKey && !this.#hasUsageCredentialCandidate(provider)) {
+			// A general resolver may install the first gateway key while discovering the endpoint.
+			if (
+				options?.skipUnconfiguredProviders &&
+				options.baseUrlResolver &&
+				!providerImpl.usesRequestKey &&
+				!this.#hasUsageCredentialCandidate(provider)
+			) {
 				continue;
 			}
 			const baseUrl = options?.baseUrlResolver?.(provider);
