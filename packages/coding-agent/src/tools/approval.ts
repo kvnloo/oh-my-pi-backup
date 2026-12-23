@@ -602,8 +602,8 @@ export function approvalRestrictions(
  *  4. A call touching a folder in `restrictions` turns any non-deny result into
  *     a per-call prompt sourced `restriction` (see {@link restrictedFolderReason}).
  *
- * In yolo mode, override-based tool prompts are ignored; user `tools.approval`
- * settings remain authoritative.
+ * In yolo mode, override-based tool prompts are ignored, and in guard mode its
+ * reviewer answers them; user `tools.approval` settings remain authoritative.
  */
 export function resolveApproval(
 	tool: ApprovalSubject,
@@ -702,11 +702,13 @@ function resolvePolicy(
 	}
 
 	if (decision.override) {
+		// Guard's reviewer judges a call that a built-in safety check matched. Only an explicit policy asks a person.
+		const reviewed = mode === "guard" && !decision.policy && combinedUserPolicy !== "prompt";
 		return {
 			policy: decision.policy === "allow" ? "allow" : "prompt",
 			tier: decision.tier,
-			override: true,
-			source: "tool",
+			override: !reviewed,
+			source: reviewed ? "mode" : "tool",
 			...(decision.reason ? { reason: decision.reason } : {}),
 		};
 	}

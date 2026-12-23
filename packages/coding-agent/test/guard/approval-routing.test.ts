@@ -88,6 +88,18 @@ describe("reads in guard mode", () => {
 		expect(route({ name, approval: "read" }, { path: "src/a.ts" })).toMatchObject(reviewed);
 	});
 
+	it.each([undefined, "allow"])(
+		"reviews a command that a built-in safety check matches, with bash set to %s",
+		async bash => {
+			const answer = route(
+				(await factories.bash(session))!,
+				{ command: "echo shutdown now" },
+				{ policies: { bash } },
+			);
+			expect(answer).toMatchObject({ ...reviewed, override: false, reason: "Critical pattern detected" });
+		},
+	);
+
 	it("reviews a relative glob delegated to a custom filesystem", () => {
 		const glob = new GlobTool(session, { operations: { exists: () => true, glob: () => [] } });
 		expect(route(glob, { path: "src" })).toMatchObject(reviewed);
@@ -171,6 +183,7 @@ describe("answers a guard review never replaces", () => {
 		approval: () => ({ tier: "exec" as const, policy, override: true, reason: "pattern rule" }),
 	});
 	const read = { name: "bash", approval: () => ({ tier: "read" as const, policy: "allow" as const }) };
+	const matched = { name: "bash", approval: () => ({ tier: "exec" as const, override: true }) };
 	const restricted = { policy: "prompt", source: "restriction" };
 
 	it.each<[string, Parameters<typeof route>[0], RouteOptions, object]>([
@@ -181,6 +194,12 @@ describe("answers a guard review never replaces", () => {
 		["a tool's own prompt", own("prompt"), {}, { policy: "prompt", source: "tool" }],
 		["a tool's own allow", own("allow"), {}, { policy: "allow", source: "tool" }],
 		["a user's prompt on a read", read, { policies: { bash: "prompt" } }, { policy: "prompt", source: "user" }],
+		[
+			"a user's prompt on a safety match",
+			matched,
+			{ policies: { bash: "prompt" } },
+			{ policy: "prompt", source: "tool" },
+		],
 		["a restricted working directory", exec, { restricted: ["/work"] }, restricted],
 		["a restricted target", writing(["secrets/key.pem"]), { restricted: ["/work/secrets"] }, restricted],
 	])("keeps %s", (_name, tool, options, answer) => {

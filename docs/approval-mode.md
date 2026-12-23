@@ -78,7 +78,7 @@ The reviewer does not enforce instructions. If you tell the agent in a message o
 | `exec` tier | reviewer |
 | an explicit tool or user policy, a restricted folder, a provider safety check | as in every other mode |
 
-The reviewer only replaces a prompt the mode raised. A tool or user `deny`, a user `tools.approval.<tool>: prompt`, a tool's own `prompt` or override (bash critical patterns, `bash.patterns` prompt rules), `tools.restrictedFolders`, provider safety checks and extension `tool_call` blocks are resolved first and never reach it; an explicit `allow` still runs without a review. It judges the arguments that will run, after any `tool_call` rewrite. An extension answering `tool_approval_requested` through `ctx.resolveToolApproval` answers before the reviewer does.
+The reviewer replaces every prompt that `yolo` would skip. That includes the built-in safety checks of `bash`, such as the one for `rm -rf /`: it judges those calls even when you allow `bash`. A tool or user `deny`, a user `tools.approval.<tool>: prompt`, a tool's own `prompt` (`bash.patterns` prompt rules), `tools.restrictedFolders`, provider safety checks and extension `tool_call` blocks are resolved first and never reach it; any other call with an explicit `allow` runs without a review. It judges the arguments that will run, after any `tool_call` rewrite. An extension answering `tool_approval_requested` through `ctx.resolveToolApproval` answers before the reviewer does.
 
 A review has three outcomes:
 
@@ -221,7 +221,7 @@ Resolution per tool call:
 1. Evaluate `tool.approval(args)`; omitted/malformed decisions default to tier `exec`.
 2. A tool-declared `policy: deny` always denies. A user `deny` is checked next and also always denies.
 3. In `yolo`, an explicit tool `allow`/`prompt` policy wins; otherwise the valid user policy wins, or the call is allowed. The `override` flag alone does not force a prompt in `yolo`.
-4. In non-yolo modes, an `override: true` decision allows only an accompanying tool `policy: allow`; every other non-denied case prompts.
+4. In non-yolo modes, an `override: true` decision allows only an accompanying tool `policy: allow`; every other non-denied case prompts. In `guard`, the reviewer answers that prompt unless a policy asks for one.
 5. Without an override, an explicit tool `allow`/`prompt` policy wins, then a valid user policy wins.
 6. With no explicit policy, the active mode auto-approves or prompts by tier. In `always-ask-cached`, a call whose `approvalCacheTargets` are all granted is allowed instead.
 
