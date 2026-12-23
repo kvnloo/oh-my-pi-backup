@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import type {
+	BankConfigResponse,
 	BankProfileResponse,
 	CreateBankOptions,
 	MemoryItemInput,
@@ -37,6 +38,10 @@ class GatedHindsightApi extends HindsightApi {
 
 	override async createBank(_bankId: string, _options?: CreateBankOptions): Promise<BankProfileResponse> {
 		return {};
+	}
+
+	override async getBankConfig(_bankId: string): Promise<BankConfigResponse> {
+		return { config: {} };
 	}
 
 	override async retain(_bankId: string, transcript: string, options?: RetainOptions): Promise<RetainResponse> {
