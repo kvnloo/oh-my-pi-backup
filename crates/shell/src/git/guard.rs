@@ -98,8 +98,9 @@ const OWN_CLONE_STASH: &str =
 	 <stash-commit>:refs/heads/<stash-branch>; git rev-parse refs/stash gives the newest), then in \
 	 the new worktree run git stash apply <stash-branch> (the pushed branch names the entry: git \
 	 reads an argument made of digits alone as a stash position, an object ID included, so give \
-	 the branch a name with a letter; add --index if requested). For git stash branch, instead add \
-	 a separate worktree at the entry's base (git worktree add -b <stash-base-branch> \
+	 the branch a name with a letter that is not ambiguous with another ref (for example, avoid \
+	 stash, which can mean refs/stash); add --index if requested). For git stash branch, instead \
+	 add a separate worktree at the entry's base (git worktree add -b <stash-base-branch> \
 	 <stash-worktree-path> <stash-branch>~1) and run git stash apply --index <stash-branch> there \
 	 to restore its index state. That applies the change only: the entry stays in this \
 	 repository's stash list. For git stash store, push its supplied stash commit into the clone \
@@ -151,7 +152,8 @@ const OWN_CLONE_UNBORN_STASH: &str =
 	 worktree add -b <stash-base-branch> <stash-worktree-path> <stash-branch>~1), then in that \
 	 worktree run git stash apply <stash-branch> (the pushed branch names the entry: git reads an \
 	 argument made of digits alone as a stash position, an object ID included, so give the branch \
-	 a name with a letter; add --index if requested or for git stash branch). That applies the \
+	 a name with a letter that is not ambiguous with another ref (for example, avoid stash, which \
+	 can mean refs/stash); add --index if requested or for git stash branch). That applies the \
 	 change only: the entry stays in this repository's stash list. For git stash store, push its \
 	 supplied stash commit into the clone as above, then run git stash store in a worktree of the \
 	 clone with the same arguments (git stash store [-m <message>] <stash-branch>; the message \
@@ -2565,6 +2567,7 @@ mod tests {
 				"{command}: {output}"
 			);
 			assert!(output.contains("give the branch a name with a letter"), "{command}: {output}");
+			assert!(output.contains("not ambiguous with another ref"), "{command}: {output}");
 			assert!(
 				output.contains(
 					"git stash store [-m <message>] <stash-branch>; the message names the entry in git \
@@ -2685,6 +2688,17 @@ mod tests {
 		assert_eq!(git(&remedy, &["stash", "list"]).trim(), "stash@{0}: transferred");
 		assert_eq!(git(&remedy, &["rev-parse", "refs/stash"]).trim(), stash);
 		assert_eq!(git(&worktree, &["rev-parse", "refs/stash"]).trim(), stash);
+		// A branch named stash collides with refs/stash, even though it has
+		// letters. The distinct pushed branch remains usable instead. Whether
+		// git reports the collision is a setting: core.warnAmbiguousRefs=false
+		// applies refs/stash without a word, so the probe names the setting
+		// instead of the developer's configuration.
+		git(&remedy, &["branch", "stash", "saved-stash"]);
+		let (applied, output) =
+			git_result(&remedy, &["-c", "core.warnAmbiguousRefs=true", "stash", "apply", "stash"]);
+		assert!(!applied, "ambiguous stash ref must not be used: {output}");
+		assert!(output.contains("ambiguous"), "{output}");
+		git(&remedy, &["branch", "-D", "stash"]);
 		// The stored entry keeps the subject of the branch that saved it: on a
 		// branch of another name the guard refuses to pop it, and the refusal
 		// names applying by commit id, which names no position.
@@ -2813,6 +2827,7 @@ mod tests {
 			"{output}"
 		);
 		assert!(output.contains("give the branch a name with a letter"), "{output}");
+		assert!(output.contains("not ambiguous with another ref"), "{output}");
 		assert!(
 			output.contains(
 				"git stash store [-m <message>] <stash-branch>; the message names the entry in git \
