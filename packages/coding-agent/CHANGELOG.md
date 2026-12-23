@@ -12,7 +12,7 @@
 
 ### Fixed
 
-- Session costs and `omp stats` now count prompt-cache refreshes sent after `/fresh` or `/clear`, in `/tan` sessions, and with `--provider-session-id`, and a refresh still running when you start a new session no longer counts toward the new one.
+- Session costs and `omp stats` now count prompt-cache refreshes sent after `/fresh` or `/clear`, in `/tan` sessions, and with `--provider-session-id`, and a refresh still running when you start a new session no longer counts toward the new one ([#24113](https://github.com/can1357/oh-my-pi/pull/24113) by [@jefgen](https://github.com/jefgen)).
 
 ## [19.8.12] - 2026-12-23
 
