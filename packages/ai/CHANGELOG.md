@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Local quota refreshes skip endpoint lookups for providers with no candidate credentials.
+
 ## [19.8.11] - 2026-12-23
 
 ### Fixed
