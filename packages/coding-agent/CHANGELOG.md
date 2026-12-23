@@ -30,6 +30,7 @@
 - In Tern, compaction no longer shows messages of a long chat twice for a moment when rows above them go away ([#23866](https://github.com/can1357/oh-my-pi/pull/23866) by [@Xytronix](https://github.com/Xytronix)).
 - The daemon now honors `OMP_DAEMON_IDLE_GRACE_MS` for how long it lingers after its last client disconnects, including `-1` for no idle exit (while `0` keeps the 3 s default), and a grace past the timer limit no longer shuts it down at once ([#23847](https://github.com/can1357/oh-my-pi/pull/23847) by [@eggpeat](https://github.com/eggpeat)).
 - Timed-out eval `wait()` calls now cache already-finished handles before raising `TimeoutError`, and `wait()` with `raise_errors=False` / `raiseErrors: false` places unresolvable handles in their result slot while still waiting on running siblings ([#23829](https://github.com/can1357/oh-my-pi/pull/23829) by [@eggpeat](https://github.com/eggpeat)).
+- Fixed Hindsight reading session transcripts as git commits in banks set up by its coding-agents plugin, which stored far more low-value memories per session ([#23980](https://github.com/can1357/oh-my-pi/pull/23980) by [@pedropaulovc](https://github.com/pedropaulovc)).
 - OpenAI-compatible model discovery now keeps the advertised `minimal` reasoning level instead of silently switching to `low` ([#23821](https://github.com/can1357/oh-my-pi/pull/23821) by [@vladon](https://github.com/vladon)).
 - `lsp` `code_actions` now waits for fresh diagnostics when cached diagnostics are missing or from an older document version, such as immediately after applying a quick fix ([#23790](https://github.com/can1357/oh-my-pi/pull/23790) by [@eggpeat](https://github.com/eggpeat)).
 - On Windows, cancelling or timing out a queued Python eval cell while another cell is running now cancels only the queued cell instead of interrupting the active cell or killing the shared Python kernel ([#23787](https://github.com/can1357/oh-my-pi/pull/23787) by [@eggpeat](https://github.com/eggpeat)).
@@ -48,9 +49,6 @@
 - `omp auth-broker` and `omp auth-gateway serve` support opt-in extension provider discovery via `auth.broker.extensions` / `auth.gateway.extensions` in `config.yml` (or explicit `-e` files), skip broken ones with a warning, and malformed `oauth.modifyModels` output no longer crashes discovery ([#23405](https://github.com/can1357/oh-my-pi/pull/23405) by [@Xytronix](https://github.com/Xytronix)).
 - Pausing a goal no longer triggers hidden todo reminders that restart the agent while it waits on you ([#22752](https://github.com/can1357/oh-my-pi/issues/22752)).
 - Fixed marketplace plugins pinned by `sha` installing different code when the plugin's repository has a branch named after that SHA (same flaw as CVE-2026-86063); installs now fail unless the exact pinned commit is checked out, and `sha` must be a full commit SHA. Reported by 2cb2 ([@anagnorisis2peripeteia](https://github.com/anagnorisis2peripeteia)).
-### Fixed
-
-- Fixed Hindsight reading session transcripts as git commits in banks set up by its coding-agents plugin, which stored far more low-value memories per session.
 
 ## [19.8.11] - 2026-12-23
 
