@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `omp play` supports interactive timeline seeking with Left/Right (5s), Shift+Left/Right (15s), Home, and End on the idle-capped playback clock ([#23142](https://github.com/can1357/oh-my-pi/pull/23142) by [@Yahiro025](https://github.com/Yahiro025)).
+
 ## [19.8.14] - 2026-12-24
 
 ### Added
