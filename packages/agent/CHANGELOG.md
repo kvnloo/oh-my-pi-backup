@@ -14,6 +14,7 @@
 ### Fixed
 
 - Shake and tool-output pruning presets now keep answered `ask` calls and their results ([#24075](https://github.com/can1357/oh-my-pi/issues/24075)).
+- Shake and Spotlight compaction keep large fenced or XML blocks in the newest user message unless `ShakeConfig.newestUserBlocks` is enabled, as it is in `RESCUE_SHAKE_CONFIG` ([#24135](https://github.com/can1357/oh-my-pi/pull/24135) by [@brainage04](https://github.com/brainage04)).
 
 ## [19.8.13] - 2026-12-24
 
