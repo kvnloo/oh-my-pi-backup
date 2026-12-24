@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Invalid tool-call JSON validation errors now include a truncation hint when the raw payload was cut off mid-JSON, including payloads longer than the 512-character diagnostic preview.
+
 ## [19.8.13] - 2026-12-24
 
 ### Added
