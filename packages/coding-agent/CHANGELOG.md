@@ -4,7 +4,7 @@
 
 ### Added
 
-- OpenAI-compatible `/v1/models` discovery (`openai-models-list`, `proxy`, `lm-studio`, and `litellm` fallback) now recognizes TensorFold's `input_types` field for image input when no primary modality list is present, and invalidates stale pre-change cache rows ([#23764](https://github.com/can1357/oh-my-pi/issues/23764), [#24035](https://github.com/can1357/oh-my-pi/pull/24035) by [@baisiqi6](https://github.com/baisiqi6)).
+- TensorFold models advertising image support via `input_types` are now listed as image-capable and receive images during sessions ([#23764](https://github.com/can1357/oh-my-pi/issues/23764), [#24035](https://github.com/can1357/oh-my-pi/pull/24035) by [@baisiqi6](https://github.com/baisiqi6)).
 - `omp auth-broker` and `omp auth-gateway` accept `-e` and `--no-extensions`, as `omp usage` does ([#23405](https://github.com/can1357/oh-my-pi/pull/23405) by [@Xytronix](https://github.com/Xytronix)).
 
 ### Changed
