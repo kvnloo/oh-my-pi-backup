@@ -396,7 +396,8 @@ describe("planProgressiveShake", () => {
 
 		const changed = new Set(plan.items.map(item => item.region.entry));
 		expect(changed.has(entries[2])).toBe(false);
-		// The older paste and the tool output still make room.
+		const ranked = collectAllShakeRegions(entries, tokenizer, config).map(region => region.entry);
+		expect(ranked).not.toContain(entries[2]);
 		expect(changed.has(entries[0])).toBe(true);
 		expect(changed.has(entries[3])).toBe(true);
 	});
