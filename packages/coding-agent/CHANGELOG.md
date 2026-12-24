@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `omp --restore` reopens a standalone Ask form interrupted by shutdown or a crash before asking the model to continue ([#24085](https://github.com/can1357/oh-my-pi/pull/24085) by [@brianzilla](https://github.com/brianzilla)).
+
 ## [19.8.14] - 2026-12-24
 
 ### Added
