@@ -38,6 +38,7 @@ import type {
 	CredentialBlocksDeleteResponse,
 	CredentialDisableIfMatchesRequest,
 	CredentialDisableResponse,
+	CredentialRefreshRequest,
 	CredentialRefreshResponse,
 	CredentialUploadRequest,
 	CredentialUploadResponse,
@@ -386,6 +387,11 @@ export const clientUsageSummaryResponseSchema: FluentType<ClientUsageSummaryResp
 });
 
 // ─── Refresh ─────────────────────────────────────────────────────────────────
+
+export const credentialRefreshRequestSchema: FluentType<CredentialRefreshRequest> = type({
+	"+": "reject",
+	"heldAccessDigest?": "string",
+});
 
 export const credentialRefreshResponseSchema: FluentType<CredentialRefreshResponse> = type({
 	entry: credentialSnapshotEntrySchema,
