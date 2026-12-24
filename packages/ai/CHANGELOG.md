@@ -11,6 +11,10 @@
 - Fixed Devin usage reporting for ACU-billed enterprise accounts showing no limits and missing the organization name ([#22677](https://github.com/can1357/oh-my-pi/pull/22677) by [@DusKing1](https://github.com/DusKing1)).
 - A briefly locked local `agent.db` no longer blocks a signed-in account for five minutes in every running omp session ([#23751](https://github.com/can1357/oh-my-pi/issues/23751)) ([#24068](https://github.com/can1357/oh-my-pi/pull/24068) by [@wolfiesch](https://github.com/wolfiesch))
 
+### Fixed
+
+- Invalid tool-call JSON validation errors now include a truncation hint when the raw payload was cut off mid-JSON, including payloads longer than the 512-character diagnostic preview.
+
 ## [19.8.13] - 2026-12-24
 
 ### Added
