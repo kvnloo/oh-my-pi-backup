@@ -6083,7 +6083,8 @@ export class SessionMaintenance {
 	 *
 	 * Tier 1 — `shake("elide")` reaches INSIDE that tail: heavy tool-result /
 	 * block content is offloaded to one `local://N.log` spill behind a recoverable
-	 * placeholder. Skipped when this pass already ran a shake (`skipElide`).
+	 * placeholder. It runs after a shake method too: that one spares the
+	 * newest user message's blocks and the protected tail.
 	 * Tier 2 — `dropImages()`: the manual `/shake images` remedy, automated.
 	 * Image blocks are stripped from the branch; unlike elided text they are NOT
 	 * artifact-recoverable, so this tier only runs once elide has failed the
@@ -6097,7 +6098,7 @@ export class SessionMaintenance {
 	 */
 	async #rescueCompactionDeadEnd(
 		signal: AbortSignal,
-		options: { skipElide: boolean; hasProgress: () => boolean; pendingTokens?: number },
+		options: { hasProgress: () => boolean; pendingTokens?: number },
 	): Promise<boolean> {
 		if (signal.aborted) return false;
 		// Tier 0 — a snapcompact pass whose just-written frame archive is itself
@@ -6115,31 +6116,29 @@ export class SessionMaintenance {
 		let elided = 0;
 		let elidedTokens = 0;
 		let elideSink = "placeholders";
-		if (!options.skipElide) {
-			try {
-				const result = await this.#host.shake("elide", { config: RESCUE_SHAKE_CONFIG, signal });
-				elided = countShakenItems(result);
-				elidedTokens = result.tokensFreed;
-				if (result.artifactId) elideSink = "an artifact";
-				if (elided > 0) {
-					// The elide pass rewrote history; re-anchor the in-flight snapshot
-					// so the caller's headroom/retry-fit re-test measures the shaken
-					// context.
-					this.#host.rebaseAfterCompaction();
-				}
-			} catch (error) {
-				logger.warn("Dead-end shake rescue failed", {
-					error: error instanceof Error ? error.message : String(error),
-				});
+		try {
+			const result = await this.#host.shake("elide", { config: RESCUE_SHAKE_CONFIG, signal });
+			elided = countShakenItems(result);
+			elidedTokens = result.tokensFreed;
+			if (result.artifactId) elideSink = "an artifact";
+			if (elided > 0) {
+				// The elide pass rewrote history; re-anchor the in-flight snapshot
+				// so the caller's headroom/retry-fit re-test measures the shaken
+				// context.
+				this.#host.rebaseAfterCompaction();
 			}
-			if (elided > 0 && options.hasProgress()) {
-				this.#host.emitNotice(
-					"info",
-					`Compaction dead-end recovery: ${this.#describeElideRescue(elided, elidedTokens, elideSink)} so maintenance could make progress.`,
-					"compaction",
-				);
-				return true;
-			}
+		} catch (error) {
+			logger.warn("Dead-end shake rescue failed", {
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+		if (elided > 0 && options.hasProgress()) {
+			this.#host.emitNotice(
+				"info",
+				`Compaction dead-end recovery: ${this.#describeElideRescue(elided, elidedTokens, elideSink)} so maintenance could make progress.`,
+				"compaction",
+			);
+			return true;
 		}
 		if (signal.aborted) return false;
 		let imagesDropped = 0;
@@ -6985,8 +6984,6 @@ export class SessionMaintenance {
 			detachPostCommit?: boolean;
 			/** Index to resume from after an earlier preferred method failed. */
 			methodIndex?: number;
-			/** A preceding shake already rewrote history before this fallback attempt. */
-			fallbackFromShake?: boolean;
 			/**
 			 * This call services an explicit model-requested rollover
 			 * (`new_context`): it bypasses the Auto-Compact toggle, and never
@@ -7175,7 +7172,6 @@ export class SessionMaintenance {
 		}
 
 		const effectiveSettings = resolveMethodSettings(compactionSettings, method);
-		const fallbackFromShake = options.fallbackFromShake === true;
 		const inlineShake = !armedSpec && (method === "shake" || method === "spotlight") ? method : undefined;
 		// A shake/spotlight that falls back has already trimmed history, so the rest of
 		// the chain measures against the trigger figure minus what it freed.
@@ -7188,7 +7184,6 @@ export class SessionMaintenance {
 						triggerContextTokens: Math.max(0, options.triggerContextTokens - tokensFreed),
 					}),
 				methodIndex: methodIndex + 1,
-				fallbackFromShake: fallbackFromShake || inlineShake !== undefined,
 				fallbackFromMethod: options.fallbackFromMethod ?? armedSpec?.method ?? method,
 			});
 
@@ -7209,6 +7204,7 @@ export class SessionMaintenance {
 				options.followupQuery,
 				options.idleTrigger,
 				options.fallbackFromMethod,
+				!laterMethodUsable(methodIndex),
 			);
 			if (!("tokensFreed" in outcome)) return outcome;
 			return await tryNextMethod(outcome.tokensFreed);
@@ -7363,7 +7359,6 @@ export class SessionMaintenance {
 					shouldAutoContinue,
 					terminalTextAnswer,
 					suppressContinuation,
-					fallbackFromShake,
 					idleTrigger: options.idleTrigger,
 					fallbackFromMethod: options.fallbackFromMethod,
 					detachPostCommit: options.detachPostCommit === true,
@@ -7424,9 +7419,8 @@ export class SessionMaintenance {
 				// and fall through to the normal compaction body when it does (writing
 				// a compaction entry anchors the stale billed usage so the
 				// auto-continue re-check cannot re-trip and loop the warning — issue
-				// #4786). `skipElide` when we already fell through from a shake
-				// method (it tried and found nothing); skip entirely on the idle timer
-				// (it re-checks usage on its own cadence).
+				// #4786). Skip entirely on the idle timer (it re-checks usage on its
+				// own cadence).
 				let rescueRewroteHistory = false;
 				// A snapcompact CompactionEntry is invisible to both rescue tiers
 				// below (they only inspect message entries) and to prepareCompaction
@@ -7456,7 +7450,6 @@ export class SessionMaintenance {
 					}
 					if (!frameRescueCreatedHeadroom) {
 						await this.#rescueCompactionDeadEnd(autoCompactionSignal, {
-							skipElide: fallbackFromShake,
 							pendingTokens,
 							hasProgress: () => {
 								// Only reached when a tier actually freed something, so the
@@ -8181,7 +8174,6 @@ export class SessionMaintenance {
 				shouldAutoContinue,
 				terminalTextAnswer,
 				suppressContinuation,
-				fallbackFromShake,
 				idleTrigger: options.idleTrigger,
 				fallbackFromMethod: options.fallbackFromMethod,
 				detachPostCommit: options.detachPostCommit === true,
@@ -8274,7 +8266,6 @@ export class SessionMaintenance {
 		shouldAutoContinue: boolean;
 		terminalTextAnswer: boolean;
 		suppressContinuation: boolean;
-		fallbackFromShake: boolean;
 		idleTrigger?: IdleCompactionTrigger;
 		fallbackFromMethod?: CompactionMethod;
 		detachPostCommit: boolean;
@@ -8367,7 +8358,6 @@ export class SessionMaintenance {
 			if (!retryFits) {
 				rescueRan = true;
 				retryFits = await this.#rescueCompactionDeadEnd(autoCompactionSignal, {
-					skipElide: args.fallbackFromShake,
 					hasProgress: () => this.#compactionCreatedRetryFit(),
 				});
 			}
@@ -8387,7 +8377,6 @@ export class SessionMaintenance {
 			if (!hasHeadroom) {
 				rescueRan = true;
 				hasHeadroom = await this.#rescueCompactionDeadEnd(autoCompactionSignal, {
-					skipElide: args.fallbackFromShake,
 					pendingTokens,
 					hasProgress: () => this.#compactionCreatedHeadroom(pendingTokens),
 				});
@@ -8579,7 +8568,6 @@ export class SessionMaintenance {
 				shouldAutoContinue: autoContinue,
 				terminalTextAnswer,
 				suppressContinuation,
-				fallbackFromShake: false,
 				idleTrigger,
 				fallbackFromMethod,
 				detachPostCommit,
@@ -8628,6 +8616,7 @@ export class SessionMaintenance {
 		followupQuery?: string,
 		idleTrigger?: IdleCompactionTrigger,
 		fallbackFromMethod?: CompactionMethod,
+		lastMethod = false,
 	): Promise<CompactionCheckResult | { tokensFreed: number }> {
 		this.#autoCompactionAbortController?.abort();
 		const controller = new AbortController();
@@ -8647,7 +8636,7 @@ export class SessionMaintenance {
 				typeof triggerContextTokens === "number" && Number.isFinite(triggerContextTokens)
 					? Math.max(0, Math.round(triggerContextTokens))
 					: Math.max(0, Math.round(this.#projectCurrentBranchContextTokens()));
-			const result = await this.#host.shake("elide", {
+			let result = await this.#host.shake("elide", {
 				config: shakeConfig,
 				signal,
 				...(reason === "idle" && {
@@ -8662,7 +8651,7 @@ export class SessionMaintenance {
 				requireSpotlight: action === "spotlight",
 				query: action === "spotlight" ? followupQuery : undefined,
 			});
-			const reclaimed = countShakenItems(result) > 0;
+			let reclaimed = countShakenItems(result) > 0;
 			if (signal.aborted) {
 				await emitAuto(
 					{
@@ -8698,24 +8687,33 @@ export class SessionMaintenance {
 			// even though the post-prune history is already inside the recovery band.
 			const contextWindow = this.#model?.contextWindow ?? 0;
 			const compactionSettings = this.#compactionSettings;
-			let stillOverThreshold = false;
-			if (contextWindow > 0) {
+			const isOverThreshold = (): boolean => {
+				if (contextWindow <= 0) return false;
 				if (typeof triggerContextTokens === "number" && Number.isFinite(triggerContextTokens)) {
 					const correctedTokens = Math.max(0, triggerContextTokens - result.tokensFreed);
 					const thresholdTokens = resolveThresholdTokens(contextWindow, compactionSettings);
 					const recoveryBand = Math.floor(thresholdTokens * COMPACTION_RECOVERY_BAND);
-					stillOverThreshold = correctedTokens > recoveryBand;
-				} else {
-					const postShakeTokens = this.#host.getContextUsage({ contextWindow })?.tokens ?? 0;
-					stillOverThreshold = shouldCompact(postShakeTokens, contextWindow, compactionSettings);
+					return correctedTokens > recoveryBand;
 				}
-			}
+				const postShakeTokens = this.#host.getContextUsage({ contextWindow })?.tokens ?? 0;
+				return shouldCompact(postShakeTokens, contextWindow, compactionSettings);
+			};
+			const needsMore = () => (reason === "overflow" && !reclaimed) || stillOverThreshold;
+			let stillOverThreshold = isOverThreshold();
 			const spotlightFailed = action === "spotlight" && result.usedSpotlight === false;
 			const spotlightUnavailable = spotlightFailed && !this.#isSpotlightAvailable();
+			if (lastMethod && reason !== "idle" && !spotlightFailed && needsMore()) {
+				// Nothing else is left to try, so the newest user message gives up its large blocks. After another
+				// method the dead-end rescue does the same.
+				const more = await this.#host.shake("elide", { config: RESCUE_SHAKE_CONFIG, signal });
+				if (countShakenItems(more) > 0) {
+					reclaimed = true;
+					result = { ...result, tokensFreed: result.tokensFreed + more.tokensFreed };
+					stillOverThreshold = isOverThreshold();
+				}
+			}
 			const shouldFallBack =
-				spotlightFailed ||
-				(reason === "idle" && !reclaimed) ||
-				(reason !== "idle" && ((reason === "overflow" && !reclaimed) || stillOverThreshold));
+				spotlightFailed || (reason === "idle" && !reclaimed) || (reason !== "idle" && needsMore());
 			if (shouldFallBack) {
 				const label = action === "spotlight" ? "Auto-spotlight" : "Auto-shake";
 				// Auth/privilege skips (missing Stencil login, 403 waitlisted/forbidden, offline policy)
