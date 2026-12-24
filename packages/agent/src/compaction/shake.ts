@@ -93,8 +93,8 @@ export interface ShakeConfig {
 	 */
 	compactStage?: boolean;
 	/**
-	 * Whether large fenced/XML blocks in the newest user message are eligible. Off by default: only a pass that
-	 * cannot fit the context without them sets it.
+	 * Whether large fenced/XML blocks in the newest user message are eligible. Off by default: only a rescue, after
+	 * the usual compaction did not free enough room, sets it.
 	 */
 	newestUserBlocks?: boolean;
 	/**
