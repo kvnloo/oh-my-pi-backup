@@ -24,11 +24,38 @@ function firstUsage(session: SessionManager): AssistantMessage["usage"] | undefi
 	return message?.role === "assistant" ? message.usage : undefined;
 }
 
+const loaders: [string, (file: string, dir: string) => Promise<SessionManager>][] = [
+	["open", (file, dir) => SessionManager.open(file, dir)],
+	["forkFrom", (file, dir) => SessionManager.forkFrom(file, dir, path.join(dir, "forks"))],
+];
+
+describe("assistant messages persisted without a model", () => {
+	// Context usage and the request builder both parse the model id of past turns.
+	it.each(loaders)("%s loads them under the importers' unknown model id", async (_name, load) => {
+		using tempDir = TempDir.createSync("pi-missing-model-");
+		const file = await writeAssistantSession(tempDir.path(), {
+			content: [{ type: "text", text: "hi" }],
+			api: "anthropic-messages",
+			provider: "anthropic",
+			usage: {
+				input: 1,
+				output: 2,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 3,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "stop",
+		});
+		const session = await load(file, tempDir.path());
+		expect(session.buildSessionContext().messages).toMatchObject([
+			{ role: "assistant", provider: "anthropic", model: "unknown", usage: { totalTokens: 3 } },
+		]);
+	});
+});
+
 describe("assistant messages persisted without usage", () => {
-	it.each([
-		["open", (file: string, dir: string) => SessionManager.open(file, dir)],
-		["forkFrom", (file: string, dir: string) => SessionManager.forkFrom(file, dir, path.join(dir, "forks"))],
-	])("%s loads them as zero usage instead of crashing the transcript", async (_name, load) => {
+	it.each(loaders)("%s loads them as zero usage instead of crashing the transcript", async (_name, load) => {
 		using tempDir = TempDir.createSync("pi-missing-usage-");
 		const file = await writeAssistantSession(tempDir.path(), { content: [{ type: "text", text: "hi" }] });
 		const session = await load(file, tempDir.path());
