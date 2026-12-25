@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Advisor nits and concerns raised mid-run now reach the agent at its next step instead of after its final answer (`advisor.wipDelivery: defer` restores the old behaviour) ([#14279](https://github.com/can1357/oh-my-pi/pull/14279) by [@LaansDole](https://github.com/LaansDole))
 - Fixed image omission notices changing on a later request, which rewrote the cached prompt ([#23687](https://github.com/can1357/oh-my-pi/pull/23687) by [@koeria](https://github.com/koeria))
 - Fixed images dropped to fit a provider's limit coming back after a resume, fork, session switch or rewind, which rewrote the cached prompt ([#24267](https://github.com/can1357/oh-my-pi/pull/24267) by [@Xytronix](https://github.com/Xytronix))
 - Fixed `/btw`, advisors and auto-learn changing which images the main conversation sends ([#24267](https://github.com/can1357/oh-my-pi/pull/24267) by [@Xytronix](https://github.com/Xytronix))
@@ -14,6 +15,8 @@
 - In `bash` on Linux, `cmd | diff - <(program)` and `cmd | while read f; do program "$f" & done` no longer skip or reorder input that a running program inherited but never read ([#23555](https://github.com/can1357/oh-my-pi/issues/23555), [#24225](https://github.com/can1357/oh-my-pi/pull/24225) by [@ArcueidMP](https://github.com/ArcueidMP)).
 ### Added
 
+- Added experimental `advisor.judgeGate` (`off` / `auto` / `on`): the `judge` model role screens each in-progress advisor update, and low-risk updates wait for the next review instead of costing a full advisor turn. `auto` gates only when the judge role is a native judgment model such as TypeSafe Jev, whose calibrated probabilities the risk threshold assumes; `on` gates with any judge ([#14279](https://github.com/can1357/oh-my-pi/pull/14279) by [@LaansDole](https://github.com/LaansDole))
+- Added `advisor.judgeGateMaxHolds` (default 3) and `advisor.judgeGateMaxHoldMs` (default 120000, `0` disables) so the judge gate force-reviews held in-progress updates mid-session instead of leaving advice until the final review ([#14279](https://github.com/can1357/oh-my-pi/pull/14279) by [@LaansDole](https://github.com/LaansDole))
 - `read`, pasted videos and `@`-mentioned videos send the video itself to models that take video input, and `read` sends audio to Gemini; `path:start-end` (`clip.mp4:1:30-2:30`) reads part of a recording ([#22568](https://github.com/can1357/oh-my-pi/pull/22568) by [@qt715](https://github.com/qt715))
 - `read` takes links to audio and video files, clips included, for models that take them ([#22571](https://github.com/can1357/oh-my-pi/pull/22571) by [@qt715](https://github.com/qt715))
 - Pasted and `@`-mentioned MKV, AVI, WMV and M4V videos are converted to MP4 for models that take video ([#22570](https://github.com/can1357/oh-my-pi/pull/22570) by [@qt715](https://github.com/qt715))
@@ -1078,14 +1081,6 @@
 - `omp size-bench` gives models that reason despite disabled reasoning enough room to answer and marks truncated non-answers as unscored.
 - Anthropic remote compaction preserves retained tool results in summaries when an extension adds messages through a `context` hook ([#22308](https://github.com/can1357/oh-my-pi/issues/22308)).
 - `edit.autoRepair` no longer overwrites concurrent saves. Auto-repair and magic edits also omit prompt and reply contents from `model_usage.completion` entries ([#22270](https://github.com/can1357/oh-my-pi/pull/22270) by [@asuffield](https://github.com/asuffield)).
-### Added
-
-- Added experimental `advisor.judgeGate` (`off` / `auto` / `on`): the `judge` model role screens each in-progress advisor update, and low-risk updates wait for the next review instead of costing a full advisor turn. `auto` gates only when the judge role is a native judgment model such as TypeSafe Jev, whose calibrated probabilities the risk threshold assumes; `on` gates with any judge ([#14279](https://github.com/can1357/oh-my-pi/pull/14279) by [@LaansDole](https://github.com/LaansDole))
-- Added `advisor.judgeGateMaxHolds` (default 3) and `advisor.judgeGateMaxHoldMs` (default 120000, `0` disables) so the judge gate force-reviews held in-progress updates mid-session instead of leaving advice until the final review ([#14279](https://github.com/can1357/oh-my-pi/pull/14279) by [@LaansDole](https://github.com/LaansDole))
-
-### Fixed
-
-- Advisor nits and concerns raised mid-run now reach the agent at its next step instead of after its final answer (`advisor.wipDelivery: defer` restores the old behaviour) ([#14279](https://github.com/can1357/oh-my-pi/pull/14279) by [@LaansDole](https://github.com/LaansDole))
 
 ## [19.4.9] - 2026-12-08
 
