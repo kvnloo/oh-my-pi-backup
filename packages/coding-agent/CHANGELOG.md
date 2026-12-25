@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Recordings attached to a prompt are no longer lost when you restore it from the queue, rewind to it, or get it back after a failed send, and messages queued during compaction keep theirs ([#24330](https://github.com/can1357/oh-my-pi/pull/24330) by [@qt715](https://github.com/qt715))
 - Fixed image omission notices changing on a later request, which rewrote the cached prompt ([#23687](https://github.com/can1357/oh-my-pi/pull/23687) by [@koeria](https://github.com/koeria))
 - Fixed images dropped to fit a provider's limit coming back after a resume, fork, session switch or rewind, which rewrote the cached prompt ([#24267](https://github.com/can1357/oh-my-pi/pull/24267) by [@Xytronix](https://github.com/Xytronix))
 - Fixed `/btw`, advisors and auto-learn changing which images the main conversation sends ([#24267](https://github.com/can1357/oh-my-pi/pull/24267) by [@Xytronix](https://github.com/Xytronix))
