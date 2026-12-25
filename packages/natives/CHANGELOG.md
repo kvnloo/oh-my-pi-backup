@@ -5,6 +5,7 @@
 ### Added
 
 - Read selected Finder files with `readMacFileUrlsFromClipboard()` and keep original Linux clipboard image encodings with `readImageFromClipboard({ preserveEncoding: true })`.
+- Added `Shell.runStreams()` to read stdout and stderr as separate byte streams while retaining shell session state ([#24340](https://github.com/can1357/oh-my-pi/pull/24340) by [@lanzhi-lee](https://github.com/lanzhi-lee)).
 
 ### Changed
 
