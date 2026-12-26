@@ -44,6 +44,7 @@
 - In the bash tool, `bash script.sh`, `sh script.sh` and `zsh -o pathscript script.sh` now find a script that is only on `PATH` ([#24514](https://github.com/can1357/oh-my-pi/issues/24514)).
 - The browser profile omp keeps for each project no longer grows toward a gigabyte: its two page caches stop at 100 MB each, an existing one shrinks as you next browse with it, and logins stay
 - The browser profiles omp keeps for each project and each `app` browser no longer grow toward a gigabyte: their two page caches stop at 100 MB each, and logins stay
+- The browser profiles omp keeps for each project and each `app` browser no longer grow toward a gigabyte: their two page caches stop at 100 MB each, and logins stay ([#24581](https://github.com/can1357/oh-my-pi/pull/24581) by [@will-bogusz](https://github.com/will-bogusz))
 ### Added
 
 - omp warns once a day during the last 3 days before a Claude login expires, and names the `/login` command that renews it
