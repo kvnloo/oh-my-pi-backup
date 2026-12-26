@@ -42,6 +42,7 @@
 - A `magic` edit that touches several files at once no longer fails on the Antigravity CLI provider, and its session ends when the edit does ([#24285](https://github.com/can1357/oh-my-pi/pull/24285) by [@eggpeat](https://github.com/eggpeat))
 - On Windows, `omp bash script.sh` and `omp sh script.sh` now find a script that is in a `PATH` directory instead of failing with `No such file or directory` ([#24331](https://github.com/can1357/oh-my-pi/issues/24331)).
 - In the bash tool, `bash script.sh`, `sh script.sh` and `zsh -o pathscript script.sh` now find a script that is only on `PATH` ([#24514](https://github.com/can1357/oh-my-pi/issues/24514)).
+- The browser profile omp keeps for each project no longer grows toward a gigabyte: its two page caches stop at 100 MB each, an existing one shrinks as you next browse with it, and logins stay
 ### Added
 
 - omp warns once a day during the last 3 days before a Claude login expires, and names the `/login` command that renews it
