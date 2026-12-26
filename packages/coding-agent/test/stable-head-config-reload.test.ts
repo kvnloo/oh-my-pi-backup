@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it, setSystemTime, vi } from "bun:test";
 import * as path from "node:path";
 import { type } from "@oh-my-pi/omptype";
-import type { Model } from "@oh-my-pi/pi-ai";
+import { type Model, streamSimple } from "@oh-my-pi/pi-ai";
 import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
+import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
+import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { CustomTool } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/types";
+import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
+import { applyMcpToggleRuntime } from "@oh-my-pi/pi-coding-agent/modes/components/extensions/mcp-runtime";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { cfgFindEnabled } from "@oh-my-pi/pi-coding-agent/tools/settings";
@@ -56,7 +60,7 @@ describe("config file edits under a running session", () => {
 		setSystemTime();
 	});
 
-	async function start(model: Model = CLAUDE) {
+	async function start(model: Model = CLAUDE, fetch?: FetchImpl) {
 		const kit = new LeanSessionKit("pi-stable-head-", { keys: ["anthropic", "openai-codex", "openai"] });
 		kits.push(kit);
 		const configPath = path.join(kit.dir.path(), "config.yml");
@@ -69,6 +73,11 @@ describe("config file edits under a running session", () => {
 		const sent: SentHead[] = [];
 		const capture = (target: AgentSession) =>
 			vi.spyOn(target.agent, "streamFn").mockImplementation((requestModel, context, options) => {
+				if (fetch) {
+					const stream = streamSimple({ ...requestModel, preferWebsockets: false }, context, { ...options, fetch, apiKey: "test-key" });
+					void stream.result().then(result => process.stderr.write(`${result.stopReason} ${result.errorMessage} ${JSON.stringify(result.content)}\n`));
+					return stream;
+				}
 				sent.push({
 					systemPrompt: [...(context.systemPrompt ?? [])],
 					tools: JSON.stringify(context.tools),
@@ -117,6 +126,116 @@ describe("config file edits under a running session", () => {
 		expect(head?.toolNames).toContain("find");
 		expect(head?.systemPrompt).not.toEqual(first.systemPrompt);
 	}
+
+	const wireBody = type({
+		"system?": "unknown",
+		"instructions?": "string",
+		"prompt_cache_key?": "string",
+		tools: type({ name: "string", "defer_loading?": "boolean" }).array(),
+		"messages?": type({ role: "string", content: "unknown" }).array(),
+		"input?": type({ "role?": "string", "type?": "string" }).array(),
+	});
+
+	async function startWire(model: Model) {
+		const bodies: (typeof wireBody.infer)[] = [];
+		const { session } = await start(model, async (_url, init) => {
+			try {
+				bodies.push(wireBody.assert(JSON.parse(requestBodyText(init)!)));
+			} catch (error) {
+				process.stderr.write(`${String(error).slice(0,200)}\n`);
+				throw error;
+			}
+			const id = `msg_${bodies.length}`;
+			const usage = { input_tokens: 10, output_tokens: 1, cache_creation_input_tokens: 100_000 };
+			const item = { type: "message", id, role: "assistant", content: [{ type: "output_text", text: "ok" }] };
+			const events =
+				model === CLAUDE
+					? [
+							{ type: "message_start", message: { id, role: "assistant", model: model.id, content: [], usage } },
+							{ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+							{ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
+							{ type: "content_block_stop", index: 0 },
+							{ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+							{ type: "message_stop" },
+						]
+					: [
+							{ type: "response.output_item.done", output_index: 0, item },
+							{ type: "response.done", response: { id, status: "completed", output: [item], usage } },
+						];
+			return new Response(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), {
+				headers: { "content-type": "text/event-stream" },
+			});
+		});
+		await session.setActiveToolsByName(["read"]);
+		await session.newSession();
+		const turn = async (text: string) => {
+			const index = bodies.length;
+			await session.prompt(text);
+			expect(bodies).toHaveLength(index + 1);
+			return bodies[index]!;
+		};
+		return { session, turn };
+	}
+
+	function controls(body: typeof wireBody.infer) {
+		return body.messages!.flatMap(message =>
+			message.role === "system" && Array.isArray(message.content)
+				? message.content.filter(block => block.type === "tool_addition" || block.type === "tool_removal")
+				: [],
+		);
+	}
+
+	it.each([
+		["Claude", CLAUDE],
+		["Codex", CODEX],
+	] as const)("keeps the wire prefix until the user activates a background MCP tool (%s)", async (_, model) => {
+		const { session, turn } = await startWire(model);
+		const docs = mcpTool("docs");
+		const warm = await turn("warm");
+		await session.refreshMCPTools([docs]);
+		const held = await turn("background");
+		expect(JSON.stringify(held.tools)).toBe(JSON.stringify(warm.tools));
+		expect(warm.tools.map(tool => tool.name)).not.toContain(docs.name);
+		await session.refreshMCPTools([docs], { userServers: ["docs"] });
+		const selected = await turn("selected");
+		if (model === CLAUDE) {
+			expect(JSON.stringify(held.system)).toBe(JSON.stringify(warm.system));
+			expect(controls(held)).toEqual([]);
+			expect(selected.tools).toContainEqual(expect.objectContaining({ name: docs.name, defer_loading: true }));
+			expect(controls(selected)).toEqual([{ type: "tool_addition", tool: { type: "tool_reference", name: docs.name } }]);
+		} else {
+			expect(held.prompt_cache_key).toBe(warm.prompt_cache_key);
+			expect(held.instructions).toBe(warm.instructions);
+			expect(JSON.stringify(held.input!.slice(0, warm.input!.length))).toBe(JSON.stringify(warm.input));
+			expect(held.input!.some(item => item.type === "additional_tools")).toBe(false);
+			expect(selected.tools.map(tool => tool.name)).toContain(docs.name);
+		}
+	});
+
+	it("sends Claude wire controls for MCP withdrawal and return while another addition is held", async () => {
+		const { session, turn } = await startWire(CLAUDE);
+		const docs = mcpTool("docs");
+		const other = mcpTool("other");
+		await session.refreshMCPTools([docs]);
+		const warm = await turn("warm");
+		expect(warm.tools.map(tool => tool.name)).toContain(docs.name);
+		await session.refreshMCPTools([docs, other]);
+		const held = await turn("background");
+		await session.refreshMCPTools([other]);
+		const withdrawn = await turn("withdrawn");
+		await session.refreshMCPTools([docs, other]);
+		const returned = await turn("returned");
+
+		for (const body of [held, withdrawn, returned]) {
+			expect(JSON.stringify(body.system)).toBe(JSON.stringify(warm.system));
+			expect(JSON.stringify(body.tools)).toBe(JSON.stringify(warm.tools));
+		}
+		const tool = { type: "tool_reference", name: docs.name };
+		const removal = { type: "tool_removal", tool };
+		expect(controls(held)).toEqual([]);
+		expect(controls(withdrawn)).toEqual([removal]);
+		expect(controls(returned)).toEqual([removal, { type: "tool_addition", tool }]);
+	});
 
 	it.each([
 		["Claude", CLAUDE],
@@ -300,6 +419,34 @@ describe("config file edits under a running session", () => {
 		expect(sent.at(-1)!.toolNames).toContain("find");
 	});
 
+	it("keeps the warm head when a canceled enable is followed by a background connection of the same name", async () => {
+		const { session, sent } = await start(CODEX);
+		await session.setActiveToolsByName(["read"]);
+		await session.newSession();
+		await session.prompt("fresh");
+		const cwd = kits[0]!.dir.path();
+		const manager = new MCPManager(cwd);
+		const toggle = { name: "slow", cwd, manager, session };
+		const fixture = (file: string) => ({ command: process.execPath, args: [path.join(import.meta.dir, "fixtures", file)] });
+		manager.setOnToolsChanged(tools => session.refreshMCPTools(tools));
+		try {
+			await applyMcpToggleRuntime({
+				...toggle,
+				enabled: true,
+				loadConfigs: async () => ({ configs: { slow: fixture("hang-during-init-mcp.ts") }, sources: {}, exaApiKeys: [] }),
+			});
+			expect(manager.getConnectionStatus("slow")).toBe("connecting");
+			await applyMcpToggleRuntime({ ...toggle, enabled: false });
+			await manager.connectServers({ slow: fixture("readiness-mcp.ts") }, {}, undefined, 0);
+			await settle(session);
+			expect(session.getActiveToolNames()).toContain("mcp__slow_srv_marker");
+			await session.prompt("after background connection");
+			expect(sent.at(-1)).toEqual(sent.at(-2)!);
+		} finally {
+			await manager.disconnectAll();
+		}
+	});
+
 	it("forgets a pending server when the transcript changes", async () => {
 		const { session, sent } = await start(CODEX);
 		await session.setActiveToolsByName(["read"]);
@@ -371,6 +518,20 @@ describe("config file edits under a running session", () => {
 			expect(sent.at(-1)!.toolNames).toContain("find");
 		},
 	);
+	it("resumes with security guidance when security changed after capture but before dispatch", async () => {
+		const { session, sent, edit, resume } = await start(CODEX);
+		const secured = { ...BEFORE, security: { enabled: true } };
+		await session.newSession();
+		session.agent.addBeforeModelCall(async () => {
+			await edit(secured);
+		});
+		await session.prompt("gated");
+		expect(sent.at(-1)!.systemPrompt.join("\n")).not.toContain("security://");
+		const resumed = await resume(secured);
+		await resumed.prompt("after restart");
+		expect(sent.at(-1)!.systemPrompt.join("\n")).toContain("security://");
+	});
+
 	it("applies an edited security setting at once", async () => {
 		const { session, sent, edit } = await start();
 		await edit({ ...BEFORE, security: { enabled: true } });

@@ -243,6 +243,19 @@ describe("tool roster changes against a warm prompt cache", () => {
 		},
 	);
 
+	it("keeps a user selection on a warm model after a failed withdrawal on another model", async () => {
+		const { session, rebuild, wireTools } = await firstTurn();
+		session.agent.setModel(SECOND_MODEL);
+		await session.prompt("second model");
+		await session.setActiveToolsByName(BOTH, { userSelected: ["bash"] });
+		rebuild.mockRejectedValueOnce(new Error("render failed"));
+		await expect(session.setActiveToolsByName(READ)).rejects.toThrow("render failed");
+		expect(session.getActiveToolNames()).toContain("bash");
+		session.agent.setModel(FIRST_MODEL);
+		await session.prompt("back on first model");
+		expect(wireTools.at(-1)).toContain("bash");
+	});
+
 	it("does not charge tools twice when a held roster folds before the next request", async () => {
 		const harness = await firstTurn();
 		const { session } = harness;
