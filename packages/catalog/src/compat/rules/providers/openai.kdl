@@ -7,6 +7,9 @@ provider "openai" {
 	native-tool-calls #true
 	env "OPENAI_API_KEY"
 	image-count-budget 200
+	// Legacy in-memory caching usually lasts 5–10 minutes; newer models have
+	// longer coverage. https://developers.openai.com/api/docs/guides/prompt-caching#cache-lifetime
+	idle-compaction-delay 600
 	on-api "openai-responses" {
 		supports-websockets #true
 		// Client-side agentic video inspection (`video_read` + `input_video_reference`)
@@ -173,6 +176,11 @@ provider "openai" {
 	// and every first-party GPT-5 Responses SKU takes the freeform apply_patch
 	// custom tool.
 	class "openai" {
+		// GPT-5.5 typically retains entries for ~30m; GPT-5.6+ has a 30m
+		// default minimum for the conversation (12h is opt-in).
+		revision ">=5.5" {
+			idle-compaction-delay 1800
+		}
 		family "gpt" {
 			revision "=5.6" {
 				reasoning-disable-mode "none-effort"

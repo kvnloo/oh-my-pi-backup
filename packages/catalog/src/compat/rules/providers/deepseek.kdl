@@ -5,6 +5,9 @@ provider "deepseek" {
 	native-tool-calls #true
 	env "DEEPSEEK_API_KEY"
 	discovery label="DeepSeek"
+	// Disk cache usually clears after a few hours to a few days. Use a 3h
+	// grace, not a claimed TTL. https://api-docs.deepseek.com/guides/kv_cache/
+	idle-compaction-delay 10800
 
 	// DeepSeek's vision guide documents 600 images per request and a 48 MiB
 	// request body. OMP reserves 8 MiB for text, tools, and the JSON envelope

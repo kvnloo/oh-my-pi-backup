@@ -17,12 +17,28 @@ const persistent = buildModel({
 	contextWindow: null,
 	maxTokens: null,
 });
-const nowMs = 5_000_000;
+function providerModel(provider: string, id: string, baseUrl: string) {
+	return buildModel({
+		id,
+		name: id,
+		api: "openai-completions",
+		provider,
+		baseUrl,
+		reasoning: false,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 128_000,
+		maxTokens: 8_192,
+	});
+}
+
+const hosted = providerModel("compat", "team/chat", "https://api.example.test/v1");
+const local = { ...hosted, baseUrl: "http://127.0.0.1:8000/v1" };
+
+const nowMs = 20_000_000;
 const settings: CompactionSettings = {
 	...cfgCompaction.get(Settings.isolated({})),
-	idleEnabled: true,
 	idleThresholdTokens: 100,
-	idleTimeoutSeconds: 300,
 	idleMethodOrder: ["handoff", "shake"],
 };
 const base = { model: undefined, settings, contextTokens: 100, nowMs };
@@ -64,6 +80,48 @@ describe("idle compaction gate", () => {
 		});
 	}
 
+	it.each([timer, resume])("preserves reusable local and self-hosted prefixes during $mode", input => {
+		expect(evaluateIdleCompactionGate({ ...input, model: local })).toEqual({
+			shouldRun: false,
+			reason: "local-endpoint",
+		});
+		expect(evaluateIdleCompactionGate({ ...input, model: { ...hosted, providerType: "vllm" } })).toEqual({
+			shouldRun: false,
+			reason: "local-endpoint",
+		});
+	});
+
+	it("applies the most specific model or provider override without disabling other providers", () => {
+		const configured = cfgCompaction.get(
+			Settings.isolated({
+				"compaction.idleThresholdTokens": 100,
+				"compaction.idleModelOverrides": {
+					"compat/*": false,
+					"compat/team/*": true,
+					"compat/team/chat": false,
+					"compat/team/cleared": null,
+				},
+			}),
+		);
+		const input = { ...resume, settings: configured };
+		expect(evaluateIdleCompactionGate({ ...input, model: hosted }).shouldRun).toBe(false);
+		expect(evaluateIdleCompactionGate({ ...input, model: { ...hosted, id: "general" } }).shouldRun).toBe(false);
+		expect(evaluateIdleCompactionGate({ ...input, model: { ...local, id: "team/cleared" } }).shouldRun).toBe(true);
+		expect(evaluateIdleCompactionGate({ ...input, model: { ...hosted, provider: "other" } }).shouldRun).toBe(true);
+	});
+
+	it("allows explicit opt-in on Codex but respects the global off switch", () => {
+		const input = {
+			...resume,
+			model: persistent,
+			settings: { ...settings, idleModelOverrides: { "openai-codex/*": true } },
+		};
+		expect(evaluateIdleCompactionGate(input).shouldRun).toBe(true);
+		expect(
+			evaluateIdleCompactionGate({ ...input, settings: { ...input.settings, idleEnabled: false } }).shouldRun,
+		).toBe(false);
+	});
+
 	it("arms the warm-prefix fallback only when the preferred Spotlight method is unavailable", () => {
 		const mixed: CompactionSettings = {
 			...settings,
@@ -74,7 +132,7 @@ describe("idle compaction gate", () => {
 			shouldRun: false,
 			reason: "no-eligible-methods",
 		});
-		expect(evaluateIdleCompactionGate({ ...timer, settings: mixed, spotlightAvailable: false })).toEqual({
+		expect(evaluateIdleCompactionGate({ ...timer, settings: mixed, spotlightAvailable: () => false })).toEqual({
 			shouldRun: true,
 			mode: "idle-timer",
 			methods: ["remote"],
@@ -84,11 +142,98 @@ describe("idle compaction gate", () => {
 		});
 	});
 
+	it.each([
+		["OpenAI legacy", providerModel("openai", "gpt-5.4", "https://api.openai.com/v1"), 600],
+		["OpenAI GPT-5.5+", providerModel("openai", "gpt-5.5", "https://api.openai.com/v1"), 1800],
+		["Azure GPT-5.6+", providerModel("azure", "gpt-5.6", "https://my-resource.openai.azure.com/openai/v1"), 1800],
+		["Cerebras", providerModel("cerebras", "zai-glm-4.7", "https://api.cerebras.ai/v1"), 3600],
+		["Together", providerModel("together", "openai/gpt-oss-120b", "https://api.together.xyz/v1"), 3600],
+		["Groq", providerModel("groq", "openai/gpt-oss-120b", "https://api.groq.com/openai/v1"), 7200],
+		["DeepSeek", providerModel("deepseek", "deepseek-v4-pro", "https://api.deepseek.com/v1"), 10800],
+	] as const)("%s uses its catalog delay on idle and resume", (_name, model, seconds) => {
+		expect(evaluateIdleCompactionGate({ ...timer, model })).toMatchObject({
+			shouldRun: true,
+			delayMs: seconds * 1000,
+		});
+		const lastAssistantTimestamp = nowMs - seconds * 1000;
+		expect(
+			evaluateIdleCompactionGate({ ...resume, model, lastAssistantTimestamp: lastAssistantTimestamp + 1 }),
+		).toEqual({
+			shouldRun: false,
+			reason: "below-timeout",
+		});
+		expect(evaluateIdleCompactionGate({ ...resume, model, lastAssistantTimestamp })).toMatchObject({
+			shouldRun: true,
+			coldReason: "idle-timeout",
+		});
+	});
+
+	it.each([
+		["a routed OpenAI model", providerModel("openrouter", "openai/gpt-5.6", "https://openrouter.ai/api/v1")],
+		["a custom endpoint using the OpenAI provider id", providerModel("openai", "gpt-5.6", "https://example.test/v1")],
+		["an Azure lookalike hostname", providerModel("azure", "gpt-5.6", "https://notopenai.azure.com/openai/v1")],
+	] as const)("keeps the five-minute fallback for %s", (_name, model) => {
+		expect(evaluateIdleCompactionGate({ ...timer, model })).toMatchObject({ shouldRun: true, delayMs: 300_000 });
+	});
+
+	it("lets the provider delay outlast a guessed expiry but not a failed refresh", () => {
+		const model = providerModel("groq", "openai/gpt-oss-120b", "https://api.groq.com/openai/v1");
+		const touchedAt = nowMs - 600_000;
+		const expired: PromptCacheStatus = {
+			...warm,
+			touchedAt,
+			state: "cold",
+			reason: { kind: "expired", at: touchedAt + 300_000 },
+		};
+		expect(
+			evaluateIdleCompactionGate({
+				...timer,
+				model,
+				promptCacheEntry: { tier: "long", touchedAt: nowMs, ttlMs: 300_000 },
+			}),
+		).toMatchObject({ shouldRun: true, delayMs: 7_200_000 });
+		const input = { ...resume, model, lastAssistantTimestamp: undefined, promptCacheStatus: expired };
+		expect(evaluateIdleCompactionGate(input)).toEqual({ shouldRun: false, reason: "below-timeout" });
+		expect(evaluateIdleCompactionGate({ ...input, nowMs: touchedAt + 7_200_000 })).toMatchObject({
+			shouldRun: true,
+			coldReason: "idle-timeout",
+		});
+		expect(
+			evaluateIdleCompactionGate({
+				...input,
+				promptCacheStatus: { ...expired, reason: { kind: "refresh-missed" } },
+			}),
+		).toMatchObject({
+			shouldRun: true,
+			coldReason: "refresh-missed",
+		});
+	});
+
+	it("honors an explicitly configured delay even on a provider with a longer default", () => {
+		const model = providerModel("deepseek", "deepseek-v4-pro", "https://api.deepseek.com");
+		const configured = { ...settings, idleTimeoutSeconds: 120 };
+		expect(evaluateIdleCompactionGate({ ...timer, model, settings: configured })).toMatchObject({
+			shouldRun: true,
+			delayMs: 120_000,
+		});
+		expect(
+			evaluateIdleCompactionGate({
+				...resume,
+				model,
+				settings: configured,
+				lastAssistantTimestamp: nowMs - 120_000,
+			}),
+		).toMatchObject({
+			shouldRun: true,
+			coldReason: "idle-timeout",
+		});
+	});
+
 	it("omits unavailable Spotlight from cold-resume methods and skips if that leaves none", () => {
 		expect(
 			evaluateIdleCompactionGate({
 				...resume,
-				spotlightAvailable: false,
+				spotlightAvailable: () => false,
 				settings: { ...settings, idleMethodOrder: ["spotlight", "shake"] },
 			}),
 		).toEqual({
@@ -102,7 +247,7 @@ describe("idle compaction gate", () => {
 		expect(
 			evaluateIdleCompactionGate({
 				...resume,
-				spotlightAvailable: false,
+				spotlightAvailable: () => false,
 				settings: { ...settings, idleMethodOrder: ["spotlight"] },
 			}),
 		).toEqual({ shouldRun: false, reason: "no-eligible-methods" });
@@ -159,8 +304,10 @@ describe("idle compaction gate", () => {
 		expect(evaluateIdleCompactionGate(under)).toEqual({ shouldRun: false, reason: "below-threshold" });
 	});
 
-	it("runs only prefix-free methods on a switched user submission, even before a persistent target has cached anything", () => {
-		const switched = { ...resume, model: persistent, lastAssistantTimestamp: nowMs, modelSwitched: true };
+	it("does not compact on a switch to Codex unless the destination needs headroom", () => {
+		const switchToCodex = { ...resume, model: persistent, lastAssistantTimestamp: nowMs, modelSwitched: true };
+		expect(evaluateIdleCompactionGate(switchToCodex)).toEqual({ shouldRun: false, reason: "persistent-cache" });
+		const switched = { ...switchToCodex, compactionTriggerTokens: 100 };
 		expect(evaluateIdleCompactionGate(switched)).toMatchObject({
 			shouldRun: true,
 			methods: ["shake"],

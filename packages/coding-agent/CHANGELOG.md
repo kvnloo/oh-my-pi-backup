@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Local models and first-party Codex no longer compact just because a session was idle. Use `compaction.idleModelOverrides` to turn idle compaction on or off for a provider or model.
+- Automatic idle compaction waits longer on OpenAI, Azure OpenAI, Cerebras, Together, Groq, and DeepSeek so a short break does not discard a reusable prompt prefix.
 - `/reload` and `/reload keep` re-import extension modules and report load failures without restarting the session. Extensions receive `session_shutdown` with `reason: "reload"` before the replacement starts. ([#15774](https://github.com/can1357/oh-my-pi/pull/15774) by [@mvid](https://github.com/mvid))
 - `/reload` and `/reload keep` also pick up edited, added and removed standalone custom tools and extension shortcuts; an extension or tool that fails to load keeps running its previous version
 - `/extended-context` now applies to the current session only and no longer changes other running omp instances; set the saved default with Extended Context in `/settings`
