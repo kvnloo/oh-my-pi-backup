@@ -50,6 +50,7 @@ import {
 	withExplicitSkills,
 } from "../extensibility/skills";
 import { isEvalNamespaceTool } from "../mcp/eval-namespaces";
+import type { MCPToolRefreshOptions } from "../mcp/manager";
 import { namespacedMCPToolNames } from "../mcp/namespaces";
 import { deduplicateMCPToolsByName, resolveMCPToolAlias } from "../mcp/tool-bridge";
 import { resolveMemoryBackend } from "../memory-backend/resolve";
@@ -506,8 +507,8 @@ interface PromptSurface {
 	mcpInstructions: ReadonlyMap<string, string>;
 	/** Signature of the mounted MCP route guidance the system prompt renders. */
 	mcpRoutes: string;
-	/** Whether `security://` prompt guidance is enabled (reconciled via `cfgSessionToolGates`). */
-	securityEnabled: boolean;
+	/** The security settings used to render this prompt, absent on older persisted heads. */
+	security: string | undefined;
 	/**
 	 * What the system prompt renders from the model: its id (with `includeModelInPrompt`), delegation
 	 * policy, inline-descriptor choice and matched template. Equal across a model switch ⇒ the new
@@ -646,6 +647,7 @@ export interface HeadsSnapshot {
 /** What a fold reports to the host. */
 export interface HeadFold {
 	readonly modelKey: string;
+	readonly security: string | undefined;
 	readonly systemPrompt: readonly string[];
 	readonly wire: WireTools | undefined;
 	readonly promptHash: string;
@@ -705,8 +707,8 @@ export class SessionTools {
 	#headModelKey: string | undefined;
 	/** Top-level tools the user switched on in this session; every head must declare them at its next use. */
 	readonly #userTools = new Set<string>();
-	/** MCP servers the user connected whose tools have not arrived yet: a slow connection completes on its own. */
-	readonly #userMcpServers = new Set<string>();
+	/** Attempts selected in this transcript whose tools have not arrived yet. */
+	#userMcpServers = new Map<string, AbortSignal>();
 	/** Live state changed since the current head was folded, and the change is held. */
 	#headDrift = false;
 	/** `provider\0modelId` of models whose provider refused to carry tool changes ({@link noteToolCarryRefused}). */
@@ -1225,7 +1227,7 @@ export class SessionTools {
 			// A copy: the committed snapshot must not follow a source that mutates its map.
 			mcpInstructions: new Map(this.#getMcpServerInstructions?.()),
 			mcpRoutes: this.#mountedMCPRouteSignature(),
-			securityEnabled: cfgSecurityEnabled.get(this.#host.settings) === true,
+			security: securityKey(this.#host.settings),
 			modelPrompt: this.#modelPromptKey(),
 		};
 	}
@@ -1988,14 +1990,13 @@ export class SessionTools {
 		);
 		const changed = signature !== this.#headSignature;
 		const rosterChanged = !samePromptBlocks(validToolNames, previousActiveToolNames);
-		this.#trackUserTools(validToolNames, userSelected);
 		// `context.applyToolChangesImmediately` and a tool the user switched on trade the cached prefix for
 		// tools that apply at once.
 		const model = this.#host.model();
 		const carries = model !== undefined && this.#carries(model);
-		const carryIsFree = carries && this.#carryKeepsPrefix(model, validToolNames);
 		const immediate = cfgApplyToolChangesImmediately.get(this.#host.settings) === true;
-		const undeclared = this.#userToolUndeclared(validToolNames);
+		const undeclared = this.#userToolUndeclared(validToolNames, userSelected);
+		const carryIsFree = undeclared && carries && this.#carryKeepsPrefix(model, validToolNames, userSelected);
 		const fold =
 			((force || changed) && (this.#headFoldAllowed(force) || (immediate && !carries))) ||
 			(!carryIsFree && undeclared);
@@ -2026,6 +2027,7 @@ export class SessionTools {
 			return;
 		}
 
+		this.#trackUserTools(validToolNames, userSelected);
 		this.#notifyToolCommandMountDelta(previousPresented);
 		const currentTools = this.#host.agent.state.tools;
 		const replaced =
@@ -2042,9 +2044,7 @@ export class SessionTools {
 		} else if (changed || replaced || rosterChanged || undeclared) {
 			if (changed) this.#headDrift = true;
 			// A replaced tool may differ only in its schema, which the signature leaves out.
-			if (carryIsFree || (immediate && carries)) {
-				this.#commitHead(undefined, "tool-change", true);
-			}
+			if (carries) this.#commitHead(undefined, "tool-change", immediate ? "all" : "prefix");
 		}
 		this.#stepNoticesDue = true;
 	}
@@ -2120,10 +2120,15 @@ export class SessionTools {
 	}
 
 	/** Whether the current head lacks a tool the user switched on, so the model cannot call it yet. */
-	#userToolUndeclared(live: readonly string[]): boolean {
-		if (this.#userTools.size === 0) return false;
+	#userToolUndeclared(live: readonly string[], selected?: readonly string[]): boolean {
+		if (this.#userTools.size === 0 && !selected?.length) return false;
 		const head = this.#headModelKey === undefined ? undefined : this.#heads.get(this.#headModelKey);
-		return head !== undefined && live.some(name => this.#userTools.has(name) && !head.activeToolNames.includes(name));
+		return (
+			head !== undefined &&
+			live.some(
+				name => (this.#userTools.has(name) || selected?.includes(name)) && !head.activeToolNames.includes(name),
+			)
+		);
 	}
 
 	/**
@@ -2178,38 +2183,36 @@ export class SessionTools {
 	 * head for the current model: base prompt, pinned wire tools, and the surface the notices diff
 	 * against. The only writer of a fold.
 	 *
-	 * `toolsOnly` moves just the tool half, on a model whose API carries mid-conversation tool
+	 * `carry` moves just the tool half, on a model whose API carries mid-conversation tool
 	 * changes ({@link carriesToolChanges}: Anthropic tool controls, OpenAI `additional_tools`): the prompt, the
 	 * held drift and the fold sequence stay as they are. A declared tool whose spec moved is redefined where the
 	 * API allows ({@link redefinableTools}) and keeps its pinned spec elsewhere. A no-op when nothing moved.
 	 */
-	#commitHead(rendered: RenderedHead | undefined, cause: string, toolsOnly = false): void {
+	#commitHead(rendered: RenderedHead | undefined, cause: string, carry?: "prefix" | "all"): void {
 		const model = this.#host.model();
 		const previous = model ? this.#heads.get(wireModelKey(model)) : undefined;
-		if (toolsOnly) {
+		if (carry) {
 			if (!model || !previous || previous.modelKey !== this.#headModelKey || !this.#carries(model)) return;
 			const redefines = this.#redefinitionRefused.has(`${model.provider}\0${model.id}`)
 				? () => false
 				: redefinableTools(model, this.#host.agent.state.messages);
-			const wire = this.#host.agent.carryWireTools(redefines);
+			const additions = carry === "all" || sendsAdditionalTools(model);
+			const wire = this.#host.agent.carryWireTools(redefines, additions);
 			const { toolsHash } = headHashes(previous.systemPrompt, wire);
 			if (toolsHash === previous.toolsHash) return;
-			// Where declared tools keep their pinned specs, they keep the parameters they were declared with.
-			const head: CommittedHead = {
-				...previous,
-				wire,
-				activeToolNames: this.getActiveToolNames(),
-				// A withdrawn tool stays declared: its hash is kept for when it comes back reshaped.
-				parameterHashes: new Map([
-					...previous.parameterHashes,
-					...this.#liveParameterHashes(name => (redefines(name) ? undefined : previous.parameterHashes.get(name))),
-				]),
-				toolsHash,
-			};
+			const activeToolNames = wire ? wire.tools.map(tool => tool.name) : this.getActiveToolNames();
+			// Withdrawn tools keep their declared hashes. Held additions have no declared schema yet.
+			const parameterHashes = new Map(previous.parameterHashes);
+			for (const tool of this.#host.agent.state.tools) {
+				if (!activeToolNames.includes(tool.name)) continue;
+				if (!parameterHashes.has(tool.name) || redefines(tool.name))
+					parameterHashes.set(tool.name, parameterHash(tool));
+			}
+			const head: CommittedHead = { ...previous, wire, activeToolNames, parameterHashes, toolsHash };
 			this.#heads.set(head.modelKey, head);
-			// The carry declares the roster; changed parameters it could not redefine, once told, still hold.
 			this.#rosterAdvertised = {
 				...NO_ROSTER_DIFFERENCE,
+				added: this.#rosterAdvertised.added.filter(name => !activeToolNames.includes(name)),
 				changed: this.#rosterAdvertised.changed.filter(name => !redefines(name)),
 			};
 			this.#host.onHeadFolded({ ...this.#foldOf(head), changed: false, cause });
@@ -2242,15 +2245,11 @@ export class SessionTools {
 		this.#host.onHeadFolded({ ...this.#foldOf(head), changed, cause });
 	}
 
-	/** {@link parameterHash} of each live tool; a name `kept` answers for keeps the hash it was declared with. */
-	#liveParameterHashes(kept?: (name: string) => string | undefined): Map<string, string> {
-		return new Map(this.#host.agent.state.tools.map(tool => [tool.name, kept?.(tool.name) ?? parameterHash(tool)]));
-	}
-
-	#foldOf(head: CommittedHead): Omit<HeadFold, "changed" | "cause"> {
+	#foldOf(head: CommittedHead) {
 		const { modelKey, systemPrompt, wire, promptHash, toolsHash, parameterHashes } = head;
 		return {
 			modelKey,
+			security: head.surface.security,
 			systemPrompt,
 			wire,
 			promptHash,
@@ -2285,7 +2284,7 @@ export class SessionTools {
 			// Older entries did not persist the declared schemas: the live ones are the best guess.
 			parameterHashes: restored?.parameterHashes
 				? new Map(Object.entries(restored.parameterHashes))
-				: this.#liveParameterHashes(),
+				: new Map(this.#host.agent.state.tools.map(tool => [tool.name, parameterHash(tool)])),
 			foldedAtSeq: restored?.foldedAtSeq ?? this.#host.forcedSeq(),
 			sent,
 			...headHashes(this.#baseSystemPrompt, wire),
@@ -2303,6 +2302,7 @@ export class SessionTools {
 	 */
 	#adoptPersistedHead(restored: PersistedHead): void {
 		this.#baseSystemPrompt = restored.systemPrompt;
+		this.#promptSurface = { ...this.#promptSurface, security: restored.security };
 		this.#applyAgentSystemPrompt(restored.systemPrompt);
 		this.#host.agent.setWireTools(restored.wire);
 		this.#recordCommittedHead(
@@ -2406,16 +2406,7 @@ export class SessionTools {
 	/** The current model's committed head, as persisted. */
 	get committedHead(): PersistedHead | undefined {
 		const head = this.#headModelKey === undefined ? undefined : this.#heads.get(this.#headModelKey);
-		if (!head) return undefined;
-		const { modelKey, systemPrompt, wire, promptHash, toolsHash, parameterHashes } = head;
-		return {
-			modelKey,
-			systemPrompt,
-			wire,
-			promptHash,
-			toolsHash,
-			parameterHashes: Object.fromEntries(parameterHashes),
-		};
+		return head && this.#foldOf(head);
 	}
 
 	/**
@@ -2455,7 +2446,7 @@ export class SessionTools {
 	 */
 	restartHeads(restored: PersistedHead | undefined): void {
 		this.#heads.clear();
-		this.#userMcpServers.clear();
+		this.#userMcpServers = new Map();
 		this.#headDrift = true;
 		this.#restartSeq = this.#host.forcedSeq();
 		const model = this.#host.model();
@@ -3360,7 +3351,7 @@ export class SessionTools {
 	proposeHeadRefresh(commitIf?: () => boolean): Promise<void> {
 		return this.runToolRegistryMutation(async () => {
 			if (!this.#headFoldAllowed(false)) {
-				this.#commitHead(undefined, "tool-change", true);
+				this.#commitHead(undefined, "tool-change", "prefix");
 				// Held only when it would change what the head sends: a theme or keybinding change
 				// renders the same bytes, and reverting a setting clears what it held.
 				this.#headDrift = await this.#liveHeadDiffers();
@@ -3389,17 +3380,17 @@ export class SessionTools {
 	}
 
 	/**
-	 * Whether carrying `toolNames` leaves the cached prefix intact. OpenAI appends a new tool's definition
+	 * Whether carrying the user's selections leaves the prefix intact. OpenAI appends a new tool's definition
 	 * after it. Anthropic needs every definition in the top-level `tools`, and declaring one the head never
 	 * did changes the prefix before the cached messages;
 	 * withdrawing a declared tool, or bringing one back, does not.
 	 */
-	#carryKeepsPrefix(model: Model, toolNames: readonly string[]): boolean {
+	#carryKeepsPrefix(model: Model, toolNames: readonly string[], selected: readonly string[]): boolean {
 		if (sendsAdditionalTools(model)) return true;
 		const wire = this.#heads.get(wireModelKey(model))?.wire;
 		if (!wire) return false;
 		const declared = new Set([...wire.tools, ...wire.standby].map(tool => tool.name));
-		return toolNames.every(name => declared.has(name));
+		return toolNames.every(name => declared.has(name) || !(this.#userTools.has(name) || selected.includes(name)));
 	}
 
 	/**
@@ -3428,7 +3419,7 @@ export class SessionTools {
 
 	/** Moves the head's tools to the live ones without a fold, as far as the current model's provider carries that. */
 	carryLiveTools(): Promise<void> {
-		return this.runToolRegistryMutation(async () => this.#commitHead(undefined, "tool-change", true));
+		return this.runToolRegistryMutation(async () => this.#commitHead(undefined, "tool-change", "all"));
 	}
 
 	/**
@@ -3625,8 +3616,7 @@ export class SessionTools {
 			.map(tool => tool.name)
 			.sort()
 			.join("\u0002");
-		const securitySegment = surface.securityEnabled ? "1" : "0";
-		return `${nameSegment}\u0003${descriptionSegment}\u0007${instructionsSegment}\u0008${mountedMCPRouteSegment}\u0009${mountedReaderSegment}\u000a${securitySegment}`;
+		return `${nameSegment}\u0003${descriptionSegment}\u0007${instructionsSegment}\u0008${mountedMCPRouteSegment}\u0009${mountedReaderSegment}\u000a${surface.security}`;
 	}
 
 	/**
@@ -3635,15 +3625,21 @@ export class SessionTools {
 	 * so an older asynchronous prompt rebuild cannot commit after a newer catalog
 	 * snapshot. During vibe mode, new tools wait for vibe exit.
 	 */
-	refreshMCPTools(
-		mcpTools: CustomTool[],
-		{ userServers = [] }: { userServers?: readonly string[] } = {},
-	): Promise<void> {
+	refreshMCPTools(mcpTools: CustomTool[], { userServers }: MCPToolRefreshOptions = {}): Promise<void> {
 		const snapshot = [...mcpTools];
-		for (const server of userServers) this.#userMcpServers.add(server);
-		return this.runToolRegistryMutation(() =>
-			this.#host.isDisposed() ? Promise.resolve() : this.#applyMCPToolRefresh(snapshot),
-		);
+		const pending = this.#userMcpServers;
+		return this.runToolRegistryMutation(async () => {
+			if (this.#host.isDisposed()) return;
+			for (const [name, signal] of this.#userMcpServers) {
+				if (signal.aborted) this.#userMcpServers.delete(name);
+			}
+			if (userServers && pending === this.#userMcpServers) {
+				for (const { name, signal } of userServers) {
+					if (!signal.aborted) pending.set(name, signal);
+				}
+			}
+			await this.#applyMCPToolRefresh(snapshot);
+		});
 	}
 
 	async #applyMCPToolRefresh(mcpTools: CustomTool[]): Promise<void> {

@@ -3730,7 +3730,7 @@ export class AcpAgent implements Agent {
 		// chain never rejects. Connection failures do NOT fail setup — see
 		// below: the record keeps the manager so `/mcp reauth` can recover.
 		const enqueueMcpToolsRefresh = (): Promise<void> => {
-			const userServers = [...record.reauthenticating];
+			const userServers = manager.getConnectionAttempts(record.reauthenticating);
 			const run = (record.mcpRefreshChain ?? Promise.resolve()).then(async () => {
 				if (record.mcpManager !== manager) return;
 				await record.session.refreshMCPTools(manager.getTools(), { userServers });

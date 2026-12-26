@@ -1,12 +1,12 @@
 import { clearCache as clearFsCache } from "../capability/fs";
 import type { LoadedCustomCommand } from "../extensibility/custom-commands";
 import type { CustomTool } from "../extensibility/custom-tools/types";
-import type { MCPDiscoverOptions, MCPLoadResult, MCPManager } from "./manager";
+import type { MCPDiscoverOptions, MCPLoadResult, MCPManager, MCPToolRefreshOptions } from "./manager";
 
 /** The session surface an MCP reconnect rebinds. */
 export interface MCPReloadHost {
 	setMCPPromptCommands(commands: LoadedCustomCommand[]): void;
-	refreshMCPTools(mcpTools: CustomTool[], options?: { userServers?: readonly string[] }): Promise<void>;
+	refreshMCPTools(mcpTools: CustomTool[], options?: MCPToolRefreshOptions): Promise<void>;
 }
 
 /**
@@ -31,6 +31,6 @@ export async function reconnectMCPServers(
 	const result = await manager.discoverAndConnect(options);
 	const selected =
 		userServers === "all" ? manager.getAllServerNames() : userServers.filter(name => manager.getServerConfig(name));
-	await host.refreshMCPTools(manager.getTools(), { userServers: selected });
+	await host.refreshMCPTools(manager.getTools(), { userServers: manager.getConnectionAttempts(selected) });
 	return result;
 }

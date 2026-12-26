@@ -557,6 +557,7 @@ export class MCPCommandController {
 
 		const safeName = sanitizeMcpStatusText(name, TRUNCATE_LENGTHS.SHORT);
 		const status = signal<string | undefined>(undefined);
+		const userServers = manager.getConnectionAttempts([name]);
 		const block = this.#ctx.present(() => mcpConnectingBlock(safeName, status), { live: true });
 		try {
 			try {
@@ -568,7 +569,7 @@ export class MCPCommandController {
 			if (state === "connected") {
 				// Connection may complete after initial reload; rebind runtime MCP tools now.
 				try {
-					await this.#ctx.session.refreshMCPTools(manager.getTools(), { userServers: [name] });
+					await this.#ctx.session.refreshMCPTools(manager.getTools(), { userServers });
 					status.set(fg("success", `${sym("status.enabled")} Connected to "${safeName}"`));
 				} catch (error) {
 					const safeError = sanitizeMcpStatusText(errorMessage(error), TRUNCATE_LENGTHS.CONTENT);
@@ -602,9 +603,11 @@ export class MCPCommandController {
 	async #syncManagerConnection(name: string, config: MCPServerConfig): Promise<void> {
 		const manager = this.#ctx.mcpManager;
 		if (!manager || manager.getConnectionStatus(name) !== "disconnected") return;
-		await manager.connectServers({ [name]: config }, {});
+		const connecting = manager.connectServers({ [name]: config }, {});
+		const userServers = manager.getConnectionAttempts([name]);
+		await connecting;
 		if (manager.getConnectionStatus(name) === "connected") {
-			await this.#ctx.session.refreshMCPTools(manager.getTools(), { userServers: [name] });
+			await this.#ctx.session.refreshMCPTools(manager.getTools(), { userServers });
 		}
 	}
 
@@ -1072,7 +1075,8 @@ export class MCPCommandController {
 		}
 		// Re-registers tools and preserves the user's prior MCP tool selection (activating all discovered
 		// tools would broaden it).
-		await this.#ctx.session.refreshMCPTools(manager.getTools(), { userServers: [name] });
+		const userServers = manager.getConnectionAttempts([name]);
+		await this.#ctx.session.refreshMCPTools(manager.getTools(), { userServers });
 		const toolCount = manager.getTools().filter(t => t.mcpServerName === name).length;
 		this.#showLines([
 			"\n",
@@ -1099,8 +1103,10 @@ export class MCPCommandController {
 			return;
 		}
 		const source = sources[name];
-		const result = await manager.connectServers({ [name]: config }, source ? { [name]: source } : {});
-		await this.#ctx.session.refreshMCPTools(manager.getTools(), { userServers: [name] });
+		const connecting = manager.connectServers({ [name]: config }, source ? { [name]: source } : {});
+		const userServers = manager.getConnectionAttempts([name]);
+		const result = await connecting;
+		await this.#ctx.session.refreshMCPTools(manager.getTools(), { userServers });
 		this.#showMCPConnectionErrors(result.errors);
 	}
 

@@ -219,6 +219,16 @@ export function resolveSubscriptionPostAction(
 	if (currentEpoch !== subscriptionEpoch) return "ignore";
 	return "apply";
 }
+
+export interface MCPConnectionAttempt {
+	readonly name: string;
+	readonly signal: AbortSignal;
+}
+
+export interface MCPToolRefreshOptions {
+	userServers?: readonly MCPConnectionAttempt[];
+}
+
 /** Result of loading MCP tools */
 export interface MCPLoadResult {
 	/** Loaded tools as CustomTool instances */
@@ -1637,6 +1647,16 @@ export class MCPManager implements MCPManagerApi {
 			}
 		}
 		return status;
+	}
+
+	/** Disconnecting or replacing an attempt aborts its signal. */
+	getConnectionAttempts(names: Iterable<string>): MCPConnectionAttempt[] {
+		const attempts: MCPConnectionAttempt[] = [];
+		for (const name of names) {
+			const scope = this.#serverScopes.get(name);
+			if (scope && !scope.signal.aborted) attempts.push({ name, signal: scope.signal });
+		}
+		return attempts;
 	}
 
 	/**

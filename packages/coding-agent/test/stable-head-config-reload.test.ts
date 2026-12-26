@@ -160,7 +160,12 @@ describe("config file edits under a running session", () => {
 						]
 					: [
 							{ type: "response.output_item.added", output_index: 0, item: { ...item, content: [] } },
-							{ type: "response.content_part.added", output_index: 0, content_index: 0, part: { type: "output_text", text: "" } },
+							{
+								type: "response.content_part.added",
+								output_index: 0,
+								content_index: 0,
+								part: { type: "output_text", text: "" },
+							},
 							{ type: "response.output_text.delta", output_index: 0, content_index: 0, delta: "ok" },
 							{ type: "response.output_item.done", output_index: 0, item },
 							{ type: "response.done", response: { id, status: "completed", output: [item], usage } },
@@ -205,7 +210,9 @@ describe("config file edits under a running session", () => {
 			expect(JSON.stringify(held.system)).toBe(JSON.stringify(warm.system));
 			expect(controls(held)).toEqual([]);
 			expect(selected.tools).toContainEqual(expect.objectContaining({ name: docs.name, defer_loading: true }));
-			expect(controls(selected)).toEqual([{ type: "tool_addition", tool: { type: "tool_reference", name: docs.name } }]);
+			expect(controls(selected)).toEqual([
+				{ type: "tool_addition", tool: { type: "tool_reference", name: docs.name } },
+			]);
 		} else {
 			expect(held.prompt_cache_key).toBe(warm.prompt_cache_key);
 			expect(held.instructions).toBe(warm.instructions);
@@ -369,7 +376,8 @@ describe("config file edits under a running session", () => {
 
 		// The user connects `slow`; nothing has arrived yet, and unrelated held changes stay held.
 		await edit(AFTER);
-		await session.refreshMCPTools([mcpTool("background")], { userServers: ["slow"] });
+		const userServers = [{ name: "slow", signal: new AbortController().signal }];
+		await session.refreshMCPTools([mcpTool("background")], { userServers });
 		await session.prompt("third");
 		expect(sent.at(-1)).toEqual(sent.at(-2)!);
 
@@ -393,6 +401,7 @@ describe("config file edits under a running session", () => {
 			);
 			const manager = createMcpManagerStub({
 				getServerConfig: name => (name === "docs" ? { type: "stdio", command: "user-docs" } : undefined),
+				getConnectionAttempts: names => Array.from(names, name => ({ name, signal: new AbortController().signal })),
 				getTools: () => [mcpTool("docs")],
 			});
 			const controller = new MCPCommandController(
@@ -430,13 +439,20 @@ describe("config file edits under a running session", () => {
 		const cwd = kits[0]!.dir.path();
 		const manager = new MCPManager(cwd);
 		const toggle = { name: "slow", cwd, manager, session };
-		const fixture = (file: string) => ({ command: process.execPath, args: [path.join(import.meta.dir, "fixtures", file)] });
+		const fixture = (file: string) => ({
+			command: process.execPath,
+			args: [path.join(import.meta.dir, "fixtures", file)],
+		});
 		manager.setOnToolsChanged(tools => session.refreshMCPTools(tools));
 		try {
 			await applyMcpToggleRuntime({
 				...toggle,
 				enabled: true,
-				loadConfigs: async () => ({ configs: { slow: fixture("hang-during-init-mcp.ts") }, sources: {}, exaApiKeys: [] }),
+				loadConfigs: async () => ({
+					configs: { slow: fixture("hang-during-init-mcp.ts") },
+					sources: {},
+					exaApiKeys: [],
+				}),
 			});
 			expect(manager.getConnectionStatus("slow")).toBe("connecting");
 			await applyMcpToggleRuntime({ ...toggle, enabled: false });
@@ -453,7 +469,7 @@ describe("config file edits under a running session", () => {
 	it("forgets a pending server when the transcript changes", async () => {
 		const { session, sent } = await start(CODEX);
 		await session.setActiveToolsByName(["read"]);
-		await session.refreshMCPTools([], { userServers: ["slow"] });
+		await session.refreshMCPTools([], { userServers: [{ name: "slow", signal: new AbortController().signal }] });
 		await session.newSession();
 		await session.prompt("fresh");
 		await session.refreshMCPTools([mcpTool("slow")]);

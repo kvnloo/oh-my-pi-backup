@@ -8,6 +8,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { EffectiveExtensionRoots } from "@oh-my-pi/pi-coding-agent/capability/types";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import type { MCPToolRefreshOptions } from "@oh-my-pi/pi-coding-agent/mcp/manager";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { executeBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
 import { TaskTool } from "@oh-my-pi/pi-coding-agent/task";
@@ -33,6 +34,7 @@ async function reloadPlugins(
 		disconnectAll: vi.fn(async () => {}),
 		discoverAndConnect: vi.fn(async (_options?: unknown) => ({ errors: new Map<string, string>() })),
 		getTools: vi.fn(() => mcpTools),
+		getConnectionAttempts: () => [],
 	};
 	const settings = Settings.isolated(settingsValues);
 	const sessionManager = { getCwd: () => cwd };
@@ -45,7 +47,7 @@ async function reloadPlugins(
 		extensionRunner: reloadExtensions ? { reloadExtensions } : undefined,
 		getEvalPreludes: () => [],
 		getActiveToolNames: () => [],
-		refreshMCPTools: vi.fn(async (_tools: unknown, _options?: { userServers?: readonly string[] }) => {}),
+		refreshMCPTools: vi.fn(async (_tools: unknown, _options?: MCPToolRefreshOptions) => {}),
 		setMCPPromptCommands: vi.fn((_commands: unknown) => {}),
 		refreshSkillsAndCommands: async () => {},
 		reloadSources: AgentSession.prototype.reloadSources,
