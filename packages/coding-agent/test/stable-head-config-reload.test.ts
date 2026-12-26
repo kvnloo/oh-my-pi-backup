@@ -204,7 +204,7 @@ describe("config file edits under a running session", () => {
 		const held = await turn("background");
 		expect(JSON.stringify(held.tools)).toBe(JSON.stringify(warm.tools));
 		expect(warm.tools.map(tool => tool.name)).not.toContain(docs.name);
-		await session.refreshMCPTools([docs], { userServers: ["docs"] });
+		await session.refreshMCPTools([docs], { userServers: [{ name: "docs", signal: new AbortController().signal }] });
 		const selected = await turn("selected");
 		if (model === CLAUDE) {
 			expect(JSON.stringify(held.system)).toBe(JSON.stringify(warm.system));
