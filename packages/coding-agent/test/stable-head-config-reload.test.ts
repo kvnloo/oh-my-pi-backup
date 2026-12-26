@@ -74,9 +74,11 @@ describe("config file edits under a running session", () => {
 		const capture = (target: AgentSession) =>
 			vi.spyOn(target.agent, "streamFn").mockImplementation((requestModel, context, options) => {
 				if (fetch) {
-					const stream = streamSimple({ ...requestModel, preferWebsockets: false }, context, { ...options, fetch, apiKey: "test-key" });
-					void stream.result().then(result => process.stderr.write(`${result.stopReason} ${result.errorMessage} ${JSON.stringify(result.content)}\n`));
-					return stream;
+					return streamSimple({ ...requestModel, preferWebsockets: false }, context, {
+						...options,
+						statefulResponses: false,
+						fetch,
+					});
 				}
 				sent.push({
 					systemPrompt: [...(context.systemPrompt ?? [])],
@@ -139,14 +141,12 @@ describe("config file edits under a running session", () => {
 	async function startWire(model: Model) {
 		const bodies: (typeof wireBody.infer)[] = [];
 		const { session } = await start(model, async (_url, init) => {
-			try {
-				bodies.push(wireBody.assert(JSON.parse(requestBodyText(init)!)));
-			} catch (error) {
-				process.stderr.write(`${String(error).slice(0,200)}\n`);
-				throw error;
-			}
+			bodies.push(wireBody.assert(JSON.parse(requestBodyText(init)!)));
 			const id = `msg_${bodies.length}`;
-			const usage = { input_tokens: 10, output_tokens: 1, cache_creation_input_tokens: 100_000 };
+			const usage =
+				model === CLAUDE
+					? { input_tokens: 10, output_tokens: 1, cache_creation_input_tokens: 100_000 }
+					: { input_tokens: 100_010, output_tokens: 1, input_tokens_details: { cached_tokens: 100_000 } };
 			const item = { type: "message", id, role: "assistant", content: [{ type: "output_text", text: "ok" }] };
 			const events =
 				model === CLAUDE
@@ -159,6 +159,9 @@ describe("config file edits under a running session", () => {
 							{ type: "message_stop" },
 						]
 					: [
+							{ type: "response.output_item.added", output_index: 0, item: { ...item, content: [] } },
+							{ type: "response.content_part.added", output_index: 0, content_index: 0, part: { type: "output_text", text: "" } },
+							{ type: "response.output_text.delta", output_index: 0, content_index: 0, delta: "ok" },
 							{ type: "response.output_item.done", output_index: 0, item },
 							{ type: "response.done", response: { id, status: "completed", output: [item], usage } },
 						];
