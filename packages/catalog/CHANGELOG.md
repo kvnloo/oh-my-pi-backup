@@ -15,6 +15,7 @@
 
 ### Fixed
 
+- Custom chat endpoints named `local`, `web`, `cloudflare-workers-ai`, `liquid`, `nace`, or `typesafe` in `models.yml` now appear in chat model listings instead of being classified as non-chat runners ([#23825](https://github.com/can1357/oh-my-pi/issues/23825), [#24484](https://github.com/can1357/oh-my-pi/pull/24484) by [@baisiqi6](https://github.com/baisiqi6)).
 - Fireworks, Fireworks Nexus, and Fire Pass now send `prompt_cache_key` for KV-cache session affinity, replay `reasoning_content` across multi-turn tool calls for MiniMax, Qwen, GLM, and router models, and replay Kimi K3.1 Pro reasoning natively on its `-ultrafast`, `-fast` and `-us` lanes ([#24574](https://github.com/can1357/oh-my-pi/pull/24574) by [@eggpeat](https://github.com/eggpeat)).
 - Kimi models no longer stop thinking after a tool call that carried no reasoning: omp sends its `.` filler only to Moonshot and Kimi Code, whose APIs require one, and other hosts get Kimi's real reasoning or nothing ([#24574](https://github.com/can1357/oh-my-pi/pull/24574) by [@eggpeat](https://github.com/eggpeat)).
 - Custom chat models such as `deepseek` no longer lose native tool calls or inherit metadata from a bundled search engine with the same ID ([#24388](https://github.com/can1357/oh-my-pi/issues/24388)).
