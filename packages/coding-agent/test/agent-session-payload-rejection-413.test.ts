@@ -321,12 +321,14 @@ describe("AgentSession payload-rejection 413 handling", () => {
 		if (window === null) expect(notices[0].message).not.toContain("headroom");
 	});
 
-	it.each<{ name: string; window: number | null; error: string; seed?: string }>([
+	it.each<{ name: string; window: number | null; error: string; seed?: string; resumed?: boolean }>([
 		{
 			name: "a payload 413 when the local gauge shows no headroom",
 			window: 8_000,
 			error: PAYLOAD_ERROR_MESSAGE,
 			seed: "y".repeat(60_000),
+			// Dropping the big tool result makes the retry fit.
+			resumed: true,
 		},
 		{
 			name: "a genuine token-worded overflow",
@@ -344,12 +346,12 @@ describe("AgentSession payload-rejection 413 handling", () => {
 			window: null,
 			error: `${PAYLOAD_ERROR_MESSAGE} for model llava-vision`,
 		},
-	])("routes $name to overflow compaction", async ({ window, error, seed }) => {
+	])("routes $name to overflow compaction", async ({ window, error, seed, resumed = false }) => {
 		await createSession(window, { seed });
 		const r = await emitFailure(failure(error), { awaitCompaction: true });
 
 		expect(r.starts.length).toBeGreaterThanOrEqual(1);
-		expect(r).toMatchObject({ prepared: true, resumed: false });
+		expect(r).toMatchObject({ prepared: true, resumed });
 		expect(payload413(r.notices)).toHaveLength(0);
 	});
 
