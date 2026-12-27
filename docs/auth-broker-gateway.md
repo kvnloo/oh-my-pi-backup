@@ -100,10 +100,16 @@ and deleted/disabled `removed` events. The SSE event name also appears as JSON
 `kind`; deltas carry `generation`, `serverNowMs`, and `refresher`, plus `entry`
 or the removed `id`. Keepalives are SSE comments, not JSON events.
 
-Direct `POST /v1/credential/:id/refresh` forces a refresh. The
+Direct `POST /v1/credential/:id/refresh` without a body forces a refresh. The
 `?reason=auth-recovery` form may reuse a still-usable token that the broker
 minted within the preceding five minutes, preventing repeated remints during
 an upstream outage.
+
+The optional JSON body `{ "heldAccessDigest": "<digest>" }` names the access
+token the client wants replaced, as the lowercase hex SHA-256 of that token.
+When the broker already stores a different token that is not about to expire, it
+returns that token without a refresh, whatever the `reason`. Unknown keys are
+rejected with `400`.
 
 #### Conditional snapshot long polling
 

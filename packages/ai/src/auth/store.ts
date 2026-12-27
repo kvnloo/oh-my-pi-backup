@@ -273,8 +273,10 @@ export interface CredentialUpstream {
 	 * provider returned 401 on a supposedly-fresh key. Remote stores force the
 	 * broker to re-issue the row; local stores can leave it undefined and let
 	 * {@link AuthStorage.limits.invalidateMatching} fall back to `reload()`.
+	 * `rejectedAccess` is the token the provider refused, which the stored row
+	 * may have replaced since.
 	 */
-	markCredentialSuspect(credentialId: number, opts?: { signal?: AbortSignal }): Promise<void>;
+	markCredentialSuspect(credentialId: number, opts?: { signal?: AbortSignal; rejectedAccess?: string }): Promise<void>;
 }
 
 /**

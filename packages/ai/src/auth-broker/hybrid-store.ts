@@ -383,7 +383,10 @@ export class HybridAuthCredentialStore implements AuthCredentialStore, Credentia
 		return !this.#localProviders.has(provider) && this.#broker.ingestUsageReport(provider, credential, report);
 	}
 
-	async markCredentialSuspect(credentialId: number, opts?: { signal?: AbortSignal }): Promise<void> {
+	async markCredentialSuspect(
+		credentialId: number,
+		opts?: { signal?: AbortSignal; rejectedAccess?: string },
+	): Promise<void> {
 		// A local row has no broker copy to re-issue; the caller re-reads the store next.
 		if (!isLocalId(credentialId)) await this.#broker.markCredentialSuspect(credentialId, opts);
 	}

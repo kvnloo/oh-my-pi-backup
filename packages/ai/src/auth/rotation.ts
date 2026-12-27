@@ -137,10 +137,16 @@ export class RateLimits implements LimitsApi {
 	}
 
 	/** Marks a credential suspect through the broker hook (reloading the pool when none is wired), then resyncs the pool. */
-	async #markSuspectAndResync(provider: string, credentialId: number, signal: AbortSignal | undefined): Promise<void> {
+	async #markSuspectAndResync(
+		provider: string,
+		credentialId: number,
+		apiKey: string | undefined,
+		signal: AbortSignal | undefined,
+	): Promise<void> {
 		const markSuspect = this.#deps.store.markCredentialSuspect?.bind(this.#deps.store);
 		if (markSuspect) {
-			await markSuspect(credentialId, { signal });
+			const rejectedAccess = apiKey && (this.#extractStructuredApiKeyToken(apiKey) ?? apiKey);
+			await markSuspect(credentialId, { signal, rejectedAccess });
 		} else {
 			await this.#deps.pool.reload();
 		}
@@ -556,7 +562,7 @@ export class RateLimits implements LimitsApi {
 			AUTH_BLOCK_SCOPE,
 		);
 
-		await this.#markSuspectAndResync(provider, matched.id, signal);
+		await this.#markSuspectAndResync(provider, matched.id, apiKey, signal);
 		return true;
 	}
 	/**
@@ -696,7 +702,7 @@ export class RateLimits implements LimitsApi {
 			return { switched: deleted && hasSibling };
 		}
 
-		if (target) await this.#markSuspectAndResync(provider, target.id, options?.signal);
+		if (target) await this.#markSuspectAndResync(provider, target.id, options?.apiKey, options?.signal);
 
 		return { switched: hasSibling };
 	}

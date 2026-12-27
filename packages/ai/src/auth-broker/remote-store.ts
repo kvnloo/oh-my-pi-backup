@@ -1010,15 +1010,12 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 		return this.waitForFreshSnapshot(MAX_WAIT_MS, opts);
 	}
 
-	async markCredentialSuspect(credentialId: number, opts: { signal?: AbortSignal } = {}): Promise<void> {
+	async markCredentialSuspect(
+		credentialId: number,
+		opts: { signal?: AbortSignal; rejectedAccess?: string } = {},
+	): Promise<void> {
 		this.#noteActivity();
-		const held = this.#snapshot.credentials.find(entry => entry.id === credentialId)?.credential;
-		await this.#refreshThroughBroker(
-			credentialId,
-			held?.type === "oauth" ? held.access : undefined,
-			opts.signal,
-			"auth-recovery",
-		);
+		await this.#refreshThroughBroker(credentialId, opts.rejectedAccess, opts.signal, "auth-recovery");
 		this.#maybeRefreshSnapshot("suspect credential refresh");
 	}
 

@@ -242,6 +242,29 @@ describe("auth broker OAuth refresh backoff", () => {
 		expect(refreshCalls).toBe(1);
 	});
 
+	test("rotating away from an old refused token keeps the newer one the client already holds", async () => {
+		const start = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+		const id = await brokerMint();
+		const storage = await connectClient();
+		clock.mockReturnValue(start + 10 * 60_000);
+		for (const apiKey of ["access-0", JSON.stringify({ token: "access-0" })]) {
+			await storage.limits.rotate(PROVIDER, "late", {
+				credentialId: id,
+				apiKey,
+				error: httpError("HTTP 401", 401),
+			});
+		}
+		expect(refreshCalls).toBe(1);
+
+		await storage.limits.rotate(PROVIDER, "late", {
+			credentialId: id,
+			apiKey: "access-1",
+			error: httpError("HTTP 401", 401),
+		});
+		expect(refreshCalls).toBe(2);
+	});
+
 	test("clients that see the old token expire share the one refresh that replaced it", async () => {
 		const start = Date.now();
 		const clock = vi.spyOn(Date, "now").mockReturnValue(start);

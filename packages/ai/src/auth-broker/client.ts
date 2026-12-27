@@ -376,7 +376,8 @@ export class AuthBrokerClient {
 		heldAccessDigest?: string,
 	): Promise<CredentialRefreshResponse> {
 		const suffix = reason ? `?reason=${reason}` : "";
-		const body: CredentialRefreshRequest = { heldAccessDigest };
+		const body: CredentialRefreshRequest | undefined =
+			heldAccessDigest === undefined ? undefined : { heldAccessDigest };
 		return this.#request<CredentialRefreshResponse>("POST", `/v1/credential/${id}/refresh${suffix}`, {
 			body,
 			schema: "credentialRefreshResponseSchema",
