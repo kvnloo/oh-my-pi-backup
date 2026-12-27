@@ -5,7 +5,10 @@ provider "cerebras" {
 	env "CEREBRAS_API_KEY"
 	// 5m is the retention floor, not expiry. Entries may survive for up to 1h.
 	// https://inference-docs.cerebras.ai/capabilities/prompt-caching
-	idle-compaction-delay 3600
+	prompt-cache {
+		short 300
+		long 300
+	}
 	discovery label="Cerebras"
 
 	// Replaces the strict-mode provider whitelist entry.

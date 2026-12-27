@@ -5,7 +5,10 @@ provider "groq" {
 	env "GROQ_API_KEY"
 	// Entries expire after two hours without use; hits are not guaranteed.
 	// https://console.groq.com/docs/prompt-caching
-	idle-compaction-delay 7200
+	prompt-cache {
+		short 7200
+		long 7200
+	}
 
 	// Groq validates assistant message properties and refuses `reasoning_content`
 	// (400 "property 'reasoning_content' is unsupported"), so Kimi reasoning is

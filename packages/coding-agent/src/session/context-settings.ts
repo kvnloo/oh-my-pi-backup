@@ -427,9 +427,9 @@ export const cfgCompactionIdleTimeoutSeconds = register({
 		group: "Compaction",
 		label: "Idle Compaction Delay",
 		description:
-			"Automatic uses the provider's delay (5 minutes when unknown). A confirmed 1-hour cache can schedule a warm-prefix compaction just before refresh.",
+			"Automatic follows the prompt cache lifetime (5 minutes if unknown). Manual delays override short-tier timing; live long-tier caches still set their own deadline.",
 		options: [
-			{ value: "0", label: "Automatic (provider default)" },
+			{ value: "0", label: "Automatic" },
 			{ value: "60", label: "1 minute" },
 			{ value: "120", label: "2 minutes" },
 			{ value: "300", label: "5 minutes" },

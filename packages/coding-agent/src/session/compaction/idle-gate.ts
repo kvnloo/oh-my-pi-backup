@@ -1,12 +1,10 @@
 import type { Model } from "@oh-my-pi/pi-ai";
-import { isCatalogEndpointUrl } from "@oh-my-pi/pi-catalog/compat/catalog-endpoint";
-import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
 import { isPromptCachePersistent } from "@oh-my-pi/pi-catalog/compat/prompt-cache-persistent";
 import { endpointTypes } from "@oh-my-pi/pi-catalog/compat/providers";
-import { hasLocalLoopbackBaseUrl } from "@oh-my-pi/pi-catalog/hosts";
+import { hasLocalLoopbackBaseUrl, resolveAzureOpenAIBaseUrl } from "@oh-my-pi/pi-catalog/hosts";
 import { matchModelSelectorKey } from "../../config/model-selector";
 import type { PromptCacheStatus } from "../../modes/view-model/status-line/host";
-import { getCacheWarmingDelayMs, type PromptCacheEntry } from "../cache-warmer";
+import { getCacheWarmingDelayMs, type PromptCacheEntry, promptCacheTtlMs } from "../cache-warmer";
 import type { CompactionSettings } from "../context-settings";
 import { resolveIdleCompactionPlan } from "./registry";
 import type { CompactionMethod } from "./types";
@@ -15,8 +13,6 @@ import type { CompactionMethod } from "./types";
 export const IDLE_COMPACTION_MIN_SECONDS = 60;
 /** Longest configured idle interval. */
 export const IDLE_COMPACTION_MAX_SECONDS = 3600;
-/** Automatic delay for routes without a catalog policy. */
-const DEFAULT_IDLE_COMPACTION_SECONDS = 300;
 /** Start warm-prefix compaction this far ahead of the scheduled cache refresh. */
 export const IDLE_COMPACTION_CACHE_LEAD_MS = 5_000;
 
@@ -67,29 +63,29 @@ export type IdleCompactionGateDecision =
 			| { mode: "cold-resume"; coldReason: ColdReason }
 	  ));
 
-function idleTimeoutMs(seconds: number): number {
+function idleTimeoutMs(seconds: number, model: Model | undefined): number {
+	if (seconds === 0) return promptCacheTtlMs(model, "short");
 	return Math.max(IDLE_COMPACTION_MIN_SECONDS, Math.min(IDLE_COMPACTION_MAX_SECONDS, seconds)) * 1000;
 }
 
-/** Aim ahead of a live long-tier entry's next refresh; short or expired entries use the configured idle delay. */
+/** Automatic follows either live tier's last touch. A manual delay overrides short-tier timing only. */
 export function computeIdleCompactionDelayMs(
 	promptCacheEntry: PromptCacheEntry | undefined,
 	timeoutSeconds: number,
 	nowMs = Date.now(),
+	model?: Model,
 ): number {
-	if (promptCacheEntry?.tier === "long" && promptCacheEntry.touchedAt + promptCacheEntry.ttlMs > nowMs) {
+	if (
+		promptCacheEntry &&
+		(timeoutSeconds === 0 || promptCacheEntry.tier === "long") &&
+		promptCacheEntry.touchedAt + promptCacheEntry.ttlMs > nowMs
+	) {
 		const refreshDelayMs = getCacheWarmingDelayMs(promptCacheEntry.ttlMs);
 		if (refreshDelayMs !== undefined) {
 			return Math.max(0, promptCacheEntry.touchedAt + refreshDelayMs - IDLE_COMPACTION_CACHE_LEAD_MS - nowMs);
 		}
 	}
-	return idleTimeoutMs(timeoutSeconds);
-}
-
-function providerIdleDelaySeconds(model: Model | undefined): number | undefined {
-	if (!model) return undefined;
-	const seconds = resolveCatalogPolicy(model).idleCompactionDelay;
-	return typeof seconds === "number" && isCatalogEndpointUrl(model, model.baseUrl) ? seconds : undefined;
+	return idleTimeoutMs(timeoutSeconds, model);
 }
 
 /** Determine whether idle compaction should be armed now or run on this returning user turn. */
@@ -105,14 +101,12 @@ export function evaluateIdleCompactionGate(input: IdleCompactionGateInput): Idle
 		const key = matchModelSelectorKey(overrides, model);
 		const override = key === undefined ? undefined : overrides[key];
 		if (override === false) return { shouldRun: false, reason: "disabled" };
-		// Don't rewrite a reusable prefix based on an idle timeout. When a switch already
-		// needs headroom, keep the cheap threshold pre-pass against the destination model.
-		if (override !== true && trigger === undefined) {
+		// An entry for the old model does not warm the destination. Only a confirmed hit there vetoes a switch.
+		if (!switched && override !== true) {
 			if (isPromptCachePersistent(model)) return { shouldRun: false, reason: "persistent-cache" };
-			if (
-				endpointTypes()[model.providerType ?? model.provider] === "engine" ||
-				hasLocalLoopbackBaseUrl(model.baseUrl)
-			) {
+			const baseUrl =
+				model.api === "azure-openai-responses" ? resolveAzureOpenAIBaseUrl(model.baseUrl) : model.baseUrl;
+			if (endpointTypes()[model.providerType ?? model.provider] === "engine" || hasLocalLoopbackBaseUrl(baseUrl)) {
 				return { shouldRun: false, reason: "local-endpoint" };
 			}
 		}
@@ -121,24 +115,14 @@ export function evaluateIdleCompactionGate(input: IdleCompactionGateInput): Idle
 	if (contextTokens < runAtTokens) return { shouldRun: false, reason: "below-threshold" };
 
 	const plan = resolveIdleCompactionPlan(model, settings, { spotlightAvailable: spotlightAvailable?.() });
-	const providerDelay = providerIdleDelaySeconds(model);
-	const timeoutMs =
-		settings.idleTimeoutSeconds === 0
-			? (providerDelay ?? DEFAULT_IDLE_COMPACTION_SECONDS) * 1000
-			: idleTimeoutMs(settings.idleTimeoutSeconds);
 	if (input.mode === "idle-timer") {
 		if (!plan.armsIdleTimer || plan.warmPrefixMethods.length === 0)
 			return { shouldRun: false, reason: "no-eligible-methods" };
-		// An assumed cache lifetime cannot schedule a warm-prefix pass ahead of the provider delay.
-		const delayMs =
-			providerDelay === undefined || model?.promptCache?.long !== undefined
-				? computeIdleCompactionDelayMs(input.promptCacheEntry, timeoutMs / 1000, input.nowMs)
-				: timeoutMs;
 		return {
 			shouldRun: true,
 			mode: input.mode,
 			methods: plan.warmPrefixMethods,
-			delayMs,
+			delayMs: computeIdleCompactionDelayMs(input.promptCacheEntry, settings.idleTimeoutSeconds, input.nowMs, model),
 			contextTokens,
 			thresholdTokens: runAtTokens,
 		};
@@ -150,22 +134,19 @@ export function evaluateIdleCompactionGate(input: IdleCompactionGateInput): Idle
 	// confirmed destination entry can veto a one-shot switch; ordinary resumes trust either.
 	if (input.promptCacheStatus?.state === "warm" && (!switched || !input.promptCacheStatus.inferred))
 		return { shouldRun: false, reason: "cache-warm" };
-	const cache = input.promptCacheStatus;
-	const kind = cache?.reason?.kind;
+	const kind = input.promptCacheStatus?.reason?.kind;
 	let coldReason: ColdReason;
 	if (switched) {
 		coldReason = "model-switch";
-	} else if (kind === "refresh-missed" || (kind === "expired" && providerDelay === undefined)) {
+	} else if (kind === "expired" || kind === "refresh-missed") {
 		coldReason = kind;
-	} else {
-		// The tracker may label an entry expired from its five-minute assumption, not a provider miss.
-		const lastActivity =
-			cache?.reason?.kind === "expired"
-				? Math.max(cache.touchedAt, input.lastAssistantTimestamp ?? 0)
-				: input.lastAssistantTimestamp;
-		if (lastActivity === undefined || (input.nowMs ?? Date.now()) - lastActivity < timeoutMs)
-			return { shouldRun: false, reason: "below-timeout" };
+	} else if (
+		input.lastAssistantTimestamp !== undefined &&
+		(input.nowMs ?? Date.now()) - input.lastAssistantTimestamp >= idleTimeoutMs(settings.idleTimeoutSeconds, model)
+	) {
 		coldReason = "idle-timeout";
+	} else {
+		return { shouldRun: false, reason: "below-timeout" };
 	}
 	return {
 		shouldRun: true,

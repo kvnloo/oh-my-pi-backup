@@ -630,7 +630,7 @@ export const AXES: Readonly<Record<string, AxisDef>> = {
 	"request-encodings": { key: "requestEncodings", set: "catalog", shape: "array", values: ["zstd", "gzip"] },
 	/**
 	 * HTTPS hostnames the provider itself serves besides its bundled base URL's
-	 * host — exact names or `*.` suffixes for per-account endpoints. Together with
+	 * host — per-account endpoints such as Copilot's plan hosts. Together with
 	 * that host they define the provider's own endpoint, which tells first-party
 	 * traffic from a custom gateway that reuses the provider id.
 	 */
@@ -661,8 +661,6 @@ export const AXES: Readonly<Record<string, AxisDef>> = {
 	"max-tokens-ceiling": { key: "maxTokensCeiling", set: "catalog", shape: "scalar" },
 	"long-context-cost": { key: "longContext", set: "catalog", shape: "object" },
 	"prompt-cache": { key: "promptCache", set: "catalog", shape: "object" },
-	/** Idle compaction grace in seconds for the provider's own endpoint, not a cache lifetime. */
-	"idle-compaction-delay": { key: "idleCompactionDelay", set: "catalog", shape: "scalar" },
 	/**
 	 * The lane rewards routing related requests — Task siblings, forks, explicit
 	 * `--prompt-cache-key` callers — under one shared prompt-cache key instead of

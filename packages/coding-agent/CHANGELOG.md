@@ -12,7 +12,7 @@
 
 ### Changed
 
-- Idle compaction uses provider-specific delays, skips local endpoints and first-party Codex by default, and supports per-model or provider overrides. ([#24578](https://github.com/can1357/oh-my-pi/pull/24578) by [@ultravioletcatastrophe](https://github.com/ultravioletcatastrophe))
+- Automatic idle compaction follows the model’s prompt cache lifetime and skips local models and first-party Codex by default, except on cold model switches. Set `compaction.idleModelOverrides` for exceptions. Longer cache lifetimes also let `wait` stay idle for up to 30 minutes. ([#24578](https://github.com/can1357/oh-my-pi/pull/24578) by [@ultravioletcatastrophe](https://github.com/ultravioletcatastrophe))
 - `tab.screenshot()` captures JPEG and WebP images in a single pass when you don't request change detection ([#24648](https://github.com/can1357/oh-my-pi/pull/24648) by [@wolfiesch](https://github.com/wolfiesch))
 - `/btw` and mid-turn asides can also look things up with `find`, `ast_grep`, `web_search` and read-only `lsp`, and in Tern list and read blocks. Lookups that do more than read, such as `ssh://` paths, are now refused
 - In Tern, `/btw` and mid-turn asides can open new blocks, tabs, sessions and files when you ask; turn off `btw.ternActions` to stop them
