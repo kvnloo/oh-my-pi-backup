@@ -283,6 +283,29 @@ describe("AgentSession shake", () => {
 			expect(branchToolResults()[0]!.prunedAt).toBeGreaterThan(0);
 		});
 
+		it("drops a paste in the newest message that a large tool result follows", async () => {
+			const paste = `\`\`\`\n${"pasted log line\n".repeat(10_000)}\`\`\``;
+			sessionManager.appendMessage(userText(`Find the error:\n${paste}`, Date.now() - 3));
+			sessionManager.appendMessage(
+				assistant([{ type: "toolCall", id: "call_big", name: "bash", arguments: { command: "ls" } }], {
+					stopReason: "toolUse",
+				}),
+			);
+			sessionManager.appendMessage({
+				role: "toolResult",
+				toolCallId: "call_big",
+				toolName: "bash",
+				content: [{ type: "text", text: "listed file\n".repeat(5_000) }],
+				isError: false,
+				timestamp: Date.now(),
+			});
+
+			expect(await session.shake("elide")).toMatchObject({ toolResultsDropped: 0, blocksDropped: 1 });
+			const text = JSON.stringify(branchUsers().at(-1)?.content);
+			expect(text).toContain("Find the error:");
+			expect(text).not.toContain("pasted log line");
+		});
+
 		it("does not commit an asynchronous shake to a different branch", async () => {
 			seedToolResult("X".repeat(4_000));
 			appendRecentProtectedTail();

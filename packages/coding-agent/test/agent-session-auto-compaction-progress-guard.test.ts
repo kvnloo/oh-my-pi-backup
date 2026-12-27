@@ -724,6 +724,81 @@ describe("AgentSession auto-compaction progress guard", () => {
 		const kept = JSON.stringify(sessionManager.buildSessionContext().messages);
 		expect(kept).toContain("Find the error:");
 		expect(kept).not.toContain("pasted log line");
+		if (message === "newest") expect(kept).toContain("earlier answer");
+	});
+
+	it.each([
+		{ name: "drops the paste when a summary would lose it too", historyLines: 25_000, reads: 3, keeps: "history" },
+		{ name: "keeps the paste when a summary alone makes room", historyLines: 32_000, reads: 0, keeps: "paste" },
+		{
+			name: "keeps the paste when dropping it makes too little room",
+			historyLines: 50_000,
+			reads: 0,
+			keeps: "paste",
+		},
+	])("$name on an overflow with shake before a summary", async ({ historyLines, reads, keeps }) => {
+		cfgCompactionMethodOrder.set(session.settings, ["shake", "soft"]);
+		cfgContextPromotionEnabled.set(session.settings, false);
+		const { resume } = spyLoop();
+		sessionManager.appendMessage(
+			assistant({ content: [{ type: "text", text: "earlier answer line\n".repeat(historyLines) }] }),
+		);
+		const paste = `\`\`\`\n${"pasted log line\n".repeat(10_000)}\`\`\``;
+		sessionManager.appendMessage({ role: "user", content: `Find the error:\n${paste}`, timestamp: Date.now() });
+		for (let i = 0; i < reads; i++) {
+			const toolCallId = `call-read-${i}`;
+			sessionManager.appendMessage(
+				assistant({
+					content: [{ type: "toolCall", id: toolCallId, name: "read", arguments: { path: `log-${i}.ts` } }],
+					stopReason: "toolUse",
+				}),
+			);
+			sessionManager.appendMessage({
+				role: "toolResult",
+				toolCallId,
+				toolName: "read",
+				content: [{ type: "text", text: `source of file ${i}\n`.repeat(1_800) }],
+				isError: false,
+				timestamp: Date.now(),
+			});
+		}
+
+		await endTurn(overflow(), { persist: true });
+
+		expect(resume).toHaveBeenCalledTimes(1);
+		const kept = JSON.stringify(sessionManager.buildSessionContext().messages);
+		expect({
+			history: kept.includes("earlier answer line"),
+			paste: kept.includes("pasted log line"),
+			reads: kept.split(`source of file ${reads - 1}`).length - 1,
+			summarized: lastCompaction() !== undefined,
+		}).toEqual({
+			history: keeps === "history",
+			paste: keeps === "paste",
+			reads: reads > 0 ? 1_800 : 0,
+			summarized: keeps === "paste",
+		});
+	});
+
+	it("does not retry when the pass is cancelled as the newest message's paste is dropped", async () => {
+		cfgCompactionMethodOrder.set(session.settings, ["shake"]);
+		cfgContextPromotionEnabled.set(session.settings, false);
+		compactHookEnabled = false;
+		const { resume } = spyLoop();
+		const paste = `\`\`\`\n${"pasted log line\n".repeat(60_000)}\`\`\``;
+		sessionManager.appendMessage({ role: "user", content: `Find the error:\n${paste}`, timestamp: Date.now() });
+		const ends: { aborted: boolean; willRetry: boolean }[] = [];
+		session.subscribe(event => {
+			// The saved edit announces its transcript marker before the shake returns.
+			if (event.type === "message_start" && event.message.role === "compactionSummary") session.abortCompaction();
+			if (event.type === "auto_compaction_end") ends.push({ aborted: event.aborted, willRetry: event.willRetry });
+		});
+
+		await endTurn(overflow(), { persist: true });
+
+		expect(JSON.stringify(sessionManager.buildSessionContext().messages)).not.toContain("pasted log line");
+		expect(ends).toEqual([{ aborted: true, willRetry: false }]);
+		expect(resume).not.toHaveBeenCalled();
 	});
 
 	it.each([
