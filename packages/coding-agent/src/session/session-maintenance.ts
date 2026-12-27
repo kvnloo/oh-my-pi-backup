@@ -6098,16 +6098,20 @@ export class SessionMaintenance {
 		const preparation = prepareCompaction(branch, settings, model, this.#tokenizer);
 		// The kept messages are the end of the branch, so any user message among them means the newest one is.
 		if (!preparation?.recentMessages.some(message => message.role === "user")) return true;
-		const summarizedTokens = this.#tokenizer.countMessages(preparation.messagesToSummarize, {
-			excludeEncryptedReasoning: true,
-		});
+		const replacedTokens =
+			this.#projectCurrentBranchContextTokens() -
+			this.#projectCompactedContextTokens({
+				summary: "",
+				tokensBefore: 0,
+				firstKeptEntryId: preparation.firstKeptEntryId,
+			});
 		const [summarizer = model] = this.#getCompactionModelCandidates(this.#host.modelRegistry.getAvailable());
 		const summaryTokens = regularSummaryMaxTokens(
 			summarizer,
 			settings.reserveTokens ?? DEFAULT_RESERVE_TOKENS,
 			settings.summaryMaxTokens,
 		);
-		return !this.#compactionCreatedRetryFit(summarizedTokens - summaryTokens);
+		return !this.#compactionCreatedRetryFit(replacedTokens - summaryTokens);
 	}
 
 	/**
@@ -7508,6 +7512,7 @@ export class SessionMaintenance {
 							},
 						});
 					}
+					autoCompactionSignal.throwIfAborted();
 				}
 				if (!preparation) {
 					const noProgressDeadEnd = reason !== "idle" && !frameRescueCreatedHeadroom && !retryFits;
@@ -8430,6 +8435,13 @@ export class SessionMaintenance {
 				noProgressDeadEnd = true;
 			}
 		}
+		// The summary is already saved, so a cancel only stops what would follow it.
+		const cancelled = autoCompactionSignal.aborted;
+		if (cancelled) {
+			retryFits = false;
+			hasHeadroom = false;
+			noProgressDeadEnd = false;
+		}
 
 		if (
 			rescueRan &&
@@ -8459,7 +8471,10 @@ export class SessionMaintenance {
 			}
 		}
 
-		await emitAuto({ type: "auto_compaction_end", action, result, aborted: false, willRetry }, detachPostCommit);
+		await emitAuto(
+			{ type: "auto_compaction_end", action, result, aborted: false, willRetry: willRetry && !cancelled },
+			detachPostCommit,
+		);
 
 		if (retryFits) {
 			this.#host.scheduleAgentContinue({
