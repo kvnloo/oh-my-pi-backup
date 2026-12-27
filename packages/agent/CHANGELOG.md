@@ -11,6 +11,7 @@
 ### Fixed
 
 - Soft compaction rejects blank history or turn summaries before they can replace the original conversation ([#24351](https://github.com/can1357/oh-my-pi/pull/24351) by [@iFwu](https://github.com/iFwu)).
+- `/compact` no longer drops the end of a message too large to summarize: it now stops and suggests `/compact shake` or `/compact spotlight` ([#24314](https://github.com/can1357/oh-my-pi/pull/24314) by [@ArcueidMP](https://github.com/ArcueidMP)).
 ### Fixed
 
 - Shake and tool-output pruning presets now keep answered `ask` calls and their results ([#24075](https://github.com/can1357/oh-my-pi/issues/24075)).
