@@ -8,6 +8,7 @@ import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { CustomTool } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/types";
+import * as mcpClient from "@oh-my-pi/pi-coding-agent/mcp/client";
 import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
 import { applyMcpToggleRuntime } from "@oh-my-pi/pi-coding-agent/modes/components/extensions/mcp-runtime";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
@@ -429,6 +430,41 @@ describe("config file edits under a running session", () => {
 		await session.prompt("on the other branch");
 		expect(sent[0]!.toolNames).not.toContain("find");
 		expect(sent.at(-1)!.toolNames).toContain("find");
+	});
+
+	it("declares a user-enabled server when its automatic startup retry succeeds", async () => {
+		const { session, sent } = await start(CODEX);
+		await session.setActiveToolsByName(["read"]);
+		await session.newSession();
+		await session.prompt("fresh");
+		const cwd = kits[0]!.dir.path();
+		const manager = new MCPManager(cwd);
+		manager.setOnToolsChanged(tools => session.refreshMCPTools(tools));
+		vi.spyOn(mcpClient, "connectToServer").mockRejectedValueOnce(
+			new mcpClient.MCPConnectionTimeoutError("slow", 100),
+		);
+		try {
+			const args = [path.join(import.meta.dir, "fixtures/readiness-mcp.ts")];
+			await applyMcpToggleRuntime({
+				name: "slow",
+				cwd,
+				manager,
+				session,
+				enabled: true,
+				loadConfigs: async () => ({
+					configs: { slow: { command: process.execPath, args } },
+					sources: {},
+					exaApiKeys: [],
+				}),
+			});
+			await manager.waitForPendingConnections();
+			await settle(session);
+			expect(session.getActiveToolNames()).toContain("mcp__slow_srv_marker");
+			await session.prompt("after retry");
+			expect(sent.at(-1)!.toolNames).toContain("mcp__slow_srv_marker");
+		} finally {
+			await manager.disconnectAll();
+		}
 	});
 
 	it("keeps the warm head when a canceled enable is followed by a background connection of the same name", async () => {
