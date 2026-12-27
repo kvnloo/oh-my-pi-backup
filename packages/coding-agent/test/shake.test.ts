@@ -1228,8 +1228,8 @@ describe("AgentSession shake", () => {
 			endTurn();
 			await session.waitForIdle();
 
-			// Shake fires once; a one-shot fallback replaces the loop. Its dead-end rescue shakes once more.
-			expect(shakeSpy.mock.calls.map(([, options]) => options?.config?.newestUserBlocks)).toEqual([undefined, true]);
+			// Shake fires once; a one-shot fallback replaces the loop.
+			expect(shakeSpy).toHaveBeenCalledTimes(1);
 			const shakeEnd = findEvent("auto_compaction_end", "shake");
 			expect(shakeEnd?.type === "auto_compaction_end" && shakeEnd.errorMessage).toMatch(
 				/trying the next preferred compaction method/i,
@@ -1255,11 +1255,8 @@ describe("AgentSession shake", () => {
 			endTurn();
 			await session.waitForIdle();
 
-			// The fallback's dead-end rescue shakes once more.
-			const passes = shakeSpy.mock.calls.map(([, options]) =>
-				options?.config?.newestUserBlocks ? "rescue" : options?.useSpotlight ? "spotlight" : "shake",
-			);
-			expect(passes).toEqual(fallsBack ? ["spotlight", "shake", "rescue"] : ["spotlight", "shake"]);
+			expect(shakeSpy).toHaveBeenCalledTimes(2);
+			expect(shakeSpy.mock.calls.map(([, options]) => options?.useSpotlight)).toEqual([true, false]);
 			expect(findEvent("auto_compaction_start", "context-full") !== undefined).toBe(fallsBack);
 		});
 

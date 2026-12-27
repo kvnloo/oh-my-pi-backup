@@ -120,7 +120,7 @@ describe("AgentSession auto-compaction progress guard", () => {
 		modelRegistry = new ModelRegistry(authStorage);
 	});
 
-	function createTestSession(manager: SessionManager): AgentSession {
+	function createTestSession(manager: SessionManager, systemPrompt = "Test"): AgentSession {
 		// Production hook boundary with a canned `session_before_compact` summary,
 		// without compiling a temporary extension per test.
 		const extensionRunner = {
@@ -152,7 +152,7 @@ describe("AgentSession auto-compaction progress guard", () => {
 		if (!bundled) throw new Error("Expected built-in anthropic model to exist");
 		// Pin window/output: every usage figure below is tuned to a 200k/64k threshold.
 		const model = { ...bundled, contextWindow: 200_000, maxTokens: 64_000 };
-		const agent = new Agent({ initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] } });
+		const agent = new Agent({ initialState: { model, systemPrompt: [systemPrompt], tools: [], messages: [] } });
 		return new AgentSession({
 			agent,
 			sessionManager: manager,
@@ -871,6 +871,30 @@ describe("AgentSession auto-compaction progress guard", () => {
 			expect(JSON.stringify(sessionManager.buildSessionContext().messages)).toContain("pasted log line");
 		},
 	);
+
+	it("keeps a fitting paste when shake and a summary stay above a low threshold after a finished reply", async () => {
+		await session.dispose();
+		sessionManager = SessionManager.inMemory();
+		session = createTestSession(sessionManager, "word ".repeat(23_000));
+		cfgCompactionMethodOrder.set(session.settings, ["shake", "soft"]);
+		cfgCompactionThresholdTokens.set(session.settings, 40_000);
+		cfgContextPromotionEnabled.set(session.settings, false);
+		spyLoop();
+		sessionManager.appendMessage(
+			assistant({ content: [{ type: "text", text: "earlier answer line\n".repeat(10_000) }] }),
+		);
+		const paste = `\`\`\`\n${"pasted log line\n".repeat(1_000)}\`\`\``;
+		sessionManager.appendMessage({ role: "user", content: `Find the error:\n${paste}`, timestamp: Date.now() });
+		session.agent.replaceMessages(session.buildDisplaySessionContext().messages);
+
+		await endTurn(
+			assistant({ content: [{ type: "text", text: "Found it." }], stopReason: "stop", usage: usage(83_000) }),
+			{ persist: true },
+		);
+
+		expect(lastCompaction()?.summary).toBe("compacted");
+		expect(JSON.stringify(sessionManager.buildSessionContext().messages)).toContain("pasted log line");
+	});
 
 	it("retries an overflow that shake alone brings back inside the window but not below a low threshold", async () => {
 		cfgCompactionMethodOrder.set(session.settings, ["shake"]);
