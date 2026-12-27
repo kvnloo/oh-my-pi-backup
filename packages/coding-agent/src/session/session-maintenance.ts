@@ -29,6 +29,7 @@ import {
 	compactionContextTokens,
 	countResponsesHistoryTokens,
 	createCompactionSummaryMessage,
+	DEFAULT_RESERVE_TOKENS,
 	DEFAULT_SHAKE_CONFIG,
 	type CompactionSettings as EngineCompactionSettings,
 	effectiveReserveTokens,
@@ -38,6 +39,7 @@ import {
 	planProgressiveShake,
 	prepareCompaction,
 	promptBudgetTokens,
+	regularSummaryMaxTokens,
 	RESCUE_SHAKE_CONFIG,
 	remoteCompactionPolicyModel,
 	remotePreserveReusable,
@@ -512,6 +514,8 @@ interface SpeculationRun {
 }
 
 const NO_METHODS: ReadonlySet<CompactionMethod> = new Set();
+
+const NEWEST_BLOCKS_SHAKE_CONFIG: ShakeConfig = { ...RESCUE_SHAKE_CONFIG, newestUserBlocks: "only" };
 
 /** Summary output a bridge compaction is priced at (measured remote summaries run ~3–5k tokens). */
 const BRIDGE_SUMMARY_TOKENS = 5_000;
@@ -1376,7 +1380,8 @@ export class SessionMaintenance {
 
 		const wire = this.#thinkingWire();
 		const config = this.#withPlanProtection<ShakeConfig>({
-			...(opts.config ?? AGGRESSIVE_SHAKE_CONFIG),
+			// Only the manual `/shake` command passes no config.
+			...(opts.config ?? { ...AGGRESSIVE_SHAKE_CONFIG, newestUserBlocks: true }),
 			keepBoundaryId: this.#readBoundaryId(branchEntries),
 			thinkingSavings: message => this.#thinkingSavings(message, wire),
 		});
@@ -5938,13 +5943,15 @@ export class SessionMaintenance {
 	 * prior behavior). A model that stands on another compaction boundary (see
 	 * `BuildSessionContextOptions.model`) is judged on its own rebuilt context,
 	 * so a switch never lands on re-expanded history its window cannot hold.
+	 * `freedTokens` is what a reduction under consideration would take off the
+	 * context.
 	 */
-	contextFitsModel(model: Model, excludedMessage?: AssistantMessage): boolean {
+	contextFitsModel(model: Model, excludedMessage?: AssistantMessage, freedTokens = 0): boolean {
 		const contextWindow = model.contextWindow ?? 0;
 		if (contextWindow <= 0) return true;
 		const fitBudget = Math.max(
 			0,
-			contextWindow - resolveBudgetReserveTokens(contextWindow, this.#compactionSettings),
+			contextWindow - resolveBudgetReserveTokens(contextWindow, this.#compactionSettings) + freedTokens,
 		);
 		const messages = this.#host.messages();
 		const activeExcludedMessage = excludedMessage && messages.includes(excludedMessage) ? excludedMessage : undefined;
@@ -6070,8 +6077,37 @@ export class SessionMaintenance {
 	 * compacted from overflow down to ~150k is retryable even though it sits above
 	 * `0.8 × 170k` (PR #3412 review).
 	 */
-	#compactionCreatedRetryFit(): boolean {
-		return this.#model ? this.contextFitsModel(this.#model) : true;
+	#compactionCreatedRetryFit(freedTokens = 0): boolean {
+		return this.#model ? this.contextFitsModel(this.#model, undefined, freedTokens) : true;
+	}
+
+	/**
+	 * Whether a retry that does not fit would fit without the large blocks in the newest user message, and a
+	 * summary that keeps that message whole would not make room on its own.
+	 */
+	#newestBlocksBlockRetry(): boolean {
+		const model = this.#model;
+		if (!model) return false;
+		const branch = this.#host.sessionManager.getModelBranch();
+		const { tokensFreed } = planProgressiveShake(branch, this.#tokenizer, {
+			...NEWEST_BLOCKS_SHAKE_CONFIG,
+			keepBoundaryId: this.#readBoundaryId(branch),
+		});
+		if (tokensFreed === 0 || !this.#compactionCreatedRetryFit(tokensFreed)) return false;
+		const settings = this.#compactionSettings;
+		const preparation = prepareCompaction(branch, settings, model, this.#tokenizer);
+		// The kept messages are the end of the branch, so any user message among them means the newest one is.
+		if (!preparation?.recentMessages.some(message => message.role === "user")) return true;
+		const summarizedTokens = this.#tokenizer.countMessages(preparation.messagesToSummarize, {
+			excludeEncryptedReasoning: true,
+		});
+		const [summarizer = model] = this.#getCompactionModelCandidates(this.#host.modelRegistry.getAvailable());
+		const summaryTokens = regularSummaryMaxTokens(
+			summarizer,
+			settings.reserveTokens ?? DEFAULT_RESERVE_TOKENS,
+			settings.summaryMaxTokens,
+		);
+		return !this.#compactionCreatedRetryFit(summarizedTokens - summaryTokens);
 	}
 
 	/**
@@ -8711,23 +8747,31 @@ export class SessionMaintenance {
 			const spotlightFailed = action === "spotlight" && result.usedSpotlight === false;
 			const spotlightUnavailable = spotlightFailed && !this.#isSpotlightAvailable();
 			if (
-				lastMethod &&
+				(lastMethod || reason === "overflow") &&
 				willRetry &&
 				!spotlightFailed &&
 				((reason === "overflow" && !reclaimed) || stillOverThreshold)
 			) {
-				// No method is left, so what counts is whether the retry fits the window. When it does not, the newest
-				// user message gives up its large blocks. After another method the dead-end rescue does the same.
+				// When the retry does not fit the window, the newest user message gives up its large blocks: as a last
+				// resort when no method is left, else only if that spares the history from a summary.
 				if (this.#dropUnactionableTrailingTurn(reason)) this.#host.rebaseAfterCompaction();
+				let rescueConfig: ShakeConfig | undefined;
 				if ((reason === "overflow" && !reclaimed) || !this.#compactionCreatedRetryFit()) {
-					const rescued = await this.#host.shake("elide", { config: RESCUE_SHAKE_CONFIG, signal });
+					if (lastMethod) rescueConfig = RESCUE_SHAKE_CONFIG;
+					else if (this.#newestBlocksBlockRetry()) rescueConfig = NEWEST_BLOCKS_SHAKE_CONFIG;
+				}
+				if (rescueConfig) {
+					const rescued = await this.#host.shake("elide", { config: rescueConfig, signal });
+					signal.throwIfAborted();
 					if (countShakenItems(rescued) > 0) {
 						reclaimed = true;
 						result = { ...result, tokensFreed: result.tokensFreed + rescued.tokensFreed };
 						this.#host.rebaseAfterCompaction();
 					}
 				}
-				stillOverThreshold = !reclaimed || !this.#compactionCreatedRetryFit();
+				if (lastMethod || rescueConfig) {
+					stillOverThreshold = !reclaimed || !this.#compactionCreatedRetryFit();
+				}
 			}
 			const shouldFallBack =
 				spotlightFailed ||

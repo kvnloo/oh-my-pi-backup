@@ -250,7 +250,11 @@ export const MAX_SUMMARY_TOKENS = DEFAULT_RESERVE_TOKENS;
  * fraction under {@link MAX_SUMMARY_TOKENS}; a positive configured
  * `summaryMaxTokens` replaces it, bounded by the summarizer's output limit.
  */
-function regularSummaryMaxTokens(model: Model, reserveTokens: number, summaryMaxTokens: number | undefined): number {
+export function regularSummaryMaxTokens(
+	model: Model,
+	reserveTokens: number,
+	summaryMaxTokens: number | undefined,
+): number {
 	if (summaryMaxTokens === undefined || !Number.isFinite(summaryMaxTokens) || summaryMaxTokens <= 0) {
 		return Math.min(Math.floor(0.8 * reserveTokens), MAX_SUMMARY_TOKENS);
 	}

@@ -15,7 +15,7 @@
  *
  * Text the user typed is never trimmed; only large fenced/XML blocks inside
  * their older messages are. Their newest message loses such a block only in a
- * rescue pass (`ShakeConfig.newestUserBlocks`).
+ * rescue pass or a manual `/shake` (`ShakeConfig.newestUserBlocks`).
  *
  * Assistant thinking is a candidate whenever the caller measures what dropping
  * it saves on the wire (`ShakeConfig.thinkingSavings`); it is only ever elided
@@ -94,10 +94,11 @@ export interface ShakeConfig {
 	 */
 	compactStage?: boolean;
 	/**
-	 * Whether large fenced/XML blocks in the newest user message are eligible. Off by default: only a rescue, after
-	 * the usual compaction did not free enough room, sets it.
+	 * Whether large fenced/XML blocks in the newest user message are eligible; `"only"` leaves everything else
+	 * alone. Off by default: only manual `/shake` and a rescue, when the usual compaction does not free enough room,
+	 * set it.
 	 */
-	newestUserBlocks?: boolean;
+	newestUserBlocks?: boolean | "only";
 	/**
 	 * Context tokens the next request stops sending when an assistant turn drops
 	 * its thinking blocks; `undefined` when the provider replays the turn
@@ -116,10 +117,10 @@ export const DEFAULT_SHAKE_CONFIG: ShakeConfig = {
 };
 
 /**
- * Manual `/shake`: aggressive — no savings threshold and trims eligible
- * regions across history, artifact recovery reads included (the user's full
- * escape hatch). Still keeps a small recent tail so it cannot strip the tool
- * results the agent is currently working from (#7776).
+ * Aggressive: no savings threshold and trims eligible regions across history,
+ * artifact recovery reads included. Manual `/shake`, the user's full escape
+ * hatch, adds `newestUserBlocks`. Still keeps a small recent tail so it cannot
+ * strip the tool results the agent is currently working from (#7776).
  */
 export const AGGRESSIVE_SHAKE_CONFIG: ShakeConfig = {
 	protectTokens: 4_000,
@@ -737,6 +738,7 @@ function scanBranchRegions(
 	const regions: ShakeRegion[] = [];
 
 	for (let i = boundaryIndex; i < n; i++) {
+		if (config.newestUserBlocks === "only" && i !== lastUserEntryIndex) continue;
 		const entry = entries[i];
 		const turnIndex = turnByEntry[i];
 		const inProtectTail = accumulatedAfter[i] < config.protectTokens;

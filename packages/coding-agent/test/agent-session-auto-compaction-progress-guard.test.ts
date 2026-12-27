@@ -26,6 +26,7 @@ import {
 	cfgCompactionKeepRecentTokens,
 	cfgCompactionMethodOrder,
 	cfgCompactionReserveTokens,
+	cfgCompactionSummaryMaxTokens,
 	cfgCompactionSupersedeReads,
 	cfgCompactionThresholdPercent,
 	cfgCompactionThresholdTokens,
@@ -717,6 +718,7 @@ describe("AgentSession auto-compaction progress guard", () => {
 			);
 		}
 		sessionManager.appendMessage({ role: "user", content: `Find the error:\n${paste}`, timestamp: Date.now() });
+		session.agent.replaceMessages(session.buildDisplaySessionContext().messages);
 
 		await endTurn(overflow(), { compacts, persist: true });
 
@@ -728,22 +730,45 @@ describe("AgentSession auto-compaction progress guard", () => {
 	});
 
 	it.each([
-		{ name: "drops the paste when a summary would lose it too", historyLines: 25_000, reads: 3, keeps: "history" },
-		{ name: "keeps the paste when a summary alone makes room", historyLines: 32_000, reads: 0, keeps: "paste" },
 		{
-			name: "keeps the paste when dropping it makes too little room",
-			historyLines: 50_000,
+			name: "drops the paste when a summary would lose it too",
+			historyLines: 24_000,
+			pasteLines: 10_000,
+			reads: 3,
+			keeps: "history",
+		},
+		{
+			name: "keeps the paste when a summary alone makes room",
+			historyLines: 30_000,
+			pasteLines: 10_000,
 			reads: 0,
 			keeps: "paste",
 		},
-	])("$name on an overflow with shake before a summary", async ({ historyLines, reads, keeps }) => {
+		{
+			name: "keeps the paste when dropping it makes too little room",
+			historyLines: 40_000,
+			pasteLines: 40_000,
+			reads: 0,
+			keeps: "paste",
+		},
+		{
+			name: "keeps the paste when a summary capped at 1,000 tokens makes room",
+			historyLines: 30_000,
+			pasteLines: 40_000,
+			reads: 0,
+			keeps: "paste",
+			summaryMaxTokens: 1_000,
+		},
+	])("$name on an overflow with shake before a summary", async testCase => {
+		const { historyLines, pasteLines, reads, keeps, summaryMaxTokens } = testCase;
+		cfgCompactionSummaryMaxTokens.set(session.settings, summaryMaxTokens);
 		cfgCompactionMethodOrder.set(session.settings, ["shake", "soft"]);
 		cfgContextPromotionEnabled.set(session.settings, false);
 		const { resume } = spyLoop();
 		sessionManager.appendMessage(
 			assistant({ content: [{ type: "text", text: "earlier answer line\n".repeat(historyLines) }] }),
 		);
-		const paste = `\`\`\`\n${"pasted log line\n".repeat(10_000)}\`\`\``;
+		const paste = `\`\`\`\n${"pasted log line\n".repeat(pasteLines)}\`\`\``;
 		sessionManager.appendMessage({ role: "user", content: `Find the error:\n${paste}`, timestamp: Date.now() });
 		for (let i = 0; i < reads; i++) {
 			const toolCallId = `call-read-${i}`;
@@ -762,6 +787,7 @@ describe("AgentSession auto-compaction progress guard", () => {
 				timestamp: Date.now(),
 			});
 		}
+		session.agent.replaceMessages(session.buildDisplaySessionContext().messages);
 
 		await endTurn(overflow(), { persist: true });
 
@@ -790,7 +816,7 @@ describe("AgentSession auto-compaction progress guard", () => {
 		const ends: { aborted: boolean; willRetry: boolean }[] = [];
 		session.subscribe(event => {
 			// The saved edit announces its transcript marker before the shake returns.
-			if (event.type === "message_start" && event.message.role === "compactionSummary") session.abortCompaction();
+			if (event.type === "message_start" && event.message.role === "custom") session.abortCompaction();
 			if (event.type === "auto_compaction_end") ends.push({ aborted: event.aborted, willRetry: event.willRetry });
 		});
 
