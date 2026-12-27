@@ -12,10 +12,23 @@ import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import * as ai from "@oh-my-pi/pi-ai";
 import { Effort } from "@oh-my-pi/pi-ai";
+import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { createAssistantMessage } from "./helpers";
 
 const model = getBundledModel("anthropic", "claude-sonnet-4-5");
+const chatModel = buildModel({
+	api: "openai-completions",
+	provider: "lm-studio",
+	id: "local-chat",
+	name: "Local Chat",
+	baseUrl: "http://127.0.0.1:1234/v1",
+	reasoning: false,
+	input: ["text"],
+	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	contextWindow: 8192,
+	maxTokens: 1024,
+});
 const reply = (text: string, stopReason: AssistantMessage["stopReason"] = "stop") =>
 	createAssistantMessage([{ type: "text", text }], stopReason);
 const errorReply = (errorMessage: string): AssistantMessage => ({
@@ -133,6 +146,43 @@ describe("handoff helpers", () => {
 		expect(options).toMatchObject({ ...routing, toolChoice: "none", reasoning: Effort.Medium });
 	});
 
+	test("keeps the Chat Completions tool schemas without a cache-busting tool_choice or tool dispatch", async () => {
+		const execute = vi.fn(probeTool.execute);
+		const context = { ...handoffContext(), tools: [{ ...probeTool, execute }] };
+		let body: Record<string, unknown> | undefined;
+		const chunk = (delta: object, finish_reason: string | null = null) =>
+			`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+		const document = await generateHandoffFromContext(context, chatModel, {
+			streamOptions: {
+				...routing,
+				toolChoice: "auto",
+				fetch: async (_url, init) => {
+					body = JSON.parse(String(init?.body));
+					return new Response(
+						chunk({ role: "assistant", content: "## Goal\nContinue" }) +
+							chunk({
+								tool_calls: [
+									{
+										index: 0,
+										id: "call_probe",
+										type: "function",
+										function: { name: probeTool.name, arguments: "{}" },
+									},
+								],
+							}) +
+							chunk({}, "tool_calls") +
+							"data: [DONE]\n\n",
+						{ headers: { "Content-Type": "text/event-stream" } },
+					);
+				},
+			},
+		});
+		expect(document).toBe("## Goal\nContinue");
+		expect(execute).not.toHaveBeenCalled();
+		expect(body).toMatchObject({ tools: [{ type: "function", function: { name: probeTool.name } }] });
+		expect(body).not.toHaveProperty("tool_choice");
+	});
+
 	test("generateHandoffFromContext retries auto-only tool_choice rejection with live tools", async () => {
 		const spy = vi
 			.spyOn(ai, "completeSimple")
@@ -162,7 +212,7 @@ describe("handoff helpers", () => {
 				errorReply("400 Bad Request: Only a tool_choice of 'auto' is supported for this model; param=tool_choice"),
 			);
 		await expect(
-			generateHandoffFromContext(handoffContext(), model, { streamOptions: routing, liveSession: true }),
+			generateHandoffFromContext(handoffContext(), chatModel, { streamOptions: routing, liveSession: true }),
 		).rejects.toThrow("tool_choice");
 		expect(spy.mock.calls.map(([, , options]) => options?.toolChoice)).toEqual(["none"]);
 	});

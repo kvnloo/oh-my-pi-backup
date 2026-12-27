@@ -1194,7 +1194,7 @@ async function summarizeConversationWindow(
 export interface HandoffOptions {
 	/** Live agent system prompt — passed verbatim so providers hit the cached prefix. */
 	systemPrompt: string[];
-	/** Live agent tool list — same purpose. Forced to `toolChoice: "none"`. */
+	/** Live agent tool list — passed verbatim so providers hit the cached prefix. */
 	tools?: Tool[];
 	customInstructions?: string;
 	convertToLlm?: ConvertToLlm;
@@ -1265,9 +1265,10 @@ export interface HandoffFromContextOptions {
  * `streamOptions` that mirror the live turn's cache routing. That keeps the
  * cache-preserving context construction in the host (which owns the transform
  * pipeline) while this function centralizes the handoff request contract:
- * cache-first `toolChoice: "none"`, clamped reasoning effort, one retry for
- * auto-only `tool_choice` providers, oneshot telemetry, text-only extraction,
- * and provider-error mapping.
+ * text-only extraction, clamped reasoning effort, telemetry, and error mapping.
+ * Isolated Chat Completions calls omit `tool_choice`: some servers strip tool
+ * definitions on `"none"` even when the supplied tool list is unchanged. The
+ * one-shot reads text and never dispatches tool calls.
  */
 export async function generateHandoffFromContext(
 	context: Context,
@@ -1289,7 +1290,7 @@ export async function generateHandoffFromContext(
 		// Hitting the cap ends with `stopReason: "length"`, rejected below.
 		maxTokens: MAX_SUMMARY_TOKENS,
 		...(!options.conversationShaped && { reasoning: resolveCompactionEffort(model, options.thinkingLevel) }),
-		toolChoice: "none",
+		toolChoice: model.api === "openai-completions" && !model.transport && !options.liveSession ? undefined : "none",
 	};
 	let response = await instrumentedCompleteSimple(model, context, requestOptions, {
 		telemetry: options.telemetry,

@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- Chat Completions handoffs keep prompt prefixes reusable on local servers that drop tool definitions when tool calling is disabled.
 - Soft compaction rejects blank history or turn summaries before they can replace the original conversation ([#24351](https://github.com/can1357/oh-my-pi/pull/24351) by [@iFwu](https://github.com/iFwu)).
 ### Fixed
 
