@@ -759,12 +759,24 @@ describe("AgentSession auto-compaction progress guard", () => {
 			keeps: "paste",
 			summaryMaxTokens: 1_000,
 		},
+		{
+			name: "keeps the paste when a summary that replaces an earlier one makes room",
+			earlierSummaryLines: 3_000,
+			historyLines: 10_000,
+			pasteLines: 37_500,
+			reads: 0,
+			keeps: "paste",
+		},
 	])("$name on an overflow with shake before a summary", async testCase => {
-		const { historyLines, pasteLines, reads, keeps, summaryMaxTokens } = testCase;
+		const { earlierSummaryLines, historyLines, pasteLines, reads, keeps, summaryMaxTokens } = testCase;
 		cfgCompactionSummaryMaxTokens.set(session.settings, summaryMaxTokens);
 		cfgCompactionMethodOrder.set(session.settings, ["shake", "soft"]);
 		cfgContextPromotionEnabled.set(session.settings, false);
 		const { resume } = spyLoop();
+		if (earlierSummaryLines) {
+			const firstKept = sessionManager.appendMessage({ role: "user", content: "go on", timestamp: Date.now() });
+			sessionManager.appendCompaction("older summary line\n".repeat(earlierSummaryLines), undefined, firstKept, 0);
+		}
 		sessionManager.appendMessage(
 			assistant({ content: [{ type: "text", text: "earlier answer line\n".repeat(historyLines) }] }),
 		);
@@ -806,10 +818,19 @@ describe("AgentSession auto-compaction progress guard", () => {
 		});
 	});
 
-	it("does not retry when the pass is cancelled as the newest message's paste is dropped", async () => {
-		cfgCompactionMethodOrder.set(session.settings, ["shake"]);
+	it.each([
+		{ pass: "shake", methods: ["shake"] as const, message: "only", aborted: true },
+		{ pass: "summary with nothing to summarize", methods: ["soft"] as const, message: "only", aborted: true },
+		{ pass: "committed summary", methods: ["soft"] as const, message: "newest", aborted: false },
+	])("does not retry when a $pass is cancelled as the $message message's paste is dropped", async testCase => {
+		const { methods, message, aborted } = testCase;
+		if (message === "only") {
+			await session.dispose();
+			sessionManager = SessionManager.inMemory();
+			session = createTestSession(sessionManager);
+		}
+		cfgCompactionMethodOrder.set(session.settings, [...methods]);
 		cfgContextPromotionEnabled.set(session.settings, false);
-		compactHookEnabled = false;
 		const { resume } = spyLoop();
 		const paste = `\`\`\`\n${"pasted log line\n".repeat(60_000)}\`\`\``;
 		sessionManager.appendMessage({ role: "user", content: `Find the error:\n${paste}`, timestamp: Date.now() });
@@ -823,7 +844,7 @@ describe("AgentSession auto-compaction progress guard", () => {
 		await endTurn(overflow(), { persist: true });
 
 		expect(JSON.stringify(sessionManager.buildSessionContext().messages)).not.toContain("pasted log line");
-		expect(ends).toEqual([{ aborted: true, willRetry: false }]);
+		expect(ends).toEqual([{ aborted, willRetry: false }]);
 		expect(resume).not.toHaveBeenCalled();
 	});
 

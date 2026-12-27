@@ -327,7 +327,6 @@ describe("AgentSession payload-rejection 413 handling", () => {
 			window: 8_000,
 			error: PAYLOAD_ERROR_MESSAGE,
 			seed: "y".repeat(60_000),
-			// Dropping the big tool result makes the retry fit.
 			resumed: true,
 		},
 		{
