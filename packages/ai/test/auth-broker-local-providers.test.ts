@@ -269,12 +269,17 @@ describe("logins an auth broker stores but does not serve", () => {
 			await client.oauth.login(UNSERVED, loginCallbacks);
 			const [local] = client.credentials.list(UNSERVED);
 			if (!local || local.credential.type !== "oauth") throw new Error("expected local OAuth credential");
+			const credential = local.credential;
 			expect(local.id).toBeLessThan(0);
-			localDb.updateAuthCredential(-local.id, {
-				...local.credential,
-				access: "access-2",
-				refresh: "refresh-2",
-				expires: Date.now() + 3_600_000,
+			const tryDisable = localDb.tryDisableAuthCredentialIfMatches.bind(localDb);
+			vi.spyOn(localDb, "tryDisableAuthCredentialIfMatches").mockImplementation((...args) => {
+				localDb.updateAuthCredential(-local.id, {
+					...credential,
+					access: "access-2",
+					refresh: "refresh-2",
+					expires: Date.now() + 3_600_000,
+				});
+				return tryDisable(...args);
 			});
 			expect(client.sessions.pin(UNSERVED, "pinned-session", local.id)).toBe(true);
 

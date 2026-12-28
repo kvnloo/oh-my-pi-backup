@@ -205,6 +205,37 @@ describe("OAuth refresh budget", () => {
 		expect(await reopenedCredential()).toMatchObject({ type: "oauth", refresh: "r1" });
 	});
 
+	test("a late rejection on a non-leased locally minting override adopts the stored successor", async () => {
+		const leaseless = new Proxy(store, {
+			get(target, key) {
+				if (typeof key === "string" && key.endsWith("RefreshLease")) return undefined;
+				if (key === "getCredentialRefreshLeaseExpiresAt") return undefined;
+				const value: unknown = Reflect.get(target, key, target);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		let exchanges = 0;
+		const local = new AuthStorage(leaseless, {
+			refreshOAuthCredential: async () => {
+				exchanges += 1;
+				return rotated("r1");
+			},
+			refreshOAuthCredentialMints: true,
+		});
+		try {
+			await local.credentials.set(PROVIDER, [oauth("r1", Date.now() + HOUR_MS)]);
+			const [credentialId] = store.listAuthCredentials(PROVIDER);
+			const recovered = await local.oauth.refresh(credentialId!.id, undefined, {
+				reason: "auth-recovery",
+				rejectedAccess: "access-r0",
+			});
+			expect(recovered.credential).toMatchObject({ type: "oauth", access: "access-r1" });
+			expect(exchanges).toBe(0);
+		} finally {
+			local.close();
+		}
+	});
+
 	test("closing auth storage mid-refresh on a store without leases still saves the rotated token", async () => {
 		// A store without the durable lease concern refreshes outside `refreshStored`.
 		const leaseless = new Proxy(store, {

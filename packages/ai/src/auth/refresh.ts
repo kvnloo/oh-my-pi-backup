@@ -1161,7 +1161,7 @@ export class OAuthRefresher {
 				provider,
 			});
 		}
-		const delegated = this.#deps.override !== undefined || this.#deps.store.refreshOAuthCredential !== undefined;
+		const delegated = credentialId !== undefined && !this.#mintsLocally(credentialId);
 		// The row can move on between a request and its 401, and asking for a
 		// refresh now would replace a token that nobody has seen rejected. A delegated
 		// refresh hands the rejected token to the authoritative store instead.
