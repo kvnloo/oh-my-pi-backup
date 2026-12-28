@@ -691,8 +691,9 @@ export class RateLimits implements LimitsApi {
 			options?.apiKey === undefined ||
 			(await this.#credentialMatchesApiKey(target.credential, options.apiKey));
 		if (!matchesRejectedBearer) {
+			const adoptedSuccessor = target?.credential.type === "oauth";
 			this.#resyncPool(provider);
-			return { switched: hasSibling, adoptedSuccessor: true };
+			return { switched: hasSibling || adoptedSuccessor, adoptedSuccessor };
 		}
 
 		if (target && AIError.isInvalidatedOAuthTokenError(error)) {
@@ -708,7 +709,33 @@ export class RateLimits implements LimitsApi {
 				return { switched: hasSibling };
 			}
 			this.#resyncPool(provider);
-			return { switched: hasSibling, adoptedSuccessor: true };
+			const current = this.#deps.pool.entries(provider).find(entry => entry.id === target.id)?.credential;
+			const adoptedSuccessor =
+				current?.type === "oauth" &&
+				options?.apiKey !== undefined &&
+				!(await this.#credentialMatchesApiKey(current, options.apiKey));
+			if (!adoptedSuccessor) {
+				this.#releaseAffinity(provider, sessionId, sessionCredential, "auth-error");
+				this.#deps.blocks.mark(
+					provider,
+					providerKey,
+					sessionCredential.index,
+					Date.now() + DEFAULT_BLOCK_MS,
+					AUTH_BLOCK_SCOPE,
+				);
+			}
+			return { switched: hasSibling || adoptedSuccessor, adoptedSuccessor };
+		}
+
+		let suspectRefreshed = false;
+		if (target?.credential.type === "oauth" && options?.apiKey !== undefined) {
+			await this.#markSuspectAndResync(provider, target.id, options.apiKey, options?.signal);
+			this.#resyncPool(provider);
+			suspectRefreshed = true;
+			const current = this.#deps.pool.entries(provider).find(entry => entry.id === target.id)?.credential;
+			const adoptedSuccessor =
+				current?.type === "oauth" && !(await this.#credentialMatchesApiKey(current, options.apiKey));
+			if (adoptedSuccessor) return { switched: hasSibling || adoptedSuccessor, adoptedSuccessor: true };
 		}
 
 		this.#releaseAffinity(provider, sessionId, sessionCredential, "auth-error");
@@ -719,7 +746,9 @@ export class RateLimits implements LimitsApi {
 			Date.now() + DEFAULT_BLOCK_MS,
 			AUTH_BLOCK_SCOPE,
 		);
-		if (target) await this.#markSuspectAndResync(provider, target.id, options?.apiKey, options?.signal);
+		if (target && !suspectRefreshed) {
+			await this.#markSuspectAndResync(provider, target.id, options?.apiKey, options?.signal);
+		}
 
 		return { switched: hasSibling };
 	}

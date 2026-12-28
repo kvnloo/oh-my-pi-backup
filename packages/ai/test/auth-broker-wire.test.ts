@@ -300,6 +300,12 @@ describe("auth-broker wire surface", () => {
 			body: JSON.stringify({ heldAccessDigest: "a".repeat(64), extra: true }),
 		});
 		expect(malformed.status).toBe(400);
+		const badDigest = await fetch(`${fx.handle.url}/v1/credential/${id}/refresh?reason=auth-recovery`, {
+			method: "POST",
+			headers: { ...AUTH, "Content-Type": "application/json" },
+			body: JSON.stringify({ heldAccessDigest: "not-a-digest" }),
+		});
+		expect(badDigest.status).toBe(400);
 		expect(refreshToken).not.toHaveBeenCalled();
 		const { entry } = await client.refreshCredential(id);
 		expect(entry).toMatchObject({ id, credential: { access: "access-rotated", refresh: REMOTE_REFRESH_SENTINEL } });

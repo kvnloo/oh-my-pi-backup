@@ -390,7 +390,9 @@ export const clientUsageSummaryResponseSchema: FluentType<ClientUsageSummaryResp
 
 export const credentialRefreshRequestSchema: FluentType<CredentialRefreshRequest> = type({
 	"+": "reject",
-	"heldAccessDigest?": "string",
+	"heldAccessDigest?": type("string").narrow(
+		(value, ctx) => /^[0-9a-f]{64}$/.test(value) || ctx.mustBe("a lowercase SHA-256 hex digest"),
+	),
 });
 
 export const credentialRefreshResponseSchema: FluentType<CredentialRefreshResponse> = type({

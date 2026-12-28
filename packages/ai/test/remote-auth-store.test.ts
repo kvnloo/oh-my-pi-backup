@@ -477,6 +477,55 @@ describe("RemoteAuthCredentialStore + AuthStorage integration", () => {
 		expect(observed.snapshot.credentials.find(entry => entry.id === first.id)?.blocks ?? []).toEqual([]);
 	});
 
+	test.each([false, true])(
+		"a single-account late rejection retries the adopted successor (mirror updated: %s)",
+		async updated => {
+			const [row] = serverStore.listAuthCredentials("anthropic");
+			if (row?.credential.type !== "oauth") throw new Error("expected OAuth row");
+			const staleAccess = row.credential.access;
+			serverStore.updateAuthCredential(row.id, { ...row.credential, expires: Date.now() + 3_600_000 });
+			await serverStorage.credentials.reload();
+			const { store, storage } = await brokerStorage({ streamSnapshots: false, backgroundIdleMs: 0 });
+			serverStore.updateAuthCredential(row.id, {
+				...row.credential,
+				access: "server-access-3",
+				expires: Date.now() + 3_600_000,
+			});
+			await serverStorage.credentials.reload();
+			if (updated) {
+				await store.refreshSnapshot();
+				await storage.credentials.reload();
+			}
+
+			const attempted: string[] = [];
+			const result = await withOAuthAccess(
+				storage,
+				"anthropic",
+				async access => {
+					attempted.push(access.accessToken);
+					if (access.accessToken === staleAccess) {
+						throw new Error("Encountered invalidated oauth token for user, failing request");
+					}
+					return access.accessToken;
+				},
+				{
+					seed: {
+						accessToken: staleAccess,
+						credentialId: row.id,
+						accountId: row.credential.accountId,
+						email: row.credential.email,
+					},
+				},
+			);
+
+			expect(result).toBe("server-access-3");
+			expect(attempted).toEqual(["server-access-1", "server-access-3"]);
+			const observed = await brokerClient().fetchSnapshot();
+			if (observed.status !== 200) throw new Error("expected broker snapshot");
+			expect(observed.snapshot.credentials.find(entry => entry.id === row.id)?.blocks ?? []).toEqual([]);
+		},
+	);
+
 	test("digest recovery reads the broker's stored successor instead of a stale pool cache", async () => {
 		const [row] = serverStore.listAuthCredentials("anthropic");
 		if (row?.credential.type !== "oauth") throw new Error("expected OAuth row");

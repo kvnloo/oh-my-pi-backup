@@ -289,7 +289,7 @@ describe("logins an auth broker stores but does not serve", () => {
 				credentialId: local.id,
 			});
 
-			expect(rotated.switched).toBe(false);
+			expect(rotated.switched).toBe(true);
 			expect(await client.keys.get(UNSERVED)).toBe("access-2");
 			expect(client.oauth.accounts(UNSERVED, "pinned-session").find(account => account.active)?.credentialId).toBe(
 				local.id,
