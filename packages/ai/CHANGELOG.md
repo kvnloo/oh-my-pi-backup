@@ -8,6 +8,10 @@
 - Added `ContextSnapshot.archiveFrames` to report how many snapcompact archive frames were included in the request that produced a reply ([#24363](https://github.com/can1357/oh-my-pi/pull/24363) by [@will-bogusz](https://github.com/will-bogusz)).
 - Codex usage reports now show the purchased credit balance, whether credits are still usable, and whether the plan reports any included usage remaining. These details are available in `UsageReport.credits`, the auth broker and gateway `/v1/usage` endpoint, and `omp usage --json` ([#23397](https://github.com/can1357/oh-my-pi/pull/23397) by [@will-bogusz](https://github.com/will-bogusz)).
 
+### Changed
+
+- Local quota refreshes skip endpoint lookups for providers with no candidate credentials ([#23965](https://github.com/can1357/oh-my-pi/pull/23965) by [@DragonFSKY](https://github.com/DragonFSKY)).
+
 ### Fixed
 
 - Codex usage reports now distinguish an unavailable cache-read count from a reported count of zero ([#23211](https://github.com/can1357/oh-my-pi/pull/23211) by [@will-bogusz](https://github.com/will-bogusz)).
