@@ -872,6 +872,8 @@ export type RotateCredentialOptions = {
 export interface CredentialRotation {
 	switched: boolean;
 	afterSiblingWait?: boolean;
+	/** The target row held a newer bearer than the rejected one, so the retry may use its new bearer once. */
+	adoptedSuccessor?: boolean;
 	retryAtMs?: number;
 	/** Explanation when a restricted pool is blocked and includes an OAuth organization rejection. */
 	poolUnavailableReason?: string;

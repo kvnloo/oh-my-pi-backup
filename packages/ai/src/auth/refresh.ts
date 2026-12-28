@@ -1340,7 +1340,24 @@ export class OAuthRefresher {
 			// The exact credential we are about to refresh — captured before the
 			// await so a definitive failure can CAS-disable the row against the
 			// value we actually attempted (NOT the expires:0 clone below).
-			const attempted = target.credential;
+			let attempted = target.credential;
+			if (
+				reason === "auth-recovery" &&
+				rejectedAccess !== undefined &&
+				!hasRefreshLeases(this.#deps.store, id) &&
+				this.#mintsLocally(id)
+			) {
+				const reloaded = this.#reloadStoredCredential(id);
+				if (!reloaded) {
+					throw new AIError.OAuthError(`OAuth credential no longer exists for provider: ${provider}`, {
+						kind: "token-refresh",
+						provider,
+					});
+				}
+				const successor = this.#successorOf(id, access => access === rejectedAccess);
+				if (successor) return snapshotEntry(id, successor.provider, successor.credential);
+				attempted = reloaded;
+			}
 			// Pass a clone with expires=0 and bypass recent-mint reuse so scheduled
 			// refreshes and direct force-refresh callers mint, unless the stored row
 			// already holds a token the provider has not rejected.

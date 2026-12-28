@@ -225,12 +225,30 @@ describe("OAuth refresh budget", () => {
 		try {
 			await local.credentials.set(PROVIDER, [oauth("r0")]);
 			const [credentialId] = store.listAuthCredentials(PROVIDER);
-			store.updateAuthCredential(credentialId!.id, oauth("r1", Date.now() + HOUR_MS));
+			const refreshExpires = Date.now() + HOUR_MS + 60_000;
+			const successor: Extract<AuthCredential, { type: "oauth" }> = {
+				type: "oauth",
+				access: "access-r1",
+				refresh: "r1",
+				expires: Date.now() + HOUR_MS,
+				refreshExpires,
+				apiEndpoint: "https://successor.example.test",
+			};
+			store.updateAuthCredential(credentialId!.id, successor);
 			const recovered = await local.oauth.refresh(credentialId!.id, undefined, {
 				reason: "auth-recovery",
 				rejectedAccess: "access-r0",
 			});
-			expect(recovered.credential).toMatchObject({ type: "oauth", access: "access-r1" });
+			expect(recovered.credential).toMatchObject({
+				type: "oauth",
+				access: "access-r1",
+				refreshExpires,
+				apiEndpoint: "https://successor.example.test",
+			});
+			expect(store.listAuthCredentials(PROVIDER)[0]?.credential).toMatchObject({
+				refreshExpires,
+				apiEndpoint: "https://successor.example.test",
+			});
 			expect(exchanges).toBe(0);
 
 			const next = await local.oauth.refresh(credentialId!.id, undefined, {

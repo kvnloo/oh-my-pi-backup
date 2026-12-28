@@ -690,27 +690,35 @@ export class RateLimits implements LimitsApi {
 			target === undefined ||
 			options?.apiKey === undefined ||
 			(await this.#credentialMatchesApiKey(target.credential, options.apiKey));
-		if (matchesRejectedBearer) {
-			this.#releaseAffinity(provider, sessionId, sessionCredential, "auth-error");
-			this.#deps.blocks.mark(
-				provider,
-				providerKey,
-				sessionCredential.index,
-				Date.now() + DEFAULT_BLOCK_MS,
-				AUTH_BLOCK_SCOPE,
-			);
+		if (!matchesRejectedBearer) {
+			this.#resyncPool(provider);
+			return { switched: hasSibling, adoptedSuccessor: true };
 		}
 
 		if (target && AIError.isInvalidatedOAuthTokenError(error)) {
 			const disabledCause = message ?? "upstream reported invalidated OAuth token";
-			if (!matchesRejectedBearer) {
-				await this.#markSuspectAndResync(provider, target.id, options?.apiKey, options?.signal);
+			const disabled = await this.#deps.pool.disableIfMatchesAwaited(
+				provider,
+				target.id,
+				target.credential,
+				disabledCause,
+			);
+			if (disabled) {
+				this.#releaseAffinity(provider, sessionId, sessionCredential, "auth-error");
 				return { switched: hasSibling };
 			}
-			await this.#deps.pool.disableIfMatchesAwaited(provider, target.id, target.credential, disabledCause);
-			return { switched: hasSibling };
+			this.#resyncPool(provider);
+			return { switched: hasSibling, adoptedSuccessor: true };
 		}
 
+		this.#releaseAffinity(provider, sessionId, sessionCredential, "auth-error");
+		this.#deps.blocks.mark(
+			provider,
+			providerKey,
+			sessionCredential.index,
+			Date.now() + DEFAULT_BLOCK_MS,
+			AUTH_BLOCK_SCOPE,
+		);
 		if (target) await this.#markSuspectAndResync(provider, target.id, options?.apiKey, options?.signal);
 
 		return { switched: hasSibling };

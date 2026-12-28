@@ -419,6 +419,64 @@ describe("RemoteAuthCredentialStore + AuthStorage integration", () => {
 		expect(attempted).toEqual(["server-access-1", "server-access-2"]);
 	});
 
+	test("a late rejection with an updated mirror retries once using the newer bearer", async () => {
+		await serverStore.upsertAuthCredential(
+			"anthropic",
+			serverOAuth("server-access-2", {
+				accountId: "account-2",
+				email: "b@example.com",
+				expires: Date.now() + 3_600_000,
+			}),
+		);
+		await serverStorage.credentials.reload();
+		const [first] = serverStore.listAuthCredentials("anthropic");
+		if (first?.credential.type !== "oauth") throw new Error("expected OAuth row");
+		const staleAccess = first.credential.access;
+		serverStore.updateAuthCredential(first.id, { ...first.credential, expires: Date.now() + 3_600_000 });
+		await serverStorage.credentials.reload();
+		const { store, storage } = await brokerStorage({ streamSnapshots: false, backgroundIdleMs: 0 });
+		expect(storage.sessions.pin("anthropic", "pinned", first.id)).toBe(true);
+		serverStore.updateAuthCredential(first.id, {
+			...first.credential,
+			access: "server-access-3",
+			expires: Date.now() + 3_600_000,
+		});
+		await serverStorage.credentials.reload();
+		await store.refreshSnapshot();
+		await storage.credentials.reload();
+		expect(storage.oauth.accounts("anthropic", "pinned").find(account => account.active)?.credentialId).toBe(
+			first.id,
+		);
+
+		const attempted: string[] = [];
+		const result = await withOAuthAccess(
+			storage,
+			"anthropic",
+			async access => {
+				attempted.push(access.accessToken);
+				if (access.accessToken === staleAccess) {
+					throw new Error("Encountered invalidated oauth token for user, failing request");
+				}
+				return access.accessToken;
+			},
+			{
+				sessionId: "pinned",
+				seed: {
+					accessToken: staleAccess,
+					credentialId: first.id,
+					accountId: first.credential.accountId,
+					email: first.credential.email,
+				},
+			},
+		);
+
+		expect(result).toBe("server-access-3");
+		expect(attempted).toEqual(["server-access-1", "server-access-3"]);
+		const observed = await brokerClient().fetchSnapshot();
+		if (observed.status !== 200) throw new Error("expected broker snapshot");
+		expect(observed.snapshot.credentials.find(entry => entry.id === first.id)?.blocks ?? []).toEqual([]);
+	});
+
 	test("digest recovery reads the broker's stored successor instead of a stale pool cache", async () => {
 		const [row] = serverStore.listAuthCredentials("anthropic");
 		if (row?.credential.type !== "oauth") throw new Error("expected OAuth row");

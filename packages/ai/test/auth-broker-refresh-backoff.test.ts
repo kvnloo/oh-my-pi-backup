@@ -327,10 +327,11 @@ describe("auth broker OAuth refresh backoff", () => {
 			});
 		}
 		expect(refreshCalls).toBe(1);
-		await Bun.sleep(20);
+		const blockUpserts = vi.spyOn(AuthBrokerClient.prototype, "upsertCredentialBlock");
 		const observed = await new AuthBrokerClient({ url: handle.url, token: TOKEN }).fetchSnapshot();
 		if (observed.status !== 200) throw new Error("expected broker snapshot");
 		expect(observed.snapshot.credentials.find(entry => entry.id === id)?.blocks ?? []).toEqual([]);
+		expect(blockUpserts).not.toHaveBeenCalled();
 
 		await storage.limits.rotate(PROVIDER, "late", {
 			credentialId: id,
