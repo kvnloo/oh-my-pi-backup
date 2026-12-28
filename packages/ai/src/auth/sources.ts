@@ -654,6 +654,19 @@ export class SourcedCredentialStore implements AuthCredentialStore {
 			: this.#base.tryDisableAuthCredentialIfMatches(id, expectedData, disabledCause, lease);
 	}
 
+	async tryDisableAuthCredentialIfMatchesAwaited(
+		id: number,
+		expectedData: string,
+		disabledCause: string,
+		lease?: CredentialRefreshLeaseFence,
+	): Promise<boolean> {
+		if (isLentId(id)) return this.#sources.retireIfMatches(id, expectedData);
+		const awaited = this.#base.tryDisableAuthCredentialIfMatchesAwaited;
+		return awaited
+			? awaited.call(this.#base, id, expectedData, disabledCause, lease)
+			: this.#base.tryDisableAuthCredentialIfMatches(id, expectedData, disabledCause, lease);
+	}
+
 	async replaceAuthCredentials(provider: string, credentials: AuthCredential[]): Promise<StoredAuthCredential[]> {
 		return this.#withLent(await this.#base.replaceAuthCredentials(provider, credentials), provider);
 	}

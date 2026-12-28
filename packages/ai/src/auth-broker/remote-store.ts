@@ -989,6 +989,24 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 		return true;
 	}
 
+	async tryDisableAuthCredentialIfMatchesAwaited(
+		id: number,
+		expectedData: string,
+		disabledCause: string,
+	): Promise<boolean> {
+		this.#noteActivity();
+		const found = this.#snapshot.credentials.find(entry => entry.id === id);
+		if (!found || !credentialDataMatches(found.provider, found.credential, expectedData)) return false;
+		const outcome = await this.#client.disableCredentialIfMatchesStrict(id, expectedData, disabledCause);
+		if (outcome === "disabled") {
+			this.#removeCredentialById(id);
+			this.#maybeRefreshSnapshot("disable credential");
+			return true;
+		}
+		if (outcome === "mismatch") await this.refreshSnapshot();
+		return false;
+	}
+
 	async waitForFreshSnapshot(maxWaitMs: number, opts: { signal?: AbortSignal } = {}): Promise<boolean> {
 		this.#noteActivity();
 		const previousGeneration = this.#generation;

@@ -697,8 +697,19 @@ export class RateLimits implements LimitsApi {
 
 		if (target && AIError.isInvalidatedOAuthTokenError(error)) {
 			const disabledCause = message ?? "upstream reported invalidated OAuth token";
-			const deleted = await this.#deps.pool.disable(target.id, disabledCause);
-			if (deleted) this.#resyncPool(provider);
+			if (
+				options?.apiKey !== undefined &&
+				!(await this.#credentialMatchesApiKey(target.credential, options.apiKey))
+			) {
+				await this.#markSuspectAndResync(provider, target.id, options.apiKey, options?.signal);
+				return { switched: hasSibling };
+			}
+			const deleted = await this.#deps.pool.disableIfMatchesAwaited(
+				provider,
+				target.id,
+				target.credential,
+				disabledCause,
+			);
 			return { switched: deleted && hasSibling };
 		}
 

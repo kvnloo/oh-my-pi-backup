@@ -1161,15 +1161,21 @@ export class OAuthRefresher {
 				provider,
 			});
 		}
+		const delegated = this.#deps.override !== undefined || this.#deps.store.refreshOAuthCredential !== undefined;
 		// The row can move on between a request and its 401, and asking for a
-		// refresh now would replace a token that nobody has seen rejected.
-		if (credentialId !== undefined && reason === "auth-recovery" && rejectedAccess !== undefined) {
+		// refresh now would replace a token that nobody has seen rejected. A delegated
+		// refresh hands the rejected token to the authoritative store instead.
+		if (!delegated && credentialId !== undefined && reason === "auth-recovery" && rejectedAccess !== undefined) {
 			const successor = this.#successorOf(credentialId, access => access === rejectedAccess);
 			if (successor) return successor.credential;
 		}
+		const refreshCredential =
+			delegated && credentialId !== undefined && reason === "auth-recovery" && rejectedAccess !== undefined
+				? { ...credential, access: rejectedAccess }
+				: credential;
 		const refreshed = await this.#requestOAuthCredentialRefresh(
 			provider,
-			credential,
+			refreshCredential,
 			credentialId,
 			signal,
 			reason,

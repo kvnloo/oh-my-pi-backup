@@ -327,7 +327,9 @@ describe("RemoteAuthCredentialStore + AuthStorage integration", () => {
 		await serverStorage.credentials.reload();
 		const [failed] = serverStore.listAuthCredentials("anthropic");
 		if (failed?.credential.type !== "oauth") throw new Error("expected failed OAuth row");
-		const { storage } = await brokerStorage();
+		const client = brokerClient();
+		const disableIfMatches = vi.spyOn(client, "disableCredentialIfMatchesStrict");
+		const { storage } = await brokerStorage({ client });
 
 		const rotated = await storage.limits.rotate("anthropic", "invalidated-session", {
 			error: new Error("Encountered invalidated oauth token for user, failing request"),
@@ -336,6 +338,8 @@ describe("RemoteAuthCredentialStore + AuthStorage integration", () => {
 		});
 
 		expect(rotated.switched).toBe(true);
+		expect(disableIfMatches).toHaveBeenCalledTimes(1);
+		expect(await disableIfMatches.mock.results[0]!.value).toBe("disabled");
 		expect(serverStore.listAuthCredentials("anthropic").map(row => row.id)).not.toContain(failed.id);
 		const next = await storage.oauth.access("anthropic", "invalidated-session");
 		expect(next?.credentialId).not.toBe(failed.id);
@@ -838,6 +842,28 @@ describe("RemoteAuthCredentialStore + AuthStorage integration", () => {
 
 		expect(disable).toHaveBeenCalledWith(id, "refresh failed", undefined);
 		expect(serverStore.listAuthCredentials("anthropic")).toEqual([]);
+	});
+
+	test("the awaited conditional disable leaves the row when the broker lacks the route", async () => {
+		const client = new AuthBrokerClient({
+			url: handle.url,
+			token,
+			fetchImpl: Object.assign(
+				(input: string | URL | Request, init?: RequestInit) => {
+					const { pathname } = new URL(input instanceof Request ? input.url : input);
+					if (!pathname.endsWith("/disable-if-matches")) return fetch(input, init);
+					return Promise.resolve(Response.json({ error: `No route: POST ${pathname}` }, { status: 404 }));
+				},
+				{ preconnect: fetch.preconnect },
+			),
+		});
+		const { store, id, expectedData, disable } = await unsyncedBrokerStore(client);
+
+		expect(await store.tryDisableAuthCredentialIfMatchesAwaited(id, expectedData, "refresh failed")).toBe(false);
+
+		expect(disable).not.toHaveBeenCalled();
+		expect(serverStore.listAuthCredentials("anthropic")).toHaveLength(1);
+		expect(store.listAuthCredentials("anthropic")).toHaveLength(1);
 	});
 
 	test("client AuthStorage.set forwards api_key login to the broker (replace semantics)", async () => {

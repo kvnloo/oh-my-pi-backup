@@ -70,6 +70,12 @@ export interface CredentialRowStore {
 		disabledCause: string,
 		lease?: CredentialRefreshLeaseFence,
 	): boolean;
+	tryDisableAuthCredentialIfMatchesAwaited?(
+		id: number,
+		expectedData: string,
+		disabledCause: string,
+		lease?: CredentialRefreshLeaseFence,
+	): Promise<boolean>;
 	tryUpdateAuthCredentialIfMatches?(
 		id: number,
 		expectedData: string,
