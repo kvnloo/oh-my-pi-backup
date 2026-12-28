@@ -427,6 +427,8 @@ interface CursorStreamTiming {
 	timestamp: number;
 	retry?: CursorRetryContext;
 	transport?: "http2" | "http1";
+	/** True after a one-shot RunSSE probe failed in this turn, so HTTP/2 does not loop back to RunSSE. */
+	http1ProbeFailed?: boolean;
 }
 
 interface CursorRequestState {
@@ -779,14 +781,20 @@ function isHttp2Unavailable(error: unknown): boolean {
 	return tlsReset || isHttp2AlpnRejected(error);
 }
 
+function isHttp2StreamReset(error: unknown): boolean {
+	const { code } = errorCodeAndMessage(error);
+	return code === "ERR_HTTP2_STREAM_ERROR" || code === "ERR_HTTP2_SESSION_ERROR";
+}
+
 function isHttp2InternalError(error: unknown): boolean {
 	const { code, message } = errorCodeAndMessage(error);
-	const isH2Code =
-		code === "ERR_HTTP2_STREAM_ERROR" || code === "ERR_HTTP2_SESSION_ERROR" || code === "ERR_HTTP2_ERROR";
+	const isH2Code = isHttp2StreamReset(error) || code === "ERR_HTTP2_ERROR";
 	return isH2Code && /(?:NGHTTP2_INTERNAL_ERROR|\berror code 2\b)/i.test(message);
 }
 
 const http2Unavailable = new LRUCache<string, true>({ max: 32, ttl: 10 * 60_000 });
+/** One-shot RunSSE probe armed after an uncheckpointed mid-turn HTTP/2 reset; promoted to `http2Unavailable` on success. */
+const http2ProbeHttp1 = new LRUCache<string, true>({ max: 32, ttl: 10 * 60_000 });
 
 /** Maps an opaque HTTP/2 negotiation failure into an actionable error. */
 export function mapH2TransportError(error: unknown, baseUrl: string): unknown {
@@ -873,12 +881,24 @@ function streamCursorWithWireMode(
 
 	(async () => {
 		const retryContext = timing?.retry;
-		const transportMode =
-			timing?.transport ??
-			(options?.transport === "http1" ||
-			(options?.transport !== "http2" && http2Unavailable.get(model.baseUrl || CURSOR_API_URL))
-				? "http1"
-				: "http2");
+		const resolvedBaseUrl = model.baseUrl || CURSOR_API_URL;
+		let probingHttp1 = false;
+		let transportMode: "http2" | "http1";
+		if (timing?.transport) {
+			transportMode = timing.transport;
+		} else if (options?.transport === "http1") {
+			transportMode = "http1";
+		} else if (options?.transport === "http2") {
+			transportMode = "http2";
+		} else if (http2Unavailable.get(resolvedBaseUrl)) {
+			transportMode = "http1";
+		} else if (http2ProbeHttp1.get(resolvedBaseUrl)) {
+			http2ProbeHttp1.delete(resolvedBaseUrl);
+			transportMode = "http1";
+			probingHttp1 = true;
+		} else {
+			transportMode = "http2";
+		}
 		let startTime = timing?.startTime ?? performance.now();
 		let firstTokenTime = retryContext?.firstTokenTime;
 
@@ -937,22 +957,35 @@ function streamCursorWithWireMode(
 		const settleH2 = (error?: unknown): void => {
 			if (h2Settled) return;
 			h2Settled = true;
+			const turnCompletedAtStep =
+				stepCompletedIsLatest &&
+				output.content.at(-1)?.type === "text" &&
+				openBlockState?.currentToolCall === null &&
+				openBlockState.openToolCalls.size === 0;
 			if (error !== undefined || endStreamError) {
 				if (sawTurnEnded && latestCheckpointTerminal) {
 					h2Completion.resolve();
-				} else {
-					h2Completion.reject(error ?? endStreamError);
+					return;
 				}
+				// An HTTP/2 stream or session reset after the turn already finished (with no explicit Connect/gRPC
+				// error or caller abort) lost nothing observable; resolve it just like a clean stream end.
+				if (!endStreamError && !options?.signal?.aborted && error !== undefined && isHttp2StreamReset(error)) {
+					if (sawTurnEnded) {
+						h2Completion.resolve();
+						return;
+					}
+					if (turnCompletedAtStep) {
+						logger.debug("cursor stream reset after stepCompleted without turnEnded", { model: model.id });
+						h2Completion.resolve();
+						return;
+					}
+				}
+				h2Completion.reject(error ?? endStreamError);
 				return;
 			}
 			if (!sawTurnEnded) {
 				// A stream cut after the final step lost only usage and a repeat checkpoint, so the turn is complete.
-				if (
-					stepCompletedIsLatest &&
-					output.content.at(-1)?.type === "text" &&
-					openBlockState?.currentToolCall === null &&
-					openBlockState.openToolCalls.size === 0
-				) {
+				if (turnCompletedAtStep) {
 					logger.debug("cursor stream ended after stepCompleted without turnEnded", { model: model.id });
 					h2Completion.resolve();
 					return;
@@ -1617,6 +1650,7 @@ function streamCursorWithWireMode(
 			calculateCost(model, output.usage, output.timestamp);
 
 			stampTiming();
+			if (probingHttp1) http2Unavailable.set(baseUrl, true);
 			stream.push({
 				type: "done",
 				reason: output.stopReason as "stop" | "length" | "toolUse",
@@ -1663,13 +1697,20 @@ function streamCursorWithWireMode(
 					stream.forwardLocalWorkFrom(undefined);
 				}
 			};
-			const baseUrl = model.baseUrl || CURSOR_API_URL;
+			const baseUrl = resolvedBaseUrl;
 			const h2Unavailable = transportMode === "http2" && isHttp2Unavailable(error);
 			const h2InternalError = transportMode === "http2" && isHttp2InternalError(error);
 			const h2Fallback = h2Unavailable || h2InternalError;
-			if (h2Unavailable && isHttp2AlpnRejected(error)) http2Unavailable.set(baseUrl, true);
+			if (h2Unavailable && isHttp2AlpnRejected(error)) {
+				http2ProbeHttp1.delete(baseUrl);
+				http2Unavailable.set(baseUrl, true);
+			}
 			const http1Retry =
-				h2Fallback && options?.transport !== "http2" && !sawProgressOrSideEffect && !options?.signal?.aborted
+				h2Fallback &&
+				!timing?.http1ProbeFailed &&
+				options?.transport !== "http2" &&
+				!sawProgressOrSideEffect &&
+				!options?.signal?.aborted
 					? retryFrom({
 							attempt: retryContext?.attempt ?? 0,
 							checkpoint: retryContext?.checkpoint,
@@ -1688,7 +1729,10 @@ function streamCursorWithWireMode(
 					transport: "http1",
 					retry: http1Retry,
 				});
-				await continueWith(next, () => http2Unavailable.set(baseUrl, true));
+				await continueWith(next, () => {
+					http2ProbeHttp1.delete(baseUrl);
+					http2Unavailable.set(baseUrl, true);
+				});
 				return;
 			}
 			if (h2Unavailable) error = mapH2TransportError(error, baseUrl);
@@ -1704,6 +1748,31 @@ function streamCursorWithWireMode(
 					startTime,
 					timestamp: output.timestamp,
 					transport: transportMode,
+					http1ProbeFailed: timing?.http1ProbeFailed,
+				});
+				await continueWith(next, probingHttp1 ? () => http2Unavailable.set(baseUrl, true) : undefined);
+				return;
+			}
+			const probeFallbackRetry =
+				probingHttp1 && !endStreamError && !sawProgressOrSideEffect && !options?.signal?.aborted
+					? retryFrom({
+							attempt: retryContext?.attempt ?? 0,
+							checkpoint: retryContext?.checkpoint,
+							checkpointHash: retryContext?.checkpointHash,
+							noProgressResumes: retryContext?.noProgressResumes ?? 0,
+							blockState: openBlockState ?? retryContext?.blockState,
+							usageState: usageState ?? retryContext?.usageState,
+						})
+					: undefined;
+			if (probeFallbackRetry) {
+				stopTransport();
+				logger.debug("cursor RunSSE probe failed before progress; retrying HTTP/2", { baseUrl });
+				const next = streamCursorWithWireMode(model, context, options, wireMode, {
+					startTime,
+					timestamp: output.timestamp,
+					transport: "http2",
+					http1ProbeFailed: true,
+					retry: probeFallbackRetry,
 				});
 				await continueWith(next);
 				return;
@@ -1763,24 +1832,36 @@ function streamCursorWithWireMode(
 					error = waitError;
 				}
 				if (retryDelayCompleted) {
-					const retryTransport = h2InternalError && options?.transport !== "http2" ? "http1" : transportMode;
+					const retryTransport =
+						h2InternalError && !timing?.http1ProbeFailed && options?.transport !== "http2"
+							? "http1"
+							: transportMode;
 					const next = streamCursorWithWireMode(model, context, options, wireMode, {
 						startTime,
 						timestamp: output.timestamp,
 						transport: retryTransport,
+						http1ProbeFailed: timing?.http1ProbeFailed,
 						retry: checkpointRetry,
 					});
 					await continueWith(
 						next,
 						retryTransport === "http1" && transportMode === "http2"
-							? () => http2Unavailable.set(baseUrl, true)
+							? () => {
+									http2ProbeHttp1.delete(baseUrl);
+									http2Unavailable.set(baseUrl, true);
+								}
 							: undefined,
 					);
 					return;
 				}
 			}
-			if (h2InternalError && options?.transport !== "http2" && !options?.signal?.aborted) {
-				http2Unavailable.set(baseUrl, true);
+			if (
+				h2InternalError &&
+				!timing?.http1ProbeFailed &&
+				options?.transport !== "http2" &&
+				!options?.signal?.aborted
+			) {
+				http2ProbeHttp1.set(baseUrl, true);
 			}
 			// A stream that dies mid-turn leaves blocks open, and this is the path it takes: `settleH2` rejects when the
 			// transport closes without `turnEnded`, so the success-path flush above never runs.

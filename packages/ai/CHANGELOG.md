@@ -4,12 +4,14 @@
 
 ### Added
 
+- Added `SimpleStreamOptions.cursorTransport` (`auto` | `http2` | `http1`) for selecting Cursor's wire transport ([#24841](https://github.com/can1357/oh-my-pi/pull/24841) by [@johnrichardrinehart](https://github.com/johnrichardrinehart)).
 - DeepSeek V4.1 Flash and Muse Glimmer 1.5 on Stencil now hold edits to the edit tool's format as they write them, so an edit can no longer start with a markdown fence or a missing file header.
 - Added `ContextSnapshot.archiveFrames` to report how many snapcompact archive frames were included in the request that produced a reply ([#24363](https://github.com/can1357/oh-my-pi/pull/24363) by [@will-bogusz](https://github.com/will-bogusz)).
 - Codex usage reports now show the purchased credit balance, whether credits are still usable, and whether the plan reports any included usage remaining. These details are available in `UsageReport.credits`, the auth broker and gateway `/v1/usage` endpoint, and `omp usage --json` ([#23397](https://github.com/can1357/oh-my-pi/pull/23397) by [@will-bogusz](https://github.com/will-bogusz)).
 
 ### Fixed
 
+- Cursor turns in `auto` transport mode now fall back to HTTP/1.1 `RunSSE`/`BidiAppend` when HTTP/2 streams reset with `NGHTTP2_INTERNAL_ERROR` ([#24841](https://github.com/can1357/oh-my-pi/pull/24841) by [@johnrichardrinehart](https://github.com/johnrichardrinehart)).
 - Codex usage reports now distinguish an unavailable cache-read count from a reported count of zero ([#23211](https://github.com/can1357/oh-my-pi/pull/23211) by [@will-bogusz](https://github.com/will-bogusz)).
 - Codex now retries gateway stream interruptions that occur before any output is delivered, rather than ending the turn immediately ([#24654](https://github.com/can1357/oh-my-pi/pull/24654) by [@nakayama-shizuno](https://github.com/nakayama-shizuno)).
 - Large streamed tool calls, such as `write` and `edit`, stay responsive with the Google Interactions provider ([#24639](https://github.com/can1357/oh-my-pi/pull/24639) by [@eggpeat](https://github.com/eggpeat)).
