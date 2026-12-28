@@ -7292,6 +7292,7 @@ export class SessionMaintenance {
 		const autoCompactionSignal = autoCompactionAbortController.signal;
 
 		let compactionCommitted = false;
+		let compactionHistoryRewritten = false;
 		try {
 			// Install the controller before announcing the pass so new input
 			// waits for the context rewrite instead of entering the live loop.
@@ -7469,7 +7470,6 @@ export class SessionMaintenance {
 				// #4786). `skipElide` when we already fell through from a shake
 				// method and no retry waits on the room; skip entirely on the idle
 				// timer (it re-checks usage on its own cadence).
-				let rescueRewroteHistory = false;
 				// A snapcompact CompactionEntry is invisible to both rescue tiers
 				// below (they only inspect message entries) and to prepareCompaction
 				// itself (last-entry-is-compaction guard), so a frame archive billed
@@ -7492,34 +7492,38 @@ export class SessionMaintenance {
 						pendingTokens,
 					);
 					if (frameRescueResult) {
-						rescueRewroteHistory = true;
+						compactionHistoryRewritten = true;
 						pathEntriesForCompaction = this.#host.sessionManager.getModelBranch();
 						// A rescue for a reader of the archive's text already fits the pending prompt in the band.
 						frameRescueCreatedHeadroom = this.#compactionCreatedHeadroom();
 					}
 					if (!frameRescueCreatedHeadroom) {
-						await this.#rescueCompactionDeadEnd(autoCompactionSignal, {
-							skipElide: fallbackFromShake && !willRetry,
-							pendingTokens,
-							hasProgress: () => {
-								// Only reached when a tier actually freed something, so the
-								// branch has been rewritten either way.
-								rescueRewroteHistory = true;
-								pathEntriesForCompaction = this.#host.sessionManager.getModelBranch();
-								preparation = prepareCompaction(
-									pathEntriesForCompaction,
-									effectiveSettings,
-									this.#model,
-									this.#tokenizer,
-								);
-								if (preparation) return true;
-								if (!willRetry) return false;
-								// Nothing is left to summarize, but the retry may fit without what the rescue freed.
-								if (this.#dropUnactionableTrailingTurn(reason)) this.#host.rebaseAfterCompaction();
-								retryFits = this.#compactionCreatedRetryFit();
-								return retryFits;
-							},
-						});
+						if (reason === "incomplete" && willRetry && this.#compactionCreatedRetryFit()) {
+							retryFits = true;
+							compactionHistoryRewritten = true;
+						} else
+							await this.#rescueCompactionDeadEnd(autoCompactionSignal, {
+								skipElide: fallbackFromShake && !willRetry,
+								pendingTokens,
+								hasProgress: () => {
+									// Only reached when a tier actually freed something, so the
+									// branch has been rewritten either way.
+									compactionHistoryRewritten = true;
+									pathEntriesForCompaction = this.#host.sessionManager.getModelBranch();
+									preparation = prepareCompaction(
+										pathEntriesForCompaction,
+										effectiveSettings,
+										this.#model,
+										this.#tokenizer,
+									);
+									if (preparation) return true;
+									if (!willRetry) return false;
+									// Nothing is left to summarize, but the retry may fit without what the rescue freed.
+									if (this.#dropUnactionableTrailingTurn(reason)) this.#host.rebaseAfterCompaction();
+									retryFits = this.#compactionCreatedRetryFit();
+									return retryFits;
+								},
+							});
 					}
 					autoCompactionSignal.throwIfAborted();
 				}
@@ -7602,7 +7606,7 @@ export class SessionMaintenance {
 						: noProgressDeadEnd
 							? COMPACTION_CHECK_BLOCK_AUTOMATIC_CONTINUATION
 							: COMPACTION_CHECK_NONE;
-					return rescueRewroteHistory ? { ...base, historyRewritten: true } : base;
+					return compactionHistoryRewritten ? { ...base, historyRewritten: true } : base;
 				}
 			}
 
@@ -8255,7 +8259,9 @@ export class SessionMaintenance {
 					},
 					options.detachPostCommit === true,
 				);
-				return COMPACTION_CHECK_NONE;
+				return compactionHistoryRewritten
+					? { ...COMPACTION_CHECK_NONE, historyRewritten: true }
+					: COMPACTION_CHECK_NONE;
 			}
 			const errorMessage = error instanceof Error ? error.message : "compaction failed";
 			const contextErrorMessage =
@@ -8697,6 +8703,7 @@ export class SessionMaintenance {
 		this.#autoCompactionAbortController = controller;
 		const signal = controller.signal;
 		const emitAuto = this.#autoCompactionEmitter(action, idleTrigger);
+		let historyRewritten = false;
 		try {
 			await emitAuto({ type: "auto_compaction_start", reason, action }, false);
 			const targetTokens = this.#compactionSettings.spotlightTargetTokens ?? DEFAULT_SPOTLIGHT_COMPACT_TARGET_TOKENS;
@@ -8726,6 +8733,7 @@ export class SessionMaintenance {
 				query: action === "spotlight" ? followupQuery : undefined,
 			});
 			let reclaimed = countShakenItems(result) > 0;
+			historyRewritten = reclaimed;
 			if (signal.aborted) {
 				await emitAuto(
 					{
@@ -8737,7 +8745,7 @@ export class SessionMaintenance {
 					},
 					detachPostCommit,
 				);
-				return COMPACTION_CHECK_NONE;
+				return historyRewritten ? { ...COMPACTION_CHECK_NONE, historyRewritten: true } : COMPACTION_CHECK_NONE;
 			}
 			// Detect the dead-loop reported in issues #2119/#2275: the threshold check
 			// fires, shake runs, but residual context is still above the configured
@@ -8791,12 +8799,13 @@ export class SessionMaintenance {
 				}
 				if (rescueConfig) {
 					const rescued = await this.#host.shake("elide", { config: rescueConfig, signal });
-					signal.throwIfAborted();
 					if (countShakenItems(rescued) > 0) {
 						reclaimed = true;
+						historyRewritten = true;
 						result = { ...result, tokensFreed: result.tokensFreed + rescued.tokensFreed };
 						this.#host.rebaseAfterCompaction();
 					}
+					signal.throwIfAborted();
 				}
 				if (lastMethod || rescueConfig) {
 					stillOverThreshold = !reclaimed || !this.#compactionCreatedRetryFit();
@@ -8886,7 +8895,7 @@ export class SessionMaintenance {
 					},
 					detachPostCommit,
 				);
-				return COMPACTION_CHECK_NONE;
+				return historyRewritten ? { ...COMPACTION_CHECK_NONE, historyRewritten: true } : COMPACTION_CHECK_NONE;
 			}
 			const message = error instanceof Error ? error.message : "shake failed";
 			await emitAuto(

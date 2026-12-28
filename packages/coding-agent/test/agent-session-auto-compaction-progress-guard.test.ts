@@ -4,7 +4,7 @@ import { scheduler } from "node:timers/promises";
 import { Agent } from "@oh-my-pi/pi-agent-core";
 import * as compactionModule from "@oh-my-pi/pi-agent-core/compaction";
 import { type CompactionPreparation, resolveThresholdTokens, shouldCompact } from "@oh-my-pi/pi-agent-core/compaction";
-import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+import { type AssistantMessage, createAssistantMessageEventStream } from "@oh-my-pi/pi-ai";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
@@ -846,6 +846,14 @@ describe("AgentSession auto-compaction progress guard", () => {
 		expect(JSON.stringify(sessionManager.buildSessionContext().messages)).not.toContain("pasted log line");
 		expect(ends).toEqual([{ aborted, willRetry: false }]);
 		expect(resume).not.toHaveBeenCalled();
+		expect(
+			session.agent.state.messages.some(message => message.role === "assistant" && message.stopReason === "error"),
+		).toBe(false);
+		expect(branchHasAssistant("error", OVERFLOW_ERROR)).toBe(false);
+		const starts = countCompactionStarts();
+		const startsBeforePrompt = starts();
+		await session.prompt("next prompt");
+		expect(starts()).toBe(startsBeforePrompt);
 	});
 
 	it.each([
@@ -871,6 +879,51 @@ describe("AgentSession auto-compaction progress guard", () => {
 			expect(JSON.stringify(sessionManager.buildSessionContext().messages)).toContain("pasted log line");
 		},
 	);
+
+	it("keeps a fitting paste on a length stop when shake falls through to a summary that cannot prepare", async () => {
+		await session.dispose();
+		sessionManager = SessionManager.inMemory();
+		session = createTestSession(sessionManager);
+		cfgCompactionMethodOrder.set(session.settings, ["shake", "soft"]);
+		cfgCompactionThresholdTokens.set(session.settings, 20_000);
+		cfgContextPromotionEnabled.set(session.settings, false);
+		compactHookEnabled = false;
+		const sent: AssistantMessage[][] = [];
+		const continuationStarted = Promise.withResolvers<void>();
+		session.agent.streamFn = async (requestModel, context) => {
+			sent.push(structuredClone(context.messages) as AssistantMessage[]);
+			continuationStarted.resolve();
+			const stream = createAssistantMessageEventStream();
+			const reply = assistant({
+				content: [{ type: "text", text: "ok" }],
+				stopReason: "stop",
+				api: requestModel.api,
+				provider: requestModel.provider,
+				model: requestModel.id,
+			});
+			stream.push({ type: "done", reason: "stop", message: reply });
+			return stream;
+		};
+		const paste = `\`\`\`\n${"pasted log line\n".repeat(10_000)}\`\`\``;
+		sessionManager.appendMessage({ role: "user", content: `Find the error:\n${paste}`, timestamp: Date.now() });
+		session.agent.replaceMessages(sessionManager.buildSessionContext().messages);
+
+		await endTurn(lengthStop([], 60_000), { persist: true });
+		await continuationStarted.promise;
+
+		expect(sessionManager.getEntries().filter(entry => entry.type === "compaction")).toHaveLength(0);
+		expect(sent).toHaveLength(1);
+		const continued = sent[0]!;
+		expect(continued.at(-1)).toMatchObject({ role: "user" });
+		expect(JSON.stringify(continued.at(-1))).toContain("pasted log line");
+		expect(continued.some(message => message.role === "assistant" && message.stopReason === "length")).toBe(false);
+		expect(
+			session.agent.state.messages.some(message => message.role === "assistant" && message.stopReason === "length"),
+		).toBe(false);
+		expect(branchHasAssistant("length")).toBe(false);
+		expect(session.agent.state.messages.at(-1)).toMatchObject({ role: "assistant", stopReason: "stop" });
+		expect(JSON.stringify(sessionManager.buildSessionContext().messages)).toContain("pasted log line");
+	});
 
 	it("keeps a fitting paste when shake and a summary stay above a low threshold after a finished reply", async () => {
 		await session.dispose();

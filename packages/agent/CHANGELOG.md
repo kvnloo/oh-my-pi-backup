@@ -5,6 +5,7 @@
 ### Fixed
 
 - Fixed an issue where cancelling conversation compaction could still trigger a follow-up summary request ([#24620](https://github.com/can1357/oh-my-pi/pull/24620) by [@eggpeat](https://github.com/eggpeat)).
+- Shake and Spotlight compaction keep everything the user typed, except large fenced or XML blocks in older messages. The newest message loses such a block only with the new `ShakeConfig.newestUserBlocks` option, which `RESCUE_SHAKE_CONFIG` turns on. Its value `"only"` limits a shake to those blocks ([#24135](https://github.com/can1357/oh-my-pi/pull/24135) by [@brainage04](https://github.com/brainage04)).
 
 ## [19.8.15] - 2026-12-27
 
@@ -16,7 +17,6 @@
 
 ### Fixed
 
-- Shake and Spotlight compaction keep everything the user typed, except large fenced or XML blocks in older messages. The newest message loses such a block only with the new `ShakeConfig.newestUserBlocks` option, which `RESCUE_SHAKE_CONFIG` turns on. Its value `"only"` limits a shake to those blocks ([#24135](https://github.com/can1357/oh-my-pi/pull/24135) by [@brainage04](https://github.com/brainage04)).
 - Soft compaction now preserves the original conversation when a history or turn summary is blank ([#24351](https://github.com/can1357/oh-my-pi/pull/24351) by [@iFwu](https://github.com/iFwu)).
 - Shake and tool-output pruning presets now preserve answered `ask` calls and their results ([#24075](https://github.com/can1357/oh-my-pi/issues/24075)).
 
