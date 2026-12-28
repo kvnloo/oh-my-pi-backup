@@ -14,6 +14,7 @@ import * as ai from "@oh-my-pi/pi-ai";
 import { Effort } from "@oh-my-pi/pi-ai";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { deltaStream } from "../../ai/test/helpers/tai8";
 import { createAssistantMessage } from "./helpers";
 
 const model = getBundledModel("anthropic", "claude-sonnet-4-5");
@@ -94,7 +95,6 @@ describe("handoff helpers", () => {
 		const spy = vi.spyOn(ai, "completeSimple").mockResolvedValue(
 			createAssistantMessage([
 				{ type: "text", text: "## Goal\nContinue" },
-				{ type: "toolCall", id: "call_1", name: "read", arguments: {} },
 				{ type: "text", text: "## Next Steps\n1. Run the focused test" },
 			]),
 		);
@@ -146,49 +146,93 @@ describe("handoff helpers", () => {
 		expect(options).toMatchObject({ ...routing, toolChoice: "none", reasoning: Effort.Medium });
 	});
 
-	test("keeps the Chat Completions tool schemas without a cache-busting tool_choice or tool dispatch", async () => {
-		const execute = vi.fn(probeTool.execute);
-		const context = { ...handoffContext(), tools: [{ ...probeTool, execute }] };
-		let body: Record<string, unknown> | undefined;
-		const chunk = (delta: object, finish_reason: string | null = null) =>
-			`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
-		const document = await generateHandoffFromContext(context, chatModel, {
+	test("an ordinary Chat Completions handoff sends the tool schemas without tool_choice", async () => {
+		const bodies: unknown[] = [];
+		const document = await generateHandoffFromContext(handoffContext(), chatModel, {
 			streamOptions: {
 				...routing,
 				toolChoice: "auto",
 				fetch: async (_url, init) => {
-					body = JSON.parse(String(init?.body));
-					return new Response(
-						chunk({ role: "assistant", content: "## Goal\nContinue" }) +
-							chunk({
-								tool_calls: [
-									{
-										index: 0,
-										id: "call_probe",
-										type: "function",
-										function: { name: probeTool.name, arguments: "{}" },
-									},
-								],
-							}) +
-							chunk({}, "tool_calls") +
-							"data: [DONE]\n\n",
-						{ headers: { "Content-Type": "text/event-stream" } },
-					);
+					bodies.push(JSON.parse(String(init?.body)));
+					return deltaStream([{ content: "## Goal\nContinue" }]);
 				},
 			},
 		});
 		expect(document).toBe("## Goal\nContinue");
-		expect(execute).not.toHaveBeenCalled();
-		expect(body).toMatchObject({ tools: [{ type: "function", function: { name: probeTool.name } }] });
-		expect(body).not.toHaveProperty("tool_choice");
+		expect(bodies).toMatchObject([{ tools: [{ type: "function", function: { name: probeTool.name } }] }]);
+		expect(bodies[0]).not.toHaveProperty("tool_choice");
+	});
+
+	test("discards a partial Goal and retries with none without changing the cached context", async () => {
+		const bodies: Record<string, unknown>[] = [];
+		const document = await generateHandoffFromContext(handoffContext(), chatModel, {
+			streamOptions: {
+				...routing,
+				fetch: async (_url, init) => {
+					bodies.push(JSON.parse(String(init?.body)));
+					if (bodies.length === 1) {
+						return deltaStream(
+							[
+								{ content: "## Goal\nLet me check first." },
+								{
+									tool_calls: [
+										{
+											index: 0,
+											id: "call_probe",
+											type: "function",
+											function: { name: probeTool.name, arguments: "{}" },
+										},
+									],
+								},
+							],
+							"tool_calls",
+						);
+					}
+					return deltaStream([{ content: "## Goal\nComplete handoff" }]);
+				},
+			},
+		});
+		expect(document).toBe("## Goal\nComplete handoff");
+		expect(bodies.map(body => body.tool_choice)).toEqual([undefined, "none"]);
+		expect(bodies[1]).toEqual({ ...bodies[0], tool_choice: "none" });
+	});
+
+	const call = { type: "toolCall", id: "call_probe", name: probeTool.name, arguments: {} } as const;
+	const interrupted = createAssistantMessage([{ type: "text", text: "## Goal\nIncomplete" }, call], "stop");
+	const autoOnly = errorReply("400 Bad Request: Only a tool_choice of 'auto' is supported for this model");
+
+	test("rejects a tool call on the auto-only retry even with a normal stop", async () => {
+		const spy = vi.spyOn(ai, "completeSimple").mockResolvedValueOnce(autoOnly).mockResolvedValue(interrupted);
+		await expect(generateHandoffFromContext(handoffContext(), model, { streamOptions: routing })).rejects.toThrow(
+			"tool call",
+		);
+		expect(spy.mock.calls.map(([, , options]) => options?.toolChoice)).toEqual(["none", "auto"]);
+	});
+
+	test("a tool-only reply followed by an auto-only rejection never escalates to a third request", async () => {
+		const spy = vi
+			.spyOn(ai, "completeSimple")
+			.mockResolvedValueOnce(createAssistantMessage([call], "toolUse"))
+			.mockResolvedValue(autoOnly);
+		await expect(
+			generateHandoffFromContext(handoffContext(), chatModel, { streamOptions: routing }),
+		).rejects.toMatchObject({ status: 400 });
+		expect(spy.mock.calls.map(([, , options]) => options?.toolChoice)).toEqual([undefined, "none"]);
+	});
+
+	test("rejects a tool-use stop without replaying a request when tool_choice is unsupported", async () => {
+		const unsupported = { ...chatModel, compat: { ...chatModel.compat, supportsToolChoice: false } };
+		const completeImpl = vi.fn(async () => reply("## Goal\nPartial", "toolUse"));
+		await expect(
+			generateHandoffFromContext(handoffContext(), unsupported, { streamOptions: routing, completeImpl }),
+		).rejects.toThrow("tool call");
+		expect(completeImpl).toHaveBeenCalledTimes(1);
 	});
 
 	test("generateHandoffFromContext retries auto-only tool_choice rejection with live tools", async () => {
 		const spy = vi
 			.spyOn(ai, "completeSimple")
-			.mockResolvedValueOnce(
-				errorReply("400 Bad Request: Only a tool_choice of 'auto' is supported for this model; param=tool_choice"),
-			)
+			.mockResolvedValueOnce(autoOnly)
 			.mockResolvedValueOnce(reply("## Goal\nRecovered on retry"));
 		const context = handoffContext();
 
@@ -206,11 +250,7 @@ describe("handoff helpers", () => {
 	});
 
 	test("generateHandoffFromContext never retries with callable tools on the live session", async () => {
-		const spy = vi
-			.spyOn(ai, "completeSimple")
-			.mockResolvedValue(
-				errorReply("400 Bad Request: Only a tool_choice of 'auto' is supported for this model; param=tool_choice"),
-			);
+		const spy = vi.spyOn(ai, "completeSimple").mockResolvedValue(autoOnly);
 		await expect(
 			generateHandoffFromContext(handoffContext(), chatModel, { streamOptions: routing, liveSession: true }),
 		).rejects.toThrow("tool_choice");

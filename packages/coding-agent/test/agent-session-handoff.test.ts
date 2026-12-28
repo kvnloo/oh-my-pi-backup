@@ -869,6 +869,30 @@ describe("AgentSession handoff", () => {
 		expect(session.isBackgroundCompacting).toBe(false);
 	});
 
+	it("preserves history when the handoff and its none retry both stop at a tool call", async () => {
+		const interrupted = {
+			content: [
+				"## Goal\nLet me check first.",
+				{ type: "toolCall" as const, name: "read", arguments: { path: "a.txt" } },
+			],
+		};
+		const mock = createMockModel({ provider: "openai", id: "gpt-5.5", responses: [interrupted, interrupted] });
+		await rebuild({
+			agent: {
+				initialState: {
+					model: { ...mock, api: "openai-completions" },
+					tools: [new ReadTool(fileToolSession(tempDir.path(), Settings.isolated()))],
+				},
+			},
+			config: { sideStreamFn: mock.stream },
+		});
+		const before = sessionManager.buildSessionContext().messages;
+		await expect(session.compact(undefined, { mode: "handoff" })).rejects.toThrow("tool call");
+		expect(mock.calls.map(request => request.options?.toolChoice)).toEqual([undefined, "none"]);
+		expect(hasCompaction()).toBe(false);
+		expect(sessionManager.buildSessionContext().messages).toEqual(before);
+	});
+
 	it("falls through to soft after an oversized cross-provider handoff without sending it", async () => {
 		const sideStreamFn = vi.fn<StreamFn>();
 		await rebuild({

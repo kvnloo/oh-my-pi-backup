@@ -710,6 +710,11 @@ function shouldRetryHandoffWithAutoToolChoice(response: AssistantMessage): boole
 	return /\btool_choice\b/i.test(message) && /\bauto\b/i.test(message) && /\bsupported\b/i.test(message);
 }
 
+/** A tool call can interrupt a plausible-looking document even when the server reports a normal stop. */
+function handoffCalledTool(response: AssistantMessage): boolean {
+	return response.stopReason === "toolUse" || response.content.some(block => block.type === "toolCall");
+}
+
 /**
  * Generate a summary of the conversation using the LLM.
  * If previousSummary is provided, uses the update prompt to merge.
@@ -1267,8 +1272,9 @@ export interface HandoffFromContextOptions {
  * pipeline) while this function centralizes the handoff request contract:
  * text-only extraction, clamped reasoning effort, telemetry, and error mapping.
  * Isolated Chat Completions calls omit `tool_choice`: some servers strip tool
- * definitions on `"none"` even when the supplied tool list is unchanged. The
- * one-shot reads text and never dispatches tool calls.
+ * definitions on `"none"` even when the supplied tool list is unchanged.
+ * Retry a tool call once with `"none"`, or an initial auto-only rejection
+ * once with `"auto"`. Never dispatch tools or accept text interrupted by one.
  */
 export async function generateHandoffFromContext(
 	context: Context,
@@ -1292,29 +1298,43 @@ export async function generateHandoffFromContext(
 		...(!options.conversationShaped && { reasoning: resolveCompactionEffort(model, options.thinkingLevel) }),
 		toolChoice: model.api === "openai-completions" && !model.transport && !options.liveSession ? undefined : "none",
 	};
-	let response = await instrumentedCompleteSimple(model, context, requestOptions, {
+	const span = {
 		telemetry: options.telemetry,
 		oneshotKind: "handoff",
 		completeImpl: options.completeImpl,
 		retry: options.liveSession ? undefined : {},
-	});
-	if (response.stopReason === "error" && !options.liveSession && shouldRetryHandoffWithAutoToolChoice(response)) {
-		response = await instrumentedCompleteSimple(
-			model,
-			context,
-			{ ...requestOptions, toolChoice: "auto" },
-			{ telemetry: options.telemetry, oneshotKind: "handoff", completeImpl: options.completeImpl, retry: {} },
-		);
+	};
+	// Both fallbacks are single-use. In particular, never bounce from omitted to none to auto.
+	let canRetry = !options.liveSession;
+	for (;;) {
+		const response = await instrumentedCompleteSimple(model, context, requestOptions, span);
+		if (response.stopReason === "aborted" || requestOptions.signal?.aborted) {
+			throw new AIError.AbortError("Handoff aborted", { cause: requestOptions.signal?.reason });
+		}
+		if (response.stopReason === "length") {
+			throw new Error(incompleteOutputError("Handoff generation failed"));
+		}
+		if (response.stopReason === "error") {
+			if (!canRetry || requestOptions.toolChoice !== "none" || !shouldRetryHandoffWithAutoToolChoice(response)) {
+				throw createSummarizationError("Handoff generation failed", response);
+			}
+			requestOptions.toolChoice = "auto";
+		} else if (handoffCalledTool(response)) {
+			// A server that drops tool_choice would receive the same request again.
+			if (
+				!canRetry ||
+				requestOptions.toolChoice !== undefined ||
+				!context.tools?.length ||
+				(model.compat && "supportsToolChoice" in model.compat && model.compat.supportsToolChoice === false)
+			) {
+				throw new Error("Handoff generation failed: a tool call interrupted the document");
+			}
+			requestOptions.toolChoice = "none";
+		} else {
+			return joinTextContent(response.content);
+		}
+		canRetry = false;
 	}
-
-	if (response.stopReason === "error") {
-		throw createSummarizationError("Handoff generation failed", response);
-	}
-	if (response.stopReason === "length") {
-		throw new Error(incompleteOutputError("Handoff generation failed"));
-	}
-
-	return joinTextContent(response.content);
 }
 
 export async function generateHandoff(
