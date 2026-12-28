@@ -564,6 +564,48 @@ describe("RemoteAuthCredentialStore + AuthStorage integration", () => {
 		expect(await storage.keys.get("anthropic", "failing")).toBe("server-access-2");
 	});
 
+	test("a failed snapshot refresh blocks the failed account and uses its sibling", async () => {
+		const [failed] = serverStore.listAuthCredentials("anthropic");
+		if (failed?.credential.type !== "oauth") throw new Error("expected OAuth row");
+		serverStore.updateAuthCredential(failed.id, { ...failed.credential, expires: Date.now() + 3_600_000 });
+		await serverStore.upsertAuthCredential(
+			"anthropic",
+			serverOAuth("server-access-2", {
+				accountId: "account-2",
+				email: "b@example.com",
+				expires: Date.now() + 3_600_000,
+			}),
+		);
+		await serverStorage.credentials.reload();
+		let failSnapshot = false;
+		const failing = new AuthBrokerClient({
+			url: handle.url,
+			token: "remote-bearer",
+			fetchImpl: Object.assign(
+				async (input: string | URL | Request, init?: RequestInit) => {
+					if (failSnapshot && String(input).includes("/v1/snapshot")) {
+						return Response.json({ error: "broker down" }, { status: 500 });
+					}
+					return fetch(input, init);
+				},
+				{ preconnect: fetch.preconnect },
+			),
+		});
+		const { storage } = await brokerStorage({ client: failing, streamSnapshots: false, backgroundIdleMs: 0 });
+		expect(storage.sessions.pin("anthropic", "snapshot-failing", failed.id)).toBe(true);
+		failSnapshot = true;
+
+		await expect(
+			storage.limits.rotate("anthropic", "snapshot-failing", {
+				credentialId: failed.id,
+				apiKey: failed.credential.access,
+				error: new Error("HTTP 401"),
+			}),
+		).rejects.toThrow();
+
+		expect(await storage.keys.get("anthropic", "snapshot-failing")).toBe("server-access-2");
+	});
+
 	test("stale invalidateMatching keeps the pin and leaves the broker successor unblocked", async () => {
 		const [stale] = serverStore.listAuthCredentials("anthropic");
 		if (stale?.credential.type !== "oauth") throw new Error("expected OAuth row");

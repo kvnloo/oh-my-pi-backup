@@ -2,6 +2,7 @@ import { scheduler } from "node:timers/promises";
 import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
 import { getEnvApiKey } from "../env-api-key";
 import * as AIError from "../error";
+import { isRevokedOAuthBearerError } from "../error/auth-classify";
 import { isUsageLimitOutcome } from "../error/rate-limit";
 import type { ServiceTier } from "../types";
 import { extractProviderRetryHint } from "../utils/retry-after";
@@ -765,7 +766,7 @@ export class RateLimits implements LimitsApi {
 			const adoptedSuccessor =
 				current?.type === "oauth" && !(await this.#credentialMatchesApiKey(current, options.apiKey));
 			if (adoptedSuccessor) return { switched: hasSibling || adoptedSuccessor, adoptedSuccessor: true };
-			if (status === 403) {
+			if (status === 403 && !isRevokedOAuthBearerError(error)) {
 				this.#markAuthFailure(provider, providerKey, sessionId, sessionCredential.explicit, target.id);
 				await this.#markSuspectAndResync(provider, target.id, options.apiKey, options?.signal);
 				return { switched: hasSibling };

@@ -631,12 +631,15 @@ export class SourcedCredentialStore implements AuthCredentialStore {
 
 	/** Re-read the base snapshot and every source together (`credentials.revalidate()`). */
 	async refreshSnapshot(credentialId?: number): Promise<void> {
-		if (credentialId !== undefined && isLentId(credentialId)) {
+		if (credentialId === undefined) {
+			await Promise.all([this.#base.refreshSnapshot?.(), this.#sources.sync()]);
+			return;
+		}
+		if (isLentId(credentialId)) {
 			await this.#sources.sync();
 			return;
 		}
 		await this.#base.refreshSnapshot?.(credentialId);
-		if (credentialId === undefined) await this.#sources.sync();
 	}
 
 	updateAuthCredential(id: number, credential: AuthCredential): void {
