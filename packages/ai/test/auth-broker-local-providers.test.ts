@@ -260,6 +260,43 @@ describe("logins an auth broker stores but does not serve", () => {
 		expect(await readAgentDb(UNSERVED)).toEqual([]);
 	});
 
+	test("a refused conditional disable keeps a newer local login and its session pin", async () => {
+		registerUnserved(-60_000);
+		stopServing();
+		const localDb = await openAgentDb();
+		const client = await openClient(localDb);
+		try {
+			await client.oauth.login(UNSERVED, loginCallbacks);
+			const [local] = client.credentials.list(UNSERVED);
+			if (!local || local.credential.type !== "oauth") throw new Error("expected local OAuth credential");
+			expect(local.id).toBeLessThan(0);
+			localDb.updateAuthCredential(-local.id, {
+				...local.credential,
+				access: "access-2",
+				refresh: "refresh-2",
+				expires: Date.now() + 3_600_000,
+			});
+			expect(client.sessions.pin(UNSERVED, "pinned-session", local.id)).toBe(true);
+
+			const rotated = await client.limits.rotate(UNSERVED, "invalidated-local", {
+				error: new Error("Encountered invalidated oauth token for user, failing request"),
+				apiKey: LOGIN.access,
+				credentialId: local.id,
+			});
+
+			expect(rotated.switched).toBe(false);
+			expect(await client.keys.get(UNSERVED)).toBe("access-2");
+			expect(client.oauth.accounts(UNSERVED, "pinned-session").find(account => account.active)?.credentialId).toBe(
+				local.id,
+			);
+		} finally {
+			client.close();
+		}
+		expect(await readAgentDb(UNSERVED)).toEqual([
+			expect.objectContaining({ type: "oauth", access: "access-2", refresh: "refresh-2" }),
+		]);
+	});
+
 	test("logging out of the last local login sends the next login and refresh back to the broker", async () => {
 		registerUnserved(-60_000, {
 			refreshToken: async current => ({ ...current, access: "broker-access", expires: Date.now() + 3_600_000 }),
