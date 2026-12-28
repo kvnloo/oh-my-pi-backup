@@ -173,8 +173,8 @@ import {
 import { type SessionTitleUpdate, serializeTitleSlot } from "./session-title-slot";
 import {
 	additionalWorkspaceDirectories,
+	normalizeAdditionalWorkspaceDirectory,
 	normalizeSessionWorkspace,
-	normalizeWorkspaceDirectory,
 } from "./session-workspace";
 import {
 	recordPredictionAcceptance,
@@ -4242,7 +4242,7 @@ export class SessionManager {
 		}
 	}
 
-	/** Additional workspace directories beyond cwd (multi-root), absolute and normalized. */
+	/** Additional local directories and SSH directory URLs, in workspace order. */
 	getAdditionalDirectories(): string[] {
 		return [...this.#additionalDirectories];
 	}
@@ -4267,7 +4267,7 @@ export class SessionManager {
 	 */
 	async addWorkspaceDirectory(directory: string): Promise<string | null> {
 		using _writer = this.#moveWriter.enter();
-		const resolved = normalizeWorkspaceDirectory(directory, this.#cwd);
+		const resolved = normalizeAdditionalWorkspaceDirectory(directory, this.#cwd);
 		if (resolved === path.resolve(this.#cwd)) {
 			throw new Error("The current working directory is already the primary workspace root.");
 		}
@@ -4292,8 +4292,8 @@ export class SessionManager {
 	 */
 	async removeWorkspaceDirectory(directory: string): Promise<string | null> {
 		using _writer = this.#moveWriter.enter();
-		const resolved = normalizeWorkspaceDirectory(directory, this.#cwd);
-		const idx = this.#additionalDirectories.findIndex(p => path.resolve(p) === resolved);
+		const resolved = normalizeAdditionalWorkspaceDirectory(directory, this.#cwd);
+		const idx = this.#additionalDirectories.indexOf(resolved);
 		if (idx === -1) return null;
 		const next = this.#additionalDirectories.filter((_, i) => i !== idx);
 		this.#updateOwner(this.#sessionFile, this.#cwd, next);
