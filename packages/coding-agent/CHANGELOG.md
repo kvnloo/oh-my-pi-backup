@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- Searching `git://show/<rev>:<dir>` trees with `grep`, `glob`, `ast_grep`, and `find` now reuses the Git repository handle, resolved revision, and immutable file renders across a single read-only search instead of reopening packfiles and reading blobs twice per file ([#24699](https://github.com/can1357/oh-my-pi/pull/24699) by [@baisiqi6](https://github.com/baisiqi6)).
 - In Spotlight experiment sessions, secrets used in tool calls no longer reach the search-ranking model, even when secret masking is disabled ([#23878](https://github.com/can1357/oh-my-pi/pull/23878)).
 - An extension that suspends itself during `tool_call` no longer causes the next extension’s block to be skipped ([#23878](https://github.com/can1357/oh-my-pi/pull/23878)).
 - Fixed intermittent timeouts when reading multiple PDF pages using Chromium as a fallback renderer.
