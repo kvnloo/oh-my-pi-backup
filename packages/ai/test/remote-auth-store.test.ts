@@ -345,6 +345,44 @@ describe("RemoteAuthCredentialStore + AuthStorage integration", () => {
 		expect(next?.credentialId).not.toBe(failed.id);
 	});
 
+	test("a refused invalidated-token disable preserves another session's account pin", async () => {
+		await serverStore.upsertAuthCredential(
+			"anthropic",
+			serverOAuth("server-access-2", { accountId: "account-2", email: "b@example.com" }),
+		);
+		await serverStorage.credentials.reload();
+		const [stale, sibling] = serverStore.listAuthCredentials("anthropic");
+		if (stale?.credential.type !== "oauth" || sibling?.credential.type !== "oauth") {
+			throw new Error("expected OAuth rows");
+		}
+		const { store, storage } = await brokerStorage();
+		expect(storage.sessions.pin("anthropic", "other-session", sibling.id)).toBe(true);
+		expect(storage.oauth.accounts("anthropic", "other-session").find(account => account.active)?.credentialId).toBe(
+			sibling.id,
+		);
+
+		serverStore.updateAuthCredential(stale.id, {
+			...stale.credential,
+			access: "server-access-3",
+			expires: Date.now() + 120_000,
+		});
+		await serverStorage.credentials.reload();
+
+		const rotated = await storage.limits.rotate("anthropic", "invalidated-other-session", {
+			error: new Error("Encountered invalidated oauth token for user, failing request"),
+			apiKey: stale.credential.access,
+			credentialId: stale.id,
+		});
+
+		expect(rotated.switched).toBe(false);
+		expect(storage.oauth.accounts("anthropic", "other-session").find(account => account.active)?.credentialId).toBe(
+			sibling.id,
+		);
+		expect(store.listAuthCredentials("anthropic").find(row => row.id === stale.id)?.credential).toMatchObject({
+			access: "server-access-3",
+		});
+	});
+
 	test("getUsageReport coalesces parallel callers and matches by identity", async () => {
 		const { store, fetchUsage } = offlineStore({
 			reports: [report("anthropic", { email: "a@example.com" }), report("anthropic", { email: "b@example.com" })],

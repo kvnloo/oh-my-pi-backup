@@ -179,10 +179,7 @@ export class HybridAuthCredentialStore implements AuthCredentialStore, Credentia
 		if (isLocalId(id)) {
 			return this.#local.tryDisableAuthCredentialIfMatches(-id, expectedData, disabledCause, lease);
 		}
-		const awaited = this.#broker.tryDisableAuthCredentialIfMatchesAwaited;
-		return awaited
-			? awaited.call(this.#broker, id, expectedData, disabledCause)
-			: this.#broker.tryDisableAuthCredentialIfMatches(id, expectedData, disabledCause);
+		return this.#broker.tryDisableAuthCredentialIfMatchesAwaited(id, expectedData, disabledCause);
 	}
 
 	tryUpdateAuthCredentialIfMatches(

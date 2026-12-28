@@ -623,8 +623,8 @@ export class CredentialPool implements CredentialsApi {
 			provider,
 			latest.map(row => ({ id: row.id, credential: row.credential })),
 		);
-		this.reset(provider);
 		if (disabled && confirmedGone) {
+			this.reset(provider);
 			this.emitDisabled(credentialDisabledEvent(provider, target, disabledCause));
 			return true;
 		}
