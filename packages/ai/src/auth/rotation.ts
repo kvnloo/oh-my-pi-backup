@@ -704,13 +704,8 @@ export class RateLimits implements LimitsApi {
 				await this.#markSuspectAndResync(provider, target.id, options.apiKey, options?.signal);
 				return { switched: hasSibling };
 			}
-			const deleted = await this.#deps.pool.disableIfMatchesAwaited(
-				provider,
-				target.id,
-				target.credential,
-				disabledCause,
-			);
-			return { switched: deleted && hasSibling };
+			await this.#deps.pool.disableIfMatchesAwaited(provider, target.id, target.credential, disabledCause);
+			return { switched: hasSibling };
 		}
 
 		if (target) await this.#markSuspectAndResync(provider, target.id, options?.apiKey, options?.signal);

@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { type } from "@oh-my-pi/omptype";
-import { AuthStorage, REMOTE_REFRESH_SENTINEL, SqliteAuthCredentialStore } from "@oh-my-pi/pi-ai";
+import { AuthStorage, REMOTE_REFRESH_SENTINEL, SqliteAuthCredentialStore, withOAuthAccess } from "@oh-my-pi/pi-ai";
 import type { OAuthCredential, RemoteOAuthCredential } from "@oh-my-pi/pi-ai/auth/types";
 import {
 	AuthBrokerClient,
@@ -374,13 +374,70 @@ describe("RemoteAuthCredentialStore + AuthStorage integration", () => {
 			credentialId: stale.id,
 		});
 
-		expect(rotated.switched).toBe(false);
+		expect(rotated.switched).toBe(true);
 		expect(storage.oauth.accounts("anthropic", "other-session").find(account => account.active)?.credentialId).toBe(
 			sibling.id,
 		);
 		expect(store.listAuthCredentials("anthropic").find(row => row.id === stale.id)?.credential).toMatchObject({
 			access: "server-access-3",
 		});
+	});
+
+	test("a refused invalidated disable still retries after a missed rotation", async () => {
+		await serverStore.upsertAuthCredential(
+			"anthropic",
+			serverOAuth("server-access-2", {
+				accountId: "account-2",
+				email: "b@example.com",
+				expires: Date.now() + 3_600_000,
+			}),
+		);
+		await serverStorage.credentials.reload();
+		const [stale] = serverStore.listAuthCredentials("anthropic");
+		if (stale?.credential.type !== "oauth") throw new Error("expected OAuth row");
+		const staleAccess = stale.credential.access;
+		serverStore.updateAuthCredential(stale.id, { ...stale.credential, expires: Date.now() + 3_600_000 });
+		await serverStorage.credentials.reload();
+		const { storage } = await brokerStorage({ streamSnapshots: false, backgroundIdleMs: 0 });
+		serverStore.updateAuthCredential(stale.id, {
+			...stale.credential,
+			access: "server-access-3",
+			expires: Date.now() + 3_600_000,
+		});
+		await serverStorage.credentials.reload();
+
+		const attempted: string[] = [];
+		const result = await withOAuthAccess(storage, "anthropic", async access => {
+			attempted.push(access.accessToken);
+			if (access.accessToken === staleAccess) {
+				throw new Error("Encountered invalidated oauth token for user, failing request");
+			}
+			return access.accessToken;
+		});
+
+		expect(result).toBe("server-access-2");
+		expect(attempted).toEqual(["server-access-1", "server-access-2"]);
+	});
+
+	test("digest recovery reads the broker's stored successor instead of a stale pool cache", async () => {
+		const [row] = serverStore.listAuthCredentials("anthropic");
+		if (row?.credential.type !== "oauth") throw new Error("expected OAuth row");
+		serverStore.updateAuthCredential(row.id, {
+			...row.credential,
+			access: "server-access-b",
+			expires: Date.now() + 3_600_000,
+		});
+		await serverStorage.credentials.reload();
+		serverStore.updateAuthCredential(row.id, {
+			...row.credential,
+			access: "server-access-c",
+			expires: Date.now() + 3_600_000,
+		});
+
+		const digest = new Bun.CryptoHasher("sha256").update("server-access-a").digest("hex");
+		const { entry } = await brokerClient().refreshCredential(row.id, undefined, "auth-recovery", digest);
+
+		expect(entry.credential).toMatchObject({ access: "server-access-c" });
 	});
 
 	test("getUsageReport coalesces parallel callers and matches by identity", async () => {

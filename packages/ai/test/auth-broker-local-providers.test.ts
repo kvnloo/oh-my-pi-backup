@@ -231,6 +231,35 @@ describe("logins an auth broker stores but does not serve", () => {
 		}
 	});
 
+	test("invalidating the last local login sends the next login back to the broker", async () => {
+		registerUnserved(-60_000, {
+			refreshToken: async current => ({ ...current, access: "broker-access", expires: Date.now() + 3_600_000 }),
+		});
+		const serving = stopServing();
+		const client = await openClient();
+		try {
+			await client.oauth.login(UNSERVED, loginCallbacks);
+			const [local] = client.credentials.list(UNSERVED);
+			if (!local) throw new Error("expected local credential");
+			expect(local.id).toBeLessThan(0);
+			await client.limits.rotate(UNSERVED, "invalidated-local", {
+				error: new Error("Encountered invalidated oauth token for user, failing request"),
+				apiKey: LOGIN.access,
+				credentialId: local.id,
+			});
+
+			serving.mockRestore();
+			await client.oauth.login(UNSERVED, loginCallbacks);
+			expect(await client.keys.get(UNSERVED)).toBe("broker-access");
+			expect(brokerStorage.credentials.list(UNSERVED).map(row => row.credential)).toEqual([
+				expect.objectContaining({ access: "broker-access" }),
+			]);
+		} finally {
+			client.close();
+		}
+		expect(await readAgentDb(UNSERVED)).toEqual([]);
+	});
+
 	test("logging out of the last local login sends the next login and refresh back to the broker", async () => {
 		registerUnserved(-60_000, {
 			refreshToken: async current => ({ ...current, access: "broker-access", expires: Date.now() + 3_600_000 }),

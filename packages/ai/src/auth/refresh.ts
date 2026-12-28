@@ -1266,11 +1266,19 @@ export class OAuthRefresher {
 			return this.refreshById(id, signal, options);
 		}
 		const heldDigest = options?.heldAccessDigest;
-		const successor =
-			heldDigest === undefined
-				? undefined
-				: this.#successorOf(id, access => accessTokenDigest(access) === heldDigest);
-		if (successor) return snapshotEntry(id, successor.provider, successor.credential);
+		if (heldDigest !== undefined) {
+			for (const provider of this.#deps.pool.providers()) {
+				if (!this.#deps.pool.entries(provider).some(entry => entry.id === id)) continue;
+				const rows = this.#deps.store.listAuthCredentials(provider);
+				this.#deps.pool.replace(
+					provider,
+					rows.map(row => ({ id: row.id, credential: row.credential })),
+				);
+				break;
+			}
+			const successor = this.#successorOf(id, access => accessTokenDigest(access) === heldDigest);
+			if (successor) return snapshotEntry(id, successor.provider, successor.credential);
+		}
 		const recent = options?.reuseRecentMint ? this.#recentMint(id) : undefined;
 		// A token the provider has just rejected is not a usable recent mint.
 		if (recent && recent.credential.access !== options?.rejectedAccess) {

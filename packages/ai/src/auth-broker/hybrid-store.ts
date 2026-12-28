@@ -176,10 +176,13 @@ export class HybridAuthCredentialStore implements AuthCredentialStore, Credentia
 		disabledCause: string,
 		lease?: CredentialRefreshLeaseFence,
 	): Promise<boolean> {
-		if (isLocalId(id)) {
-			return this.#local.tryDisableAuthCredentialIfMatches(-id, expectedData, disabledCause, lease);
+		if (!isLocalId(id)) {
+			return this.#broker.tryDisableAuthCredentialIfMatchesAwaited(id, expectedData, disabledCause);
 		}
-		return this.#broker.tryDisableAuthCredentialIfMatchesAwaited(id, expectedData, disabledCause);
+		const provider = this.#local.listAuthCredentials().find(row => row.id === -id)?.provider;
+		const disabled = this.#local.tryDisableAuthCredentialIfMatches(-id, expectedData, disabledCause, lease);
+		if (disabled && provider !== undefined) this.#returnToBrokerIfEmpty(provider);
+		return disabled;
 	}
 
 	tryUpdateAuthCredentialIfMatches(
