@@ -50,7 +50,7 @@ export interface CredentialRowStore {
 	 * per-credential data; local SQLite stores omit it — their reads are
 	 * always current.
 	 */
-	refreshSnapshot?(): Promise<unknown>;
+	refreshSnapshot?(credentialId?: number): Promise<unknown>;
 	/**
 	 * Disabled credential tombstones (see {@link DisabledCredentialSummary}).
 	 * Optional: remote stores forward to the broker's

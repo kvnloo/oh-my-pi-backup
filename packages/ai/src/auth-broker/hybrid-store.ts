@@ -129,7 +129,8 @@ export class HybridAuthCredentialStore implements AuthCredentialStore, Credentia
 		return rows;
 	}
 
-	refreshSnapshot(): Promise<unknown> {
+	refreshSnapshot(credentialId?: number): Promise<unknown> {
+		if (credentialId !== undefined && isLocalId(credentialId)) return Promise.resolve();
 		return this.#broker.refreshSnapshot();
 	}
 

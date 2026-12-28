@@ -526,6 +526,68 @@ describe("RemoteAuthCredentialStore + AuthStorage integration", () => {
 		},
 	);
 
+	test("a failed broker refresh blocks the failed account and uses its sibling", async () => {
+		const [failed] = serverStore.listAuthCredentials("anthropic");
+		if (failed?.credential.type !== "oauth") throw new Error("expected OAuth row");
+		serverStore.updateAuthCredential(failed.id, { ...failed.credential, expires: Date.now() + 3_600_000 });
+		await serverStore.upsertAuthCredential(
+			"anthropic",
+			serverOAuth("server-access-2", {
+				accountId: "account-2",
+				email: "b@example.com",
+				expires: Date.now() + 3_600_000,
+			}),
+		);
+		await serverStorage.credentials.reload();
+		const failing = new AuthBrokerClient({
+			url: handle.url,
+			token: "remote-bearer",
+			fetchImpl: Object.assign(
+				async (input: string | URL | Request, init?: RequestInit) => {
+					if (String(input).includes("/refresh")) return Response.json({ error: "broker down" }, { status: 500 });
+					return fetch(input, init);
+				},
+				{ preconnect: fetch.preconnect },
+			),
+		});
+		const { storage } = await brokerStorage({ client: failing, streamSnapshots: false, backgroundIdleMs: 0 });
+		expect(storage.sessions.pin("anthropic", "failing", failed.id)).toBe(true);
+
+		await expect(
+			storage.limits.rotate("anthropic", "failing", {
+				credentialId: failed.id,
+				apiKey: failed.credential.access,
+				error: new Error("HTTP 401"),
+			}),
+		).rejects.toThrow("500");
+
+		expect(await storage.keys.get("anthropic", "failing")).toBe("server-access-2");
+	});
+
+	test("stale invalidateMatching keeps the pin and leaves the broker successor unblocked", async () => {
+		const [stale] = serverStore.listAuthCredentials("anthropic");
+		if (stale?.credential.type !== "oauth") throw new Error("expected OAuth row");
+		const staleAccess = stale.credential.access;
+		serverStore.updateAuthCredential(stale.id, { ...stale.credential, expires: Date.now() + 3_600_000 });
+		await serverStorage.credentials.reload();
+		const { storage } = await brokerStorage({ streamSnapshots: false, backgroundIdleMs: 0 });
+		expect(storage.sessions.pin("anthropic", "pinned", stale.id)).toBe(true);
+		serverStore.updateAuthCredential(stale.id, {
+			...stale.credential,
+			access: "server-access-3",
+			expires: Date.now() + 3_600_000,
+		});
+		await serverStorage.credentials.reload();
+
+		expect(await storage.limits.invalidateMatching("anthropic", staleAccess, { sessionId: "pinned" })).toBe(false);
+		expect(storage.oauth.accounts("anthropic", "pinned").find(account => account.active)?.credentialId).toBe(
+			stale.id,
+		);
+		const observed = await brokerClient().fetchSnapshot();
+		if (observed.status !== 200) throw new Error("expected broker snapshot");
+		expect(observed.snapshot.credentials.find(entry => entry.id === stale.id)?.blocks ?? []).toEqual([]);
+	});
+
 	test("digest recovery reads the broker's stored successor instead of a stale pool cache", async () => {
 		const [row] = serverStore.listAuthCredentials("anthropic");
 		if (row?.credential.type !== "oauth") throw new Error("expected OAuth row");

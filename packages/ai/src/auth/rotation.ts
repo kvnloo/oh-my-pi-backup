@@ -176,7 +176,10 @@ export class RateLimits implements LimitsApi {
 		const entries = this.#deps.pool.entries(provider);
 		const index = entries.findIndex(entry => entry.id === targetId);
 		const entry = index === -1 ? undefined : entries[index];
-		if (!entry) return;
+		if (!entry) {
+			if (!explicit) this.#deps.affinity.clear(provider, sessionId, "auth-error");
+			return;
+		}
 		this.#releaseAffinity(provider, sessionId, { type: entry.credential.type, index, explicit }, "auth-error");
 		this.#deps.blocks.mark(provider, providerKey, index, Date.now() + DEFAULT_BLOCK_MS, AUTH_BLOCK_SCOPE);
 	}
@@ -571,7 +574,7 @@ export class RateLimits implements LimitsApi {
 		if (matched.type === "oauth") {
 			if (this.#deps.store.refreshSnapshot) {
 				try {
-					await this.#deps.store.refreshSnapshot();
+					await this.#deps.store.refreshSnapshot(matched.id);
 				} catch (error) {
 					this.#markAuthFailure(provider, providerKey, sessionId, false, matched.id);
 					throw error;
@@ -582,7 +585,6 @@ export class RateLimits implements LimitsApi {
 			if (current?.type === "oauth" && !(await this.#credentialMatchesApiKey(current, apiKey))) return false;
 		}
 
-		this.#deps.affinity.clear(provider, sessionId, "auth-error");
 		this.#markAuthFailure(provider, providerKey, sessionId, false, matched.id);
 
 		await this.#markSuspectAndResync(provider, matched.id, apiKey, signal);
@@ -752,7 +754,7 @@ export class RateLimits implements LimitsApi {
 		if (target?.credential.type === "oauth" && options?.apiKey !== undefined) {
 			if (this.#deps.store.refreshSnapshot) {
 				try {
-					await this.#deps.store.refreshSnapshot();
+					await this.#deps.store.refreshSnapshot(target.id);
 				} catch (error) {
 					this.#markAuthFailure(provider, providerKey, sessionId, sessionCredential.explicit, target.id);
 					throw error;
@@ -763,8 +765,22 @@ export class RateLimits implements LimitsApi {
 			const adoptedSuccessor =
 				current?.type === "oauth" && !(await this.#credentialMatchesApiKey(current, options.apiKey));
 			if (adoptedSuccessor) return { switched: hasSibling || adoptedSuccessor, adoptedSuccessor: true };
+			if (status === 403) {
+				this.#markAuthFailure(provider, providerKey, sessionId, sessionCredential.explicit, target.id);
+				await this.#markSuspectAndResync(provider, target.id, options.apiKey, options?.signal);
+				return { switched: hasSibling };
+			}
+			try {
+				await this.#markSuspectAndResync(provider, target.id, options.apiKey, options?.signal);
+			} catch (error) {
+				this.#markAuthFailure(provider, providerKey, sessionId, sessionCredential.explicit, target.id);
+				throw error;
+			}
+			const refreshed = this.#deps.pool.entries(provider).find(entry => entry.id === target.id)?.credential;
+			if (refreshed?.type === "oauth" && !(await this.#credentialMatchesApiKey(refreshed, options.apiKey))) {
+				return { switched: true, adoptedSuccessor: true };
+			}
 			this.#markAuthFailure(provider, providerKey, sessionId, sessionCredential.explicit, target.id);
-			await this.#markSuspectAndResync(provider, target.id, options.apiKey, options?.signal);
 			return { switched: hasSibling };
 		}
 
