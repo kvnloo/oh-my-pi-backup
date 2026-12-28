@@ -555,7 +555,7 @@ import {
 	cfgSnapcompactShape,
 	cfgSnapcompactSystemPrompt,
 	cfgSnapcompactToolResults,
-	cfgWorkspaceAdditionalDirectories,
+	configuredWorkspaceDirectories,
 } from "./session/context-settings";
 import {
 	cfgTaskBatch,
@@ -2532,9 +2532,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 	if (path.resolve(agentDir) !== path.resolve(getAgentDir())) {
 		sessionManager.setRecapJournalPath(getHistoryDbPath(agentDir));
 	}
-	const configuredDirs = options.additionalDirectories
-		? options.additionalDirectories
-		: cfgWorkspaceAdditionalDirectories.get(settings);
+	const configuredDirs = options.additionalDirectories ?? [
+		...configuredWorkspaceDirectories(settings, sessionManager.getCwd()),
+	];
 	if (configuredDirs.length > 0) {
 		// Merge with any roots restored from the session header (resume/fork), not replace.
 		const existing = sessionManager.getAdditionalDirectories();
