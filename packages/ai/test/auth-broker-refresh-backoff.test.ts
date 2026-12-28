@@ -327,6 +327,10 @@ describe("auth broker OAuth refresh backoff", () => {
 			});
 		}
 		expect(refreshCalls).toBe(1);
+		await Bun.sleep(20);
+		const observed = await new AuthBrokerClient({ url: handle.url, token: TOKEN }).fetchSnapshot();
+		if (observed.status !== 200) throw new Error("expected broker snapshot");
+		expect(observed.snapshot.credentials.find(entry => entry.id === id)?.blocks ?? []).toEqual([]);
 
 		await storage.limits.rotate(PROVIDER, "late", {
 			credentialId: id,

@@ -212,7 +212,7 @@ export class OAuthRefresher {
 		return { provider: mint.provider, credential };
 	}
 
-	#reloadStoredCredential(id: number): void {
+	#reloadStoredCredential(id: number): OAuthCredential | undefined {
 		for (const provider of this.#deps.pool.providers()) {
 			if (!this.#deps.pool.entries(provider).some(entry => entry.id === id)) continue;
 			const rows = this.#deps.store.listAuthCredentials(provider);
@@ -220,8 +220,10 @@ export class OAuthRefresher {
 				provider,
 				rows.map(row => ({ id: row.id, credential: row.credential })),
 			);
-			return;
+			const credential = rows.find(row => row.id === id)?.credential;
+			return credential?.type === "oauth" ? credential : undefined;
 		}
+		return undefined;
 	}
 
 	/** The stored row when it holds a fresh token other than the one the caller has. */
@@ -1017,6 +1019,7 @@ export class OAuthRefresher {
 		}
 		const authRecovery = reason === "auth-recovery";
 		if (authRecovery && credentialId !== undefined && !this.#oauthCredentialRefreshInFlight.has(credentialId)) {
+			this.#reloadStoredCredential(credentialId);
 			const recent = this.#recentMint(credentialId);
 			// A token the provider has just rejected is not a usable recent mint.
 			if (recent && recent.credential.access !== rejectedAccess) return Promise.resolve(recent.credential);
@@ -1168,15 +1171,26 @@ export class OAuthRefresher {
 		// The row can move on between a request and its 401, and asking for a
 		// refresh now would replace a token that nobody has seen rejected. A delegated
 		// refresh hands the rejected token to the authoritative store instead.
+		let refreshCredential = credential;
 		if (!delegated && credentialId !== undefined && reason === "auth-recovery" && rejectedAccess !== undefined) {
-			this.#reloadStoredCredential(credentialId);
+			const reloaded = this.#reloadStoredCredential(credentialId);
+			if (!reloaded) {
+				throw new AIError.OAuthError(`OAuth credential no longer exists for provider: ${provider}`, {
+					kind: "token-refresh",
+					provider,
+				});
+			}
 			const successor = this.#successorOf(credentialId, access => access === rejectedAccess);
 			if (successor) return successor.credential;
+			refreshCredential = reloaded;
+		} else if (
+			delegated &&
+			credentialId !== undefined &&
+			reason === "auth-recovery" &&
+			rejectedAccess !== undefined
+		) {
+			refreshCredential = { ...credential, access: rejectedAccess };
 		}
-		const refreshCredential =
-			delegated && credentialId !== undefined && reason === "auth-recovery" && rejectedAccess !== undefined
-				? { ...credential, access: rejectedAccess }
-				: credential;
 		const refreshed = await this.#requestOAuthCredentialRefresh(
 			provider,
 			refreshCredential,
@@ -1282,6 +1296,7 @@ export class OAuthRefresher {
 			const successor = this.#successorOf(id, access => accessTokenDigest(access) === heldDigest);
 			if (successor) return snapshotEntry(id, successor.provider, successor.credential);
 		}
+		if (options?.reuseRecentMint) this.#reloadStoredCredential(id);
 		const recent = options?.reuseRecentMint ? this.#recentMint(id) : undefined;
 		// A token the provider has just rejected is not a usable recent mint.
 		if (recent && recent.credential.access !== options?.rejectedAccess) {
