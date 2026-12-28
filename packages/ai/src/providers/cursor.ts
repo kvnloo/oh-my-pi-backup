@@ -311,6 +311,8 @@ const rotatedConversationIds = new Map<string, string>();
 const successfulRotatedConversationIds = new Set<string>();
 const freshRotatedConversationIds = new Set<string>();
 
+export type CursorTransport = "auto" | "http2" | "http1";
+
 export interface CursorOptions extends StreamOptions {
 	customSystemPrompt?: string;
 	conversationId?: string;
@@ -320,8 +322,8 @@ export interface CursorOptions extends StreamOptions {
 	externalToolExecutor?: boolean;
 	/** Wire model id selected after thinking-effort routing (`resolveWireModelId`). */
 	wireModelId?: string;
-	/** Run transport. `auto` starts with HTTP/2 and falls back on failed ALPN negotiation or a TLS reset. */
-	transport?: "auto" | "http2" | "http1";
+	/** Run transport. `auto` starts with HTTP/2 and falls back on failed ALPN negotiation, TLS resets, or HTTP/2 internal errors. */
+	transport?: CursorTransport;
 	/**
 	 * Keep the thinking text Cursor streams out of the stream and the message: each thinking block stays empty and
 	 * still ends the tool round before it. This hides the thinking; it does not remove it from storage. Cursor's own
@@ -574,11 +576,33 @@ function wrapHttp2RunTransport(request: http2.ClientHttp2Stream): CursorRunTrans
 			if (!request.writableEnded) request.end();
 		},
 		listen(events) {
+			let ended = false;
+			let errored = false;
+			let endImmediate: NodeJS.Immediate | undefined;
+			const emitEnd = (): void => {
+				if (errored || !ended) return;
+				ended = false;
+				clearImmediate(endImmediate);
+				endImmediate = undefined;
+				events.end();
+			};
 			request.on("response", events.response);
 			request.on("data", events.data);
 			request.on("trailers", events.trailers);
-			request.on("end", events.end);
-			request.on("error", events.error);
+			// Bun's node:http2 emits `end` before `error` on RST_STREAM; wait for `close` or the next check phase
+			// so an HTTP/2 reset settles as its reset error rather than a plain incomplete stream.
+			request.on("end", () => {
+				ended = true;
+				if (request.closed) emitEnd();
+				else endImmediate = setImmediate(emitEnd);
+			});
+			request.on("close", emitEnd);
+			request.on("error", error => {
+				errored = true;
+				clearImmediate(endImmediate);
+				endImmediate = undefined;
+				events.error(error);
+			});
 		},
 	};
 }
@@ -753,6 +777,13 @@ function isHttp2Unavailable(error: unknown): boolean {
 	const { code, message } = errorCodeAndMessage(error);
 	const tlsReset = code === "ECONNRESET" && /disconnected before secure TLS connection was established/i.test(message);
 	return tlsReset || isHttp2AlpnRejected(error);
+}
+
+function isHttp2InternalError(error: unknown): boolean {
+	const { code, message } = errorCodeAndMessage(error);
+	const isH2Code =
+		code === "ERR_HTTP2_STREAM_ERROR" || code === "ERR_HTTP2_SESSION_ERROR" || code === "ERR_HTTP2_ERROR";
+	return isH2Code && /(?:NGHTTP2_INTERNAL_ERROR|\berror code 2\b)/i.test(message);
 }
 
 const http2Unavailable = new LRUCache<string, true>({ max: 32, ttl: 10 * 60_000 });
@@ -1634,9 +1665,11 @@ function streamCursorWithWireMode(
 			};
 			const baseUrl = model.baseUrl || CURSOR_API_URL;
 			const h2Unavailable = transportMode === "http2" && isHttp2Unavailable(error);
+			const h2InternalError = transportMode === "http2" && isHttp2InternalError(error);
+			const h2Fallback = h2Unavailable || h2InternalError;
 			if (h2Unavailable && isHttp2AlpnRejected(error)) http2Unavailable.set(baseUrl, true);
 			const http1Retry =
-				h2Unavailable && options?.transport !== "http2" && !sawProgressOrSideEffect && !options?.signal?.aborted
+				h2Fallback && options?.transport !== "http2" && !sawProgressOrSideEffect && !options?.signal?.aborted
 					? retryFrom({
 							attempt: retryContext?.attempt ?? 0,
 							checkpoint: retryContext?.checkpoint,
@@ -1730,15 +1763,24 @@ function streamCursorWithWireMode(
 					error = waitError;
 				}
 				if (retryDelayCompleted) {
+					const retryTransport = h2InternalError && options?.transport !== "http2" ? "http1" : transportMode;
 					const next = streamCursorWithWireMode(model, context, options, wireMode, {
 						startTime,
 						timestamp: output.timestamp,
-						transport: transportMode,
+						transport: retryTransport,
 						retry: checkpointRetry,
 					});
-					await continueWith(next);
+					await continueWith(
+						next,
+						retryTransport === "http1" && transportMode === "http2"
+							? () => http2Unavailable.set(baseUrl, true)
+							: undefined,
+					);
 					return;
 				}
+			}
+			if (h2InternalError && options?.transport !== "http2" && !options?.signal?.aborted) {
+				http2Unavailable.set(baseUrl, true);
 			}
 			// A stream that dies mid-turn leaves blocks open, and this is the path it takes: `settleH2` rejects when the
 			// transport closes without `turnEnded`, so the success-path flush above never runs.

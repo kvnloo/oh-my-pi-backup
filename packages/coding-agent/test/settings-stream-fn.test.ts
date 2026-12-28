@@ -47,6 +47,7 @@ function captureBase(): { fn: StreamFn; calls: Array<{ options?: SimpleStreamOpt
 const stubModel = {} as unknown as Model;
 const stubCodexModel = { api: "openai-codex-responses" } as unknown as Model;
 const stubResponsesModel = { api: "openai-responses" } as unknown as Model;
+const stubCursorModel = { api: "cursor-agent" } as unknown as Model;
 const stubContext = { messages: [], tools: [], systemPrompt: [] } as unknown as Context;
 
 function captureOptions(initial: Readonly<Record<string, unknown>> = {}, disableServerSideFallback = false) {
@@ -140,6 +141,24 @@ describe("createSettingsAwareStreamFn", () => {
 		expect(calls[3]?.options?.kimiApiFormat).toBeUndefined();
 	});
 
+	it("forwards providers.cursor.transport to Cursor models only and honors caller overrides", () => {
+		expect(
+			captureOptions({ "providers.cursor.transport": "auto" })(undefined, stubCursorModel)?.cursorTransport,
+		).toBeUndefined();
+		expect(
+			captureOptions({ "providers.cursor.transport": "http1" })(undefined, stubCursorModel)?.cursorTransport,
+		).toBe("http1");
+		expect(
+			captureOptions({ "providers.cursor.transport": "http2" })(undefined, stubCursorModel)?.cursorTransport,
+		).toBe("http2");
+		expect(
+			captureOptions({ "providers.cursor.transport": "http1" })(undefined, stubCodexModel)?.cursorTransport,
+		).toBeUndefined();
+		expect(
+			captureOptions({ "providers.cursor.transport": "http1" })({ cursorTransport: "auto" }, stubCursorModel)
+				?.cursorTransport,
+		).toBe("auto");
+	});
 	it("keeps the WebSocket setting exclusive to Codex", () => {
 		for (const setting of ["auto", "on", "off"] as const) {
 			const settings = Settings.isolated({ "providers.openaiWebsockets": setting });

@@ -2,7 +2,13 @@ import { afterEach, expect, it, vi } from "bun:test";
 import http2 from "node:http2";
 import * as net from "node:net";
 import * as proxy from "@oh-my-pi/pi-ai/utils/proxy";
-import { startCursorRunSse } from "./helpers/uai7";
+import {
+	AgentServerMessageSchema,
+	ConversationStateStructureSchema,
+	ConversationTokenDetailsSchema,
+} from "@oh-my-pi/pi-catalog/discovery/cursor-proto";
+import { create, toBinary } from "@oh-my-pi/pi-catalog/discovery/protobuf";
+import { cursorConnectFrame, cursorTextFrame, startCursorRunSse } from "./helpers/uai7";
 
 // HTTP/2 sessions are pointed at a server that drops the ClientHello; RunSSE still reaches the model.
 async function interceptHttp2() {
@@ -126,6 +132,156 @@ it(
 			expect(runSse.runSseOpens).toBe(1);
 		} finally {
 			proxied.close();
+			runSse.stop();
+		}
+	},
+	SETTLE_TIMEOUT_MS,
+);
+
+// HTTP/2 sessions are pointed at a local cleartext HTTP/2 server that resets each stream with NGHTTP2_INTERNAL_ERROR.
+async function interceptHttp2WithInternalError(beforeReset?: (stream: http2.ServerHttp2Stream) => void) {
+	let streams = 0;
+	const sessions = new Set<http2.Http2Session>();
+	const server = http2.createServer();
+	server.on("session", session => {
+		sessions.add(session);
+		session.on("close", () => sessions.delete(session));
+	});
+	server.on("stream", (stream: http2.ServerHttp2Stream) => {
+		streams++;
+		stream.on("error", () => {});
+		stream.once("data", () => {
+			beforeReset?.(stream);
+			stream.close(http2.constants.NGHTTP2_INTERNAL_ERROR);
+		});
+	});
+	const listening = Promise.withResolvers<void>();
+	server.listen(0, "127.0.0.1", () => listening.resolve());
+	await listening.promise;
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("expected the HTTP/2 reset server to bind a tcp port");
+	const realConnect = http2.connect;
+	vi.spyOn(http2, "connect").mockImplementation(((_authority: string, ...rest: unknown[]) =>
+		Reflect.apply(realConnect, http2, [`http://127.0.0.1:${address.port}`, ...rest])) as typeof http2.connect);
+	return {
+		get streams() {
+			return streams;
+		},
+		close: () => {
+			for (const session of sessions) session.destroy();
+			server.close();
+		},
+	};
+}
+
+function checkpointFrame(): Buffer {
+	return cursorConnectFrame(
+		toBinary(
+			AgentServerMessageSchema,
+			create(AgentServerMessageSchema, {
+				message: {
+					case: "conversationCheckpointUpdate",
+					value: create(ConversationStateStructureSchema, {
+						rootPromptMessagesJson: [Uint8Array.of(0xc0, 0xff, 0xee, 1)],
+						turns: [Uint8Array.of(0xc0, 0xff, 0xee, 2)],
+						tokenDetails: create(ConversationTokenDetailsSchema, { usedTokens: 42 }),
+					}),
+				},
+			}),
+		),
+	);
+}
+
+it(
+	"falls back to RunSSE on NGHTTP2_INTERNAL_ERROR before progress, and remembers it for ten minutes",
+	async () => {
+		const realNow = performance.now.bind(performance);
+		let skew = 0;
+		vi.spyOn(performance, "now").mockImplementation(() => realNow() + skew);
+		const runSse = startCursorRunSse();
+		const resetter = await interceptHttp2WithInternalError();
+		try {
+			expect((await runSse.turn().result()).stopReason).toBe("stop");
+			expect(resetter.streams).toBe(1);
+			expect(runSse.runSseOpens).toBe(1);
+
+			expect((await runSse.turn().result()).stopReason).toBe("stop");
+			expect(resetter.streams).toBe(1);
+			expect(runSse.runSseOpens).toBe(2);
+
+			skew += 10 * 60_000 + 1;
+			expect((await runSse.turn().result()).stopReason).toBe("stop");
+			expect(resetter.streams).toBe(2);
+			expect(runSse.runSseOpens).toBe(3);
+		} finally {
+			resetter.close();
+			runSse.stop();
+		}
+	},
+	SETTLE_TIMEOUT_MS,
+);
+
+it(
+	"does not fall back to RunSSE on NGHTTP2_INTERNAL_ERROR when transport is explicitly http2",
+	async () => {
+		const runSse = startCursorRunSse();
+		const resetter = await interceptHttp2WithInternalError();
+		try {
+			const result = await runSse.turn({ transport: "http2" }).result();
+			expect(result.stopReason).toBe("error");
+			expect(result.errorMessage).toContain("NGHTTP2_INTERNAL_ERROR");
+			expect(runSse.runSseOpens).toBe(0);
+		} finally {
+			resetter.close();
+			runSse.stop();
+		}
+	},
+	SETTLE_TIMEOUT_MS,
+);
+
+it(
+	"remembers HTTP/2 unavailability after a mid-turn NGHTTP2_INTERNAL_ERROR so the next turn uses RunSSE",
+	async () => {
+		const runSse = startCursorRunSse();
+		const resetter = await interceptHttp2WithInternalError(stream => {
+			stream.respond({ ":status": 200, "content-type": "application/connect+proto" });
+			stream.write(cursorTextFrame("partial"));
+		});
+		try {
+			const first = await runSse.turn().result();
+			expect(first.stopReason).toBe("error");
+			expect(first.errorMessage).toContain("NGHTTP2_INTERNAL_ERROR");
+			expect(resetter.streams).toBe(1);
+			expect(runSse.runSseOpens).toBe(0);
+
+			const second = await runSse.turn().result();
+			expect(second.stopReason).toBe("stop");
+			expect(resetter.streams).toBe(1);
+			expect(runSse.runSseOpens).toBe(1);
+		} finally {
+			resetter.close();
+			runSse.stop();
+		}
+	},
+	SETTLE_TIMEOUT_MS,
+);
+
+it(
+	"resumes a checkpointed turn over RunSSE after a mid-turn NGHTTP2_INTERNAL_ERROR",
+	async () => {
+		const runSse = startCursorRunSse();
+		const resetter = await interceptHttp2WithInternalError(stream => {
+			stream.respond({ ":status": 200, "content-type": "application/connect+proto" });
+			stream.write(Buffer.concat([cursorTextFrame("before "), checkpointFrame()]));
+		});
+		try {
+			const result = await runSse.turn().result();
+			expect(result.stopReason).toBe("stop");
+			expect(result.content).toEqual([expect.objectContaining({ type: "text", text: "before http1 ok" })]);
+			expect(resetter.streams).toBe(1);
+			expect(runSse.runSseOpens).toBe(1);
+		} finally {
+			resetter.close();
 			runSse.stop();
 		}
 	},
