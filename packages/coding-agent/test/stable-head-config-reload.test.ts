@@ -8,6 +8,7 @@ import { requestBodyText } from "@oh-my-pi/pi-ai/utils/request-body";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { CustomTool } from "@oh-my-pi/pi-coding-agent/extensibility/custom-tools/types";
+import { reconnectMCPServers, refreshOwnerMcpTools } from "@oh-my-pi/pi-coding-agent/mcp/reload";
 import * as mcpClient from "@oh-my-pi/pi-coding-agent/mcp/client";
 import { MCPManager } from "@oh-my-pi/pi-coding-agent/mcp/manager";
 import { applyMcpToggleRuntime } from "@oh-my-pi/pi-coding-agent/modes/components/extensions/mcp-runtime";
@@ -385,6 +386,83 @@ describe("config file edits under a running session", () => {
 		await session.refreshMCPTools([mcpTool("background"), mcpTool("slow")]);
 		await session.prompt("fourth");
 		expect(sent.at(-1)!.toolNames).toContain("mcp__slow_lookup");
+	});
+
+	it("keeps a selected MCP tool across a partial reload and declares it on a warm Codex head", async () => {
+		const { session, sent } = await start(CODEX);
+		await session.setActiveToolsByName(["read"]);
+		await session.newSession();
+		await session.prompt("fresh");
+		await session.setModel(CLAUDE);
+		await session.prompt("Claude warm");
+		const userServers = [{ name: "docs", signal: new AbortController().signal }];
+		await session.refreshMCPTools([mcpTool("docs")], { userServers });
+		await session.prompt("selected on Claude");
+
+		// A reload comes back before the server does: its tools are absent while it connects.
+		await session.refreshMCPTools([], { connectingServers: ["docs"] });
+		await session.refreshMCPTools([mcpTool("docs")]);
+		await session.setModel(CODEX);
+		await session.prompt("back on warm Codex");
+
+		expect(sent.at(-1)!.toolNames).toContain("mcp__docs_lookup");
+	});
+
+	it("keeps a selected slow server through a reload when a fast server publishes first", async () => {
+		const { session, sent } = await start(CODEX);
+		await session.setActiveToolsByName(["read"]);
+		await session.newSession();
+		await session.prompt("fresh");
+		await session.setModel(CLAUDE);
+		await session.prompt("Claude warm");
+		const userServers = [{ name: "docs", signal: new AbortController().signal }];
+		await session.refreshMCPTools([mcpTool("docs")], { userServers });
+		await session.prompt("selected on Claude");
+
+		const fast = mcpTool("fast");
+		const slow = mcpTool("docs");
+		let status: Record<string, string> = { docs: "connected" };
+		let current: CustomTool[] = [fast, slow];
+		let onToolsChanged: ((tools: CustomTool[]) => Promise<void> | void) | undefined;
+		const manager = {
+			disconnectAll: vi.fn(async () => {
+				status = { docs: "disconnected" };
+			}),
+			discoverAndConnect: vi.fn(async () => {
+				status = { docs: "connecting" };
+				current = [fast];
+				await onToolsChanged?.(current);
+				return {
+					tools: current,
+					errors: new Map<string, string>(),
+					connectedServers: ["fast"],
+					exaApiKeys: [],
+				};
+			}),
+			getTools: vi.fn(() => current),
+			getAllServerNames: vi.fn(() => ["docs"]),
+			getConnectionStatus: vi.fn((name: string) => status[name] ?? "disconnected"),
+			getConnectionAttempts: vi.fn((names: readonly string[]) =>
+				names.filter(name => name === "docs").map(name => ({ name, signal: new AbortController().signal })),
+			),
+			setOnToolsChanged: vi.fn((handler: (tools: CustomTool[]) => Promise<void> | void) => {
+				onToolsChanged = handler;
+			}),
+		} as unknown as MCPManager;
+		manager.setOnToolsChanged(async tools => {
+			await refreshOwnerMcpTools(manager, session, tools);
+		});
+
+		await reconnectMCPServers(manager, session, {});
+		cfgFindEnabled.override(session.settings, "on");
+		await settle(session);
+		status = { docs: "connected" };
+		current = [fast, slow];
+		await onToolsChanged?.(current);
+		await session.setModel(CODEX);
+		await session.prompt("back on warm Codex");
+
+		expect(sent.at(-1)!.toolNames).toContain("mcp__docs_lookup");
 	});
 
 	it("declares a user server revealed by removing the project server of the same name", async () => {

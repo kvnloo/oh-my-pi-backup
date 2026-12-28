@@ -707,6 +707,8 @@ export class SessionTools {
 	#headModelKey: string | undefined;
 	/** Top-level tools the user switched on in this session; every head must declare them at its next use. */
 	readonly #userTools = new Set<string>();
+	readonly #userToolServers = new Map<string, string>();
+	#connectingMcpServers = new Set<string>();
 	/** Attempts selected in this transcript whose tools have not arrived yet. */
 	#userMcpServers = new Map<string, AbortSignal>();
 	/** Live state changed since the current head was folded, and the change is held. */
@@ -2113,9 +2115,19 @@ export class SessionTools {
 		);
 	}
 
-	/** Remembers the top-level tools the user switched on, and forgets those no longer enabled. */
+	/**
+	 * Remembers the top-level tools the user switched on, and forgets those no longer enabled.
+	 * A tool whose MCP server is still connecting stays remembered while its server is absent.
+	 */
 	#trackUserTools(live: readonly string[], selected: readonly string[]): void {
-		for (const name of this.#userTools) if (!live.includes(name)) this.#userTools.delete(name);
+		for (const name of this.#userTools) {
+			const server = this.#userToolServers.get(name);
+			const pending = server !== undefined && this.#connectingMcpServers.has(server);
+			if (!live.includes(name) && !pending) {
+				this.#userTools.delete(name);
+				this.#userToolServers.delete(name);
+			}
+		}
 		for (const name of selected) if (live.includes(name)) this.#userTools.add(name);
 	}
 
@@ -3625,11 +3637,14 @@ export class SessionTools {
 	 * so an older asynchronous prompt rebuild cannot commit after a newer catalog
 	 * snapshot. During vibe mode, new tools wait for vibe exit.
 	 */
-	refreshMCPTools(mcpTools: CustomTool[], { userServers }: MCPToolRefreshOptions = {}): Promise<void> {
+	refreshMCPTools(mcpTools: CustomTool[], options: MCPToolRefreshOptions = {}): Promise<void> {
+		const { userServers } = options;
 		const snapshot = [...mcpTools];
 		const pending = this.#userMcpServers;
+		const connectingServers = new Set(options.connectingServers ?? []);
 		return this.runToolRegistryMutation(async () => {
 			if (this.#host.isDisposed()) return;
+			this.#connectingMcpServers = connectingServers;
 			for (const [name, signal] of this.#userMcpServers) {
 				if (signal.aborted) this.#userMcpServers.delete(name);
 			}
@@ -3644,8 +3659,13 @@ export class SessionTools {
 
 	async #applyMCPToolRefresh(mcpTools: CustomTool[]): Promise<void> {
 		const previousMcpTools = new Map<string, AgentTool>();
+		const previousMcpServers = new Map<string, string>();
 		for (const [name, tool] of this.#toolRegistry) {
-			if (isMCPToolName(name)) previousMcpTools.set(name, tool);
+			if (!isMCPToolName(name)) continue;
+			previousMcpTools.set(name, tool);
+			if ("mcpServerName" in tool && typeof tool.mcpServerName === "string") {
+				previousMcpServers.set(name, tool.mcpServerName);
+			}
 		}
 		const previousMcpManagerToolNames = new Set(this.#mcpManagerToolNames);
 		const previousActiveMcpToolNames = new Set(this.getEnabledToolNames().filter(isMCPToolName));
@@ -3690,15 +3710,23 @@ export class SessionTools {
 				nextActive.push(name);
 			}
 		}
+		for (const [name, server] of previousMcpServers) {
+			if (this.#userTools.has(name) && !this.#userToolServers.has(name)) {
+				this.#userToolServers.set(name, server);
+			}
+		}
 		try {
 			const userTools: string[] = [];
 			const arrived = new Set<string>();
 			for (const { name, mcpServerName } of mcpTools) {
-				if (mcpServerName === undefined || !this.#userMcpServers.has(mcpServerName)) continue;
+				if (mcpServerName === undefined) continue;
+				if (this.#userTools.has(name)) this.#userToolServers.set(name, mcpServerName);
+				if (!this.#userMcpServers.has(mcpServerName)) continue;
 				userTools.push(name);
+				this.#userToolServers.set(name, mcpServerName);
 				arrived.add(mcpServerName);
 			}
-			await this.#applyActiveToolsByName(nextActive, undefined, undefined, userTools);
+			await this.#applyActiveToolsByName(nextActive, undefined, undefined, userTools, false);
 			for (const server of arrived) this.#userMcpServers.delete(server);
 			if (this.#host.isDisposed()) {
 				restorePreviousMcpTools();

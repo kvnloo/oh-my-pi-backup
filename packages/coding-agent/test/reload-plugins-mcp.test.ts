@@ -34,6 +34,8 @@ async function reloadPlugins(
 		disconnectAll: vi.fn(async () => {}),
 		discoverAndConnect: vi.fn(async (_options?: unknown) => ({ errors: new Map<string, string>() })),
 		getTools: vi.fn(() => mcpTools),
+		getAllServerNames: vi.fn(() => []),
+		getConnectionStatus: vi.fn(() => "connected" as const),
 		getConnectionAttempts: () => [],
 	};
 	const settings = Settings.isolated(settingsValues);
@@ -93,7 +95,7 @@ describe("/reload keep runtime refresh", () => {
 
 		expect(mcpManager.disconnectAll).toHaveBeenCalledTimes(1);
 		expect(mcpManager.discoverAndConnect).toHaveBeenCalledTimes(1);
-		expect(session.refreshMCPTools.mock.calls).toEqual([[mcpTools, { userServers: [] }]]);
+		expect(session.refreshMCPTools.mock.calls).toEqual([[mcpTools, { userServers: [], connectingServers: [] }]]);
 		expect(session.setMCPPromptCommands.mock.calls).toEqual([[[]]]);
 		expect(showStatus).toHaveBeenCalledTimes(1);
 		const status = showStatus.mock.calls[0]?.[0];
@@ -112,7 +114,7 @@ describe("/reload keep runtime refresh", () => {
 			return null;
 		});
 		const { refreshSlashCommandState, session, mcpTools } = await reloadPlugins(projectDir, {}, reloadExtensions);
-		expect(session.refreshMCPTools.mock.calls).toEqual([[mcpTools, { userServers: [] }]]);
+		expect(session.refreshMCPTools.mock.calls).toEqual([[mcpTools, { userServers: [], connectingServers: [] }]]);
 		expect(steps).toEqual(["released title", "started extensions"]);
 		expect(release).toHaveBeenCalledTimes(1);
 		expect(refreshSlashCommandState.mock.invocationCallOrder[0]).toBeGreaterThan(

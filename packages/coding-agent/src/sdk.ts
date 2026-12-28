@@ -206,6 +206,7 @@ import {
 	type MCPToolScope,
 	type MCPToolsLoadResult,
 	reconnectMCPServers,
+	refreshOwnerMcpTools,
 	resolveMCPTransformContext,
 	shouldFilterBrowserMCPForPrelude,
 } from "./mcp";
@@ -7500,7 +7501,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			const ownedManager = ownedMcpManager;
 			ownedMcpManager.setOnToolsChanged(async tools => {
 				try {
-					await session.refreshMCPTools(tools);
+					await refreshOwnerMcpTools(ownedManager, session, tools);
 				} catch (error) {
 					logger.warn("MCP tool refresh failed", {
 						error: error instanceof Error ? error.message : String(error),

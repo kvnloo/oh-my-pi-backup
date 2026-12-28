@@ -83,7 +83,7 @@ After other TUI marketplace changes, run `/reload keep` to refresh discovery and
 
 `/reload` does the same and gives the model the result with the next request. Both also reload standalone custom tools. During a reply they wait until the agent yields, and an extension or tool that fails to load keeps running its previous version.
 
-On the Anthropic API, models that accept tool changes mid-conversation can withdraw and restore previously declared tools without breaking the prompt cache. `/reload keep` holds new tool definitions until the next cache refresh. GPT-5.4 and later on the OpenAI API, Stencil Cloud and OpenCode Go can also receive new tools mid-conversation without a cache break. Elsewhere, and for a changed system prompt, `/reload` costs one cache break and `/reload keep` waits.
+On the Anthropic API, models that accept tool changes mid-conversation can withdraw and restore previously declared tools without breaking the prompt cache. With `context.applyToolChangesImmediately` off, `/reload keep` holds newly discovered tool definitions until the next cache refresh while tools you switch on explicitly still reach the model at once. With that setting on, new tools apply immediately. GPT-5.4 and later on the OpenAI API, Stencil Cloud and OpenCode Go can also receive new tools mid-conversation without a cache break. Elsewhere, and for a changed system prompt, `/reload` costs one cache break and `/reload keep` waits.
 
 ACP and RPC marketplace commands refresh skills and slash commands automatically. ACP also refreshes task-agent discovery. In both modes, `/reload` restarts extensions without reconnecting MCP servers.
 

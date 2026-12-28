@@ -227,6 +227,8 @@ export interface MCPConnectionAttempt {
 
 export interface MCPToolRefreshOptions {
 	userServers?: readonly MCPConnectionAttempt[];
+	/** Servers still connecting when this snapshot was taken; tools of these keep a user selection while absent. */
+	connectingServers?: readonly string[];
 }
 
 /** Result of loading MCP tools */

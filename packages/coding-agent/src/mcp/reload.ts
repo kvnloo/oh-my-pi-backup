@@ -10,6 +10,22 @@ export interface MCPReloadHost {
 }
 
 /**
+ * Publish the manager's current tool roster to its owning session while a
+ * connection attempt may still be finishing, so the session keeps selections
+ * for MCP servers that are still connecting.
+ */
+export async function refreshOwnerMcpTools(
+	manager: Pick<MCPManager, "getAllServerNames" | "getConnectionStatus">,
+	host: Pick<MCPReloadHost, "refreshMCPTools">,
+	mcpTools: CustomTool[],
+): Promise<void> {
+	const connectingServers = manager
+		.getAllServerNames()
+		.filter(name => manager.getConnectionStatus(name) === "connecting");
+	await host.refreshMCPTools(mcpTools, connectingServers.length > 0 ? { connectingServers } : undefined);
+}
+
+/**
  * Reconnect every configured server of `manager` and rebind `host`'s MCP tools, so
  * config edits (and a cwd the manager was re-pointed at) take effect without a restart.
  * Tools of `userServers`, the servers a command was about, reach the model at once, warm cache or not.
@@ -31,6 +47,12 @@ export async function reconnectMCPServers(
 	const result = await manager.discoverAndConnect(options);
 	const selected =
 		userServers === "all" ? manager.getAllServerNames() : userServers.filter(name => manager.getServerConfig(name));
-	await host.refreshMCPTools(manager.getTools(), { userServers: manager.getConnectionAttempts(selected) });
+	const connectingServers = manager
+		.getAllServerNames()
+		.filter(name => manager.getConnectionStatus(name) === "connecting");
+	await host.refreshMCPTools(manager.getTools(), {
+		userServers: manager.getConnectionAttempts(selected),
+		connectingServers,
+	});
 	return result;
 }

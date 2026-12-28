@@ -606,7 +606,7 @@ export class MCPCommandController {
 		const connecting = manager.connectServers({ [name]: config }, {});
 		const userServers = manager.getConnectionAttempts([name]);
 		await connecting;
-		if (manager.getConnectionStatus(name) === "connected") {
+		if (manager.getConnectionStatus(name) !== "disconnected") {
 			await this.#ctx.session.refreshMCPTools(manager.getTools(), { userServers });
 		}
 	}
