@@ -218,19 +218,27 @@ describe("OAuth refresh budget", () => {
 		const local = new AuthStorage(leaseless, {
 			refreshOAuthCredential: async () => {
 				exchanges += 1;
-				return rotated("r1");
+				return rotated(`r${exchanges + 1}`);
 			},
 			refreshOAuthCredentialMints: true,
 		});
 		try {
-			await local.credentials.set(PROVIDER, [oauth("r1", Date.now() + HOUR_MS)]);
+			await local.credentials.set(PROVIDER, [oauth("r0")]);
 			const [credentialId] = store.listAuthCredentials(PROVIDER);
+			store.updateAuthCredential(credentialId!.id, oauth("r1", Date.now() + HOUR_MS));
 			const recovered = await local.oauth.refresh(credentialId!.id, undefined, {
 				reason: "auth-recovery",
 				rejectedAccess: "access-r0",
 			});
 			expect(recovered.credential).toMatchObject({ type: "oauth", access: "access-r1" });
 			expect(exchanges).toBe(0);
+
+			const next = await local.oauth.refresh(credentialId!.id, undefined, {
+				reason: "auth-recovery",
+				reuseRecentMint: true,
+			});
+			expect(next.credential).toMatchObject({ type: "oauth", access: "access-r2" });
+			expect(exchanges).toBe(1);
 		} finally {
 			local.close();
 		}

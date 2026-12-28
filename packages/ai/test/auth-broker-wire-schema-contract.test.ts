@@ -228,6 +228,7 @@ describe("auth-broker public wire schemas", () => {
 		["credentialBlockDeleteRequestSchema", { providerKey: "", blockScope: "" }],
 		["credentialBlockDeleteRequestSchema", { ...BLOCK }],
 		["credentialRefreshRequestSchema", { heldAccessDigest: 1 }],
+		["credentialRefreshRequestSchema", { heldAccessDigest: "a".repeat(64), extra: true }],
 		["credentialDisableRequestSchema", { cause: 1 }],
 		["credentialDisableRequestSchema", { extra: true }],
 		["credentialDisableIfMatchesRequestSchema", { cause: "refresh failed" }],

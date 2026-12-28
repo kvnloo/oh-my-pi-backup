@@ -212,6 +212,18 @@ export class OAuthRefresher {
 		return { provider: mint.provider, credential };
 	}
 
+	#reloadStoredCredential(id: number): void {
+		for (const provider of this.#deps.pool.providers()) {
+			if (!this.#deps.pool.entries(provider).some(entry => entry.id === id)) continue;
+			const rows = this.#deps.store.listAuthCredentials(provider);
+			this.#deps.pool.replace(
+				provider,
+				rows.map(row => ({ id: row.id, credential: row.credential })),
+			);
+			return;
+		}
+	}
+
 	/** The stored row when it holds a fresh token other than the one the caller has. */
 	#successorOf(
 		id: number,
@@ -1090,18 +1102,9 @@ export class OAuthRefresher {
 			signal,
 			reason,
 			rejectedAccess,
-		)
-			.then(refreshed => {
-				// A delegated refresh may have returned a broker-cached token rather
-				// than minting one. Only direct local requests can establish mint time.
-				if (this.#mintsLocally(credentialId) && !hasRefreshLeases(this.#deps.store, credentialId)) {
-					this.#rememberMint(provider, credentialId, refreshed);
-				}
-				return refreshed;
-			})
-			.finally(() => {
-				this.#oauthCredentialRefreshInFlight.delete(credentialId);
-			});
+		).finally(() => {
+			this.#oauthCredentialRefreshInFlight.delete(credentialId);
+		});
 		// Tracked apart from the caller: a refresh its caller abandoned still has to finish before the store closes.
 		this.#oauthCredentialRefreshInFlight.set(credentialId, this.#track(promise));
 		return raceSignal(promise, signal, "credential refresh aborted");
@@ -1166,6 +1169,7 @@ export class OAuthRefresher {
 		// refresh now would replace a token that nobody has seen rejected. A delegated
 		// refresh hands the rejected token to the authoritative store instead.
 		if (!delegated && credentialId !== undefined && reason === "auth-recovery" && rejectedAccess !== undefined) {
+			this.#reloadStoredCredential(credentialId);
 			const successor = this.#successorOf(credentialId, access => access === rejectedAccess);
 			if (successor) return successor.credential;
 		}
@@ -1182,6 +1186,13 @@ export class OAuthRefresher {
 			DEFAULT_OAUTH_REFRESH_TIMEOUT_MS,
 		);
 		if (credentialId !== undefined) this.#deps.blocks.clearOAuthRefreshFailure(provider, credentialId);
+		if (
+			credentialId !== undefined &&
+			this.#mintsLocally(credentialId) &&
+			!hasRefreshLeases(this.#deps.store, credentialId)
+		) {
+			this.#rememberMint(provider, credentialId, refreshed);
+		}
 		return refreshed;
 	}
 
@@ -1267,15 +1278,7 @@ export class OAuthRefresher {
 		}
 		const heldDigest = options?.heldAccessDigest;
 		if (heldDigest !== undefined) {
-			for (const provider of this.#deps.pool.providers()) {
-				if (!this.#deps.pool.entries(provider).some(entry => entry.id === id)) continue;
-				const rows = this.#deps.store.listAuthCredentials(provider);
-				this.#deps.pool.replace(
-					provider,
-					rows.map(row => ({ id: row.id, credential: row.credential })),
-				);
-				break;
-			}
+			this.#reloadStoredCredential(id);
 			const successor = this.#successorOf(id, access => accessTokenDigest(access) === heldDigest);
 			if (successor) return snapshotEntry(id, successor.provider, successor.credential);
 		}
