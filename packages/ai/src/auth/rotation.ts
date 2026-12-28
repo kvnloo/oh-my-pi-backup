@@ -1,6 +1,7 @@
 import { scheduler } from "node:timers/promises";
 import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
 import { getEnvApiKey } from "../env-api-key";
+import { extractHttpStatusFromError } from "@oh-my-pi/pi-utils";
 import * as AIError from "../error";
 import { isRevokedOAuthBearerError } from "../error/auth-classify";
 import { isUsageLimitOutcome } from "../error/rate-limit";
@@ -165,6 +166,24 @@ export class RateLimits implements LimitsApi {
 		if (!failed.explicit || (sticky?.type === failed.type && sticky.index === failed.index)) {
 			this.#deps.affinity.clear(provider, sessionId, reason);
 		}
+	}
+
+	#hasUsableSibling(
+		provider: string,
+		providerKey: string,
+		sessionId: string | undefined,
+		credentialType: AuthCredential["type"],
+		excludeId: number,
+	): boolean {
+		return this.#deps.pool
+			.entries(provider)
+			.some(
+				(entry, index) =>
+					entry.id !== excludeId &&
+					entry.credential.type === credentialType &&
+					!this.#deps.blocks.isBlocked(provider, providerKey, index) &&
+					this.#deps.affinity.allows(provider, sessionId, entry.credential),
+			);
 	}
 
 	#markAuthFailure(
@@ -742,8 +761,14 @@ export class RateLimits implements LimitsApi {
 			}
 			this.#resyncPool(provider);
 			const current = this.#deps.pool.entries(provider).find(entry => entry.id === target.id)?.credential;
+			if (!current) {
+				return {
+					switched: this.#hasUsableSibling(provider, providerKey, sessionId, sessionCredential.type, target.id),
+					adoptedSuccessor: false,
+				};
+			}
 			const adoptedSuccessor =
-				current?.type === "oauth" &&
+				current.type === "oauth" &&
 				options?.apiKey !== undefined &&
 				!(await this.#credentialMatchesApiKey(current, options.apiKey));
 			if (!adoptedSuccessor) {
@@ -763,10 +788,19 @@ export class RateLimits implements LimitsApi {
 			}
 			this.#resyncPool(provider);
 			const current = this.#deps.pool.entries(provider).find(entry => entry.id === target.id)?.credential;
+			if (!current) {
+				return {
+					switched: this.#hasUsableSibling(provider, providerKey, sessionId, sessionCredential.type, target.id),
+					adoptedSuccessor: false,
+				};
+			}
 			const adoptedSuccessor =
-				current?.type === "oauth" && !(await this.#credentialMatchesApiKey(current, options.apiKey));
+				current.type === "oauth" && !(await this.#credentialMatchesApiKey(current, options.apiKey));
 			if (adoptedSuccessor) return { switched: hasSibling || adoptedSuccessor, adoptedSuccessor: true };
-			if (status === 403 && !isRevokedOAuthBearerError(error)) {
+			const forbidden =
+				status === 403 ||
+				(status === undefined && message !== undefined && extractHttpStatusFromError({ message }) === 403);
+			if (forbidden && !isRevokedOAuthBearerError(error)) {
 				this.#markAuthFailure(provider, providerKey, sessionId, sessionCredential.explicit, target.id);
 				await this.#markSuspectAndResync(provider, target.id, options.apiKey, options?.signal);
 				return { switched: hasSibling };
@@ -780,6 +814,12 @@ export class RateLimits implements LimitsApi {
 			const refreshed = this.#deps.pool.entries(provider).find(entry => entry.id === target.id)?.credential;
 			if (refreshed?.type === "oauth" && !(await this.#credentialMatchesApiKey(refreshed, options.apiKey))) {
 				return { switched: true, adoptedSuccessor: true };
+			}
+			if (!refreshed) {
+				return {
+					switched: this.#hasUsableSibling(provider, providerKey, sessionId, sessionCredential.type, target.id),
+					adoptedSuccessor: false,
+				};
 			}
 			this.#markAuthFailure(provider, providerKey, sessionId, sessionCredential.explicit, target.id);
 			return { switched: hasSibling };

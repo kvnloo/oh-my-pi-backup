@@ -1005,6 +1005,7 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 		}
 		if (outcome === "unsupported") {
 			logger.warn("auth-broker lacks disable-if-matches; keeping the invalidated credential", { id });
+			await this.refreshSnapshot();
 			return false;
 		}
 		await this.refreshSnapshot();
