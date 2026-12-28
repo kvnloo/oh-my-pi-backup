@@ -604,6 +604,9 @@ describe("RemoteAuthCredentialStore + AuthStorage integration", () => {
 		).rejects.toThrow();
 
 		expect(await storage.keys.get("anthropic", "snapshot-failing")).toBe("server-access-2");
+		const observed = await brokerClient().fetchSnapshot();
+		if (observed.status !== 200) throw new Error("expected broker snapshot");
+		expect(observed.snapshot.credentials.find(entry => entry.id === failed.id)?.blocks ?? []).toEqual([]);
 	});
 
 	test("stale invalidateMatching keeps the pin and leaves the broker successor unblocked", async () => {

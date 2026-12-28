@@ -192,6 +192,7 @@ export class RateLimits implements LimitsApi {
 		sessionId: string | undefined,
 		explicit: boolean,
 		targetId: number,
+		persist = true,
 	): void {
 		const entries = this.#deps.pool.entries(provider);
 		const index = entries.findIndex(entry => entry.id === targetId);
@@ -201,7 +202,15 @@ export class RateLimits implements LimitsApi {
 			return;
 		}
 		this.#releaseAffinity(provider, sessionId, { type: entry.credential.type, index, explicit }, "auth-error");
-		this.#deps.blocks.mark(provider, providerKey, index, Date.now() + DEFAULT_BLOCK_MS, AUTH_BLOCK_SCOPE);
+		this.#deps.blocks.mark(
+			provider,
+			providerKey,
+			index,
+			Date.now() + DEFAULT_BLOCK_MS,
+			AUTH_BLOCK_SCOPE,
+			false,
+			persist,
+		);
 	}
 
 	async #resolveCredentialTarget(
@@ -596,7 +605,7 @@ export class RateLimits implements LimitsApi {
 				try {
 					await this.#deps.store.refreshSnapshot(matched.id);
 				} catch (error) {
-					this.#markAuthFailure(provider, providerKey, sessionId, false, matched.id);
+					this.#markAuthFailure(provider, providerKey, sessionId, false, matched.id, false);
 					throw error;
 				}
 			}
@@ -752,7 +761,7 @@ export class RateLimits implements LimitsApi {
 					disabledCause,
 				);
 			} catch (error) {
-				this.#markAuthFailure(provider, providerKey, sessionId, sessionCredential.explicit, target.id);
+				this.#markAuthFailure(provider, providerKey, sessionId, sessionCredential.explicit, target.id, false);
 				throw error;
 			}
 			if (disabled) {
@@ -782,7 +791,7 @@ export class RateLimits implements LimitsApi {
 				try {
 					await this.#deps.store.refreshSnapshot(target.id);
 				} catch (error) {
-					this.#markAuthFailure(provider, providerKey, sessionId, sessionCredential.explicit, target.id);
+					this.#markAuthFailure(provider, providerKey, sessionId, sessionCredential.explicit, target.id, false);
 					throw error;
 				}
 			}
@@ -808,7 +817,7 @@ export class RateLimits implements LimitsApi {
 			try {
 				await this.#markSuspectAndResync(provider, target.id, options.apiKey, options?.signal);
 			} catch (error) {
-				this.#markAuthFailure(provider, providerKey, sessionId, sessionCredential.explicit, target.id);
+				this.#markAuthFailure(provider, providerKey, sessionId, sessionCredential.explicit, target.id, false);
 				throw error;
 			}
 			const refreshed = this.#deps.pool.entries(provider).find(entry => entry.id === target.id)?.credential;
