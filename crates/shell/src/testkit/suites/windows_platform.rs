@@ -252,3 +252,174 @@ fn binary_and_shebang_inspection_bounds_header_reads_without_truncating_scripts(
 		assert_eq!((st, out.as_str(), err.as_str()), (0, "full-script-ran\n", ""));
 	}
 }
+
+/// Run `src` as bash on a Windows engine over `files`, where the OS starts
+/// `.exe` files only (`ERROR_BAD_EXE_FORMAT` for any other). What was started
+/// (`path`, then `argv`), and the status, stdout and stderr.
+fn run_scripts(files: &[(&str, &str)], src: &str) -> (Vec<Vec<String>>, i32, String, String) {
+	let fs = crate::testkit::MemFs::new();
+	for (path, text) in files {
+		fs.add_file(path, text.as_bytes(), 0o755);
+	}
+	let started = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+	let log = std::sync::Arc::clone(&started);
+	let host = FakeHost::new()
+		.with_fs(fs)
+		.with_spawner(Box::new(move |spec| {
+			if !spec.path.ends_with(b".exe") {
+				return Err(std::io::Error::from_raw_os_error(193));
+			}
+			let mut words = vec![spec.path.to_string()];
+			words.extend(spec.argv.iter().map(ToString::to_string));
+			log.lock().push(words);
+			Err(std::io::Error::other("recorded"))
+		}));
+	let init = ShellInit {
+		mode: ModeId::Bash,
+		argv0: "bash".into(),
+		env: vec![
+			(BString::from("PATH"), BString::from("/tools")),
+			(BString::from("PATHEXT"), BString::from(".EXE")),
+		],
+		cwd: BString::from("/work"),
+		..ShellInit::default()
+	};
+	let cfg = EngineConfig { platform: Platform::Windows, ..EngineConfig::default() };
+	let mut rig = Rig::with_config(host, init, cfg);
+	let status = rig.run(Script::command(src.as_bytes().to_vec()), Fault::None);
+	let out = String::from_utf8_lossy(&rig.host.stdout.bytes()).into_owned();
+	let err = String::from_utf8_lossy(&rig.host.stderr.bytes()).into_owned();
+	let started = started.lock().clone();
+	(started, status, out, err)
+}
+
+/// Windows does not read `#!`, so the shell starts the interpreter itself, at
+/// the path the line names if it is there, else found on `PATH`, with the
+/// line's arguments, the script and the script's arguments. Run as bash
+/// instead, a Node or Python script's text would be executed as shell commands.
+#[test]
+fn a_script_runs_its_shebang_interpreter() {
+	let body = "\necho ran as shell\n";
+	for (line, src, want) in [
+		("#!/usr/bin/env node", "d/s 'a b' c", &["/tools/node.exe", "node", "d/s", "a b", "c"][..]),
+		("#!/usr/bin/env -S node --test\r", "d/s", &["/tools/node.exe", "node", "--test", "d/s"]),
+		("#! /opt/py/node -u", "d/s", &["/tools/node.exe", "node", "-u", "d/s"]),
+		("#!node -u", "d/s", &["/tools/node.exe", "node", "-u", "d/s"]),
+		("#!/opt/node.exe", "d/s", &["/opt/node.exe", "/opt/node.exe", "d/s"]),
+		("#!/usr/bin/env /opt/node.exe", "d/s", &["/opt/node.exe", "/opt/node.exe", "d/s"]),
+		("#!/usr/bin/env node", "exec -la fake d/s", &["/tools/node.exe", "node", "d/s"]),
+		("#!/usr/bin/env py/node.exe -u", "d/s", &["/work/py/node.exe", "py/node.exe", "-u", "d/s"]),
+		("#!/usr/bin/env node", "PATH='/work/d;/tools'; s", &[
+			"/tools/node.exe",
+			"node",
+			"/work/d/s",
+		]),
+	] {
+		let script = format!("{line}{body}");
+		let (started, _, out, err) = run_scripts(
+			&[
+				("/work/d/s", &script),
+				("/tools/node.exe", "MZ"),
+				("/work/py/node.exe", "MZ"),
+				("/opt/node.exe", "MZ"),
+			],
+			src,
+		);
+		assert_eq!(started, [want], "{line:?} {src}: {err}");
+		assert_eq!(out, "", "{line:?} {src}");
+	}
+}
+
+/// A program npm installs is itself a script (`tsx`, a `sh` shim beside
+/// `tsx.cmd`): as an interpreter, its own `#!` line is followed.
+#[test]
+fn a_shebang_interpreter_may_be_a_script() {
+	let script = ("/work/d/s", "#!/usr/bin/env tsx\necho ran as shell\n");
+	let (started, _, out, err) = run_scripts(
+		&[script, ("/tools/tsx", "#!/usr/bin/env node\n"), ("/tools/node.exe", "MZ")],
+		"d/s a",
+	);
+	assert_eq!(started, [["/tools/node.exe", "node", "/tools/tsx", "d/s", "a"]], "{err}");
+	assert_eq!(out, "");
+
+	let (started, status, out, err) =
+		run_scripts(&[script, ("/tools/tsx", "#!/bin/sh\necho \"$0|$*\"\nexit 3\n")], "d/s a");
+	assert_eq!((status, out.as_str(), err.as_str()), (3, "/tools/tsx|d/s a\n", ""));
+	assert!(started.is_empty(), "{started:?}");
+}
+
+/// As many scripts as on Linux may name each other: five, then a program.
+#[test]
+fn interpreter_scripts_are_followed_as_far_as_on_linux() {
+	let line = |n: usize| format!("#!/usr/bin/env i{n}\n");
+	let texts: Vec<_> = (1..=6)
+		.map(|n| (format!("/tools/i{n}"), line(n + 1)))
+		.collect();
+	for (scripts, starts) in [(5, true), (6, false)] {
+		let mut files: Vec<_> = texts[..scripts]
+			.iter()
+			.map(|(path, text)| (path.as_str(), text.as_str()))
+			.collect();
+		let program = format!("/tools/i{}.exe", scripts + 1);
+		files.push((&program, "MZ"));
+		let (started, _, _, err) = run_scripts(&files, "i1");
+		assert_eq!(started.len(), usize::from(starts), "{scripts}: {started:?} {err}");
+		assert_eq!(err.contains("bad interpreter"), !starts, "{scripts}: {err}");
+	}
+}
+
+/// An interpreter that is missing or no program file, or whose `#!` lines lead
+/// back to itself, is reported; the script does not fall back to the shell.
+#[test]
+fn a_script_without_a_usable_interpreter_is_refused() {
+	for (name, line) in [
+		("missing", "#!/usr/bin/env nosuch"),
+		("path", "#!C:/nosuch/python.exe"),
+		("dir", "#!/tools"),
+		("fd", "#!/dev/stdin"),
+		("loop", "#!/usr/bin/env loop"),
+	] {
+		let script = format!("{line}\necho ran as shell\n");
+		let (started, status, out, err) = run_scripts(&[(&format!("/tools/{name}"), &script)], name);
+		assert_eq!((status, out.as_str()), (126, ""), "{name}: {err}");
+		assert!(err.starts_with(&format!("bash: /tools/{name}: ")), "{err}");
+		assert!(err.contains("bad interpreter"), "{err}");
+		assert!(started.is_empty(), "{started:?}");
+	}
+	// Nor is the shell's own input one when `PATH` leads to it.
+	let files = [("/work/d/s", "#!/usr/bin/env stdin\n"), ("/dev/stdin", "MZ")];
+	let (started, status, _, err) = run_scripts(&files, "PATH=/dev; d/s");
+	assert_eq!((status, started.len()), (126, 0), "{err}");
+	assert!(err.contains("bad interpreter"), "{err}");
+}
+
+/// `sh`, `bash` and `zsh` scripts, and text without `#!`, still run in the
+/// engine.
+#[test]
+fn shell_scripts_run_in_the_engine_on_windows() {
+	for line in ["#!/bin/sh", "#!/usr/bin/env bash", "#!/bin/bash -e", "# no interpreter"] {
+		let script = format!("{line}\necho \"$0|$*\"\n");
+		let (started, status, out, err) = run_scripts(
+			&[("/work/d/s", &script), ("/tools/sh.exe", "MZ"), ("/tools/bash.exe", "MZ")],
+			"d/s a",
+		);
+		assert_eq!((status, out.as_str(), err.as_str()), (0, "d/s|a\n", ""), "{line}");
+		assert!(started.is_empty(), "{line}: {started:?}");
+	}
+}
+
+/// A native interpreter opens Windows paths only: a script named as MSYS
+/// spells it (`/c/x`) is passed in its Windows spelling.
+#[cfg(windows)]
+#[test]
+fn a_native_interpreter_gets_the_windows_path_of_an_msys_script() {
+	let files = [("C:/d/s", "#!/usr/bin/env node\n"), ("/tools/node.exe", "MZ")];
+	for src in ["/c/d/s a", "PATH='/c/d;/tools'; s a"] {
+		let (started, _, _, err) = run_scripts(&files, src);
+		let [argv] = &started[..] else {
+			panic!("{src}: {started:?} {err}")
+		};
+		assert_eq!(argv[2].replace('\\', "/"), "C:/d/s", "{src}");
+		assert_eq!((argv[1].as_str(), argv[3].as_str()), ("node", "a"), "{src}");
+	}
+}

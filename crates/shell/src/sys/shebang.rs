@@ -192,11 +192,14 @@ impl<'a> Shebang<'a> {
 
 impl Launch<'_> {
 	/// Windows has no `/usr/bin/python3`: an absolute POSIX interpreter path
-	/// becomes a `PATH` search for its basename (`python3`, resolved with
-	/// `PATHEXT`). Other launches are unchanged.
+	/// (also one `env` is given) becomes a `PATH` search for its basename
+	/// (`python3`, resolved with `PATHEXT`). So does a bare name (`#!node`), as
+	/// in Git Bash. Other launches are unchanged.
 	pub fn for_windows(self) -> Self {
 		match self {
-			Self::Path { path, args } if path.starts_with(b"/") => {
+			Self::Path { path, args } | Self::Search { name: path, args }
+				if path.starts_with(b"/") || !path.iter().any(|b| b"/\\".contains(b)) =>
+			{
 				Self::Search { name: basename(path).as_bstr(), args }
 			},
 			other => other,
@@ -415,6 +418,16 @@ mod tests {
 	fn windows_searches_posix_interpreter_paths_by_basename() {
 		let l = launch("#!/usr/bin/python3 -u\n").unwrap().for_windows();
 		assert_eq!(l, Launch::Search { name: b("python3"), args: vec![b("-u")] });
+		let l = launch("#!/usr/bin/env /opt/python3\n")
+			.unwrap()
+			.for_windows();
+		assert_eq!(l, Launch::Search { name: b("python3"), args: vec![] });
+		let l = launch("#!/usr/bin/env ./py/python.exe -u\n")
+			.unwrap()
+			.for_windows();
+		assert_eq!(l, Launch::Search { name: b("./py/python.exe"), args: vec![b("-u")] });
+		let l = launch("#!node -u\n").unwrap().for_windows();
+		assert_eq!(l, Launch::Search { name: b("node"), args: vec![b("-u")] });
 		let l = launch("#!C:\\Python\\python.exe\n").unwrap().for_windows();
 		assert_eq!(l, Launch::Path { path: b("C:\\Python\\python.exe"), args: vec![] });
 		assert_eq!(l.argv(b("s.py"), &[BString::from("a")]), vec![

@@ -7,6 +7,7 @@
 use std::{
 	borrow::Cow,
 	collections::VecDeque,
+	ops::ControlFlow,
 	sync::Arc,
 	task::{Context, Poll},
 };
@@ -18,7 +19,7 @@ use super::{
 	builtins::{self, Chunk, Control, Ctx, Lhs, Need},
 	exec::{self, Flow, expanding, line_of},
 	expand::{CompoundElem, Expander, Stop, compound_text},
-	probe::{self, Search, absolute, candidates},
+	probe::{self, Search, absolute, absolute_on, candidates},
 	proc::{
 		AssignValue, Awaited, BangStage, DeferPhase, ExecAs, ExecState, Frame, FrameKind, JobLookup,
 		JobState, Live, PathSearch, PendingWrite, Probe, ProbeResult, Scratch, ScriptKind, Slot,
@@ -2613,9 +2614,16 @@ fn spawned_external(
 ) -> Option<Flow> {
 	let Spawned { path, interp, child_redirs, argv } = how;
 	// A refused spawn (retried as a script, or reported) never makes the
-	// job a program: its `$!` readers need not wait for the rest.
-	if spawned.is_err() && !k.bangs.is_empty() {
-		k.settle_bang(vp.vpid, None);
+	// job a program: its `$!` readers need not wait for the rest. Only a
+	// script Windows refuses may still run one, its `#!` interpreter.
+	if !k.bangs.is_empty()
+		&& let Err(err) = &spawned
+	{
+		let platform = k.engine.config().platform;
+		let script = platform == crate::bash::ids::Platform::Windows && is_enoexec(err, platform);
+		if interp || !script {
+			k.settle_bang(vp.vpid, None);
+		}
 	}
 	match spawned {
 		Err(_) if child_redirs => {
@@ -4324,7 +4332,7 @@ fn bang_dispatch(k: &mut Kernel, vpid: crate::bash::ids::Vpid, target: &Target, 
 	let stage = bang.stage;
 	match target {
 		// A refused spawn is retried (`Refused`, `Script`): that decides.
-		Target::Intrinsic(IntrinsicId::Exec) | Target::Refused { .. } => {},
+		Target::Intrinsic(IntrinsicId::Exec) | Target::Refused { .. } | Target::Script(_) => {},
 		Target::External(_) | Target::Interp(_) if exec || stage.is_lone() => {},
 		Target::Function(_) if stage.is_lone() || stage == BangStage::Exec => {
 			bang.stage = BangStage::Exec;
@@ -4966,6 +4974,15 @@ fn run_script_file(
 		exec_failed(k, cx, vp);
 		return None;
 	}
+	if k.engine.config().platform == crate::bash::ids::Platform::Windows
+		&& probe::dev_fd(&path).is_none()
+		&& let ControlFlow::Break(flow) = start_interpreter(k, vp, cx, line, &path, &head)
+	{
+		return flow;
+	}
+	if !k.bangs.is_empty() {
+		k.settle_bang(vp.vpid, None);
+	}
 	let text = if head.len() < EXEC_HEADER_PROBE_BYTES || probe::dev_fd(&path).is_some() {
 		head
 	} else {
@@ -5001,6 +5018,133 @@ fn run_script_file(
 	let name = st(vp).argv[0].clone();
 	let file = if names_path(k, &name) { name } else { path };
 	super::nested::start_script(k, vp, cx, &env, &file, &text)
+}
+
+/// `#!` lines followed for one command, as many as Linux follows: an
+/// interpreter may be a script itself.
+const MAX_INTERPRETERS: usize = 5;
+
+/// Follow the `#!` line of the script at `path` (its first bytes are `head`),
+/// which Windows leaves to the shell: the command is retried as the
+/// interpreter, given the line's arguments, the script and the command's
+/// arguments. `Continue` when the engine runs the script itself: a shell's,
+/// or one without `#!`.
+#[inline(never)]
+fn start_interpreter(
+	k: &mut Kernel,
+	vp: &mut Vproc,
+	cx: &mut Cx<'_>,
+	line: u32,
+	path: &BString,
+	head: &BString,
+) -> ControlFlow<Option<Flow>> {
+	use crate::sys::shebang::{self, Launch};
+
+	let mut argv = st(vp).argv.clone();
+	let name = if names_path(k, &argv[0]) {
+		argv[0].clone()
+	} else {
+		path.clone()
+	};
+	let mut head = head.clone();
+	// The interpreter found so far; `head` holds its first bytes.
+	let mut run: Option<BString> = None;
+	let mut last = BString::default();
+	let mut err = std::io::Error::other("Too many levels of symbolic links");
+	for _ in 0..=MAX_INTERPRETERS {
+		let mut launch = shebang::parse(&head).map(|bang| bang.launch());
+		// A path that names a file is used as it is; any other POSIX one is
+		// searched for by its last name.
+		let mut file = None;
+		let at = match &launch {
+			Some(Launch::Path { path, .. }) => Some(*path),
+			Some(Launch::Search { name, .. }) if names_path(k, name) => Some(*name),
+			_ => None,
+		};
+		if let Some(at) = at {
+			let at = absolute_on(&vp.cwd, at, k.engine.config().platform);
+			match command_probe(k, cx, vp, &Probe::Stat { path: at.clone(), follow: true }) {
+				Err(key) => return ControlFlow::Break(Some(Flow::Block(key))),
+				// Not a pipe or the shell's own input: reading it could wait.
+				Ok(ProbeResult::Stat(Some(stat)))
+					if stat.kind == StatKind::File && probe::dev_fd(&at).is_none() =>
+				{
+					file = Some(at);
+				},
+				Ok(_) => launch = launch.map(Launch::for_windows),
+			}
+		}
+		let (interp, found) = match &launch {
+			None | Some(Launch::SelfShell { .. }) => {
+				let Some(run) = run else {
+					return ControlFlow::Continue(());
+				};
+				let target = if launch.is_some() {
+					argv[0].clone_from(&run);
+					Target::Script(run)
+				} else {
+					Target::Interp(run)
+				};
+				let s = st(vp);
+				s.argv = argv;
+				s.target = Some(target);
+				// `exec -a` and `-l` name the script, not its interpreter.
+				if let Some(how) = s.exec_as.as_mut() {
+					how.argv0 = None;
+					how.login = false;
+				}
+				return ControlFlow::Break(None);
+			},
+			Some(Launch::Path { path: at, .. }) => (*at, file),
+			Some(Launch::Search { name: at, .. }) if file.is_some() || names_path(k, at) => {
+				(*at, file)
+			},
+			Some(Launch::Search { name, .. }) => {
+				let search = state::lookup(&k.root, cx.store, vp, b"PATH")
+					.ok()
+					.flatten()
+					.and_then(|v| v.as_scalar().map(BString::from))
+					.unwrap_or_default();
+				let probe = Probe::Path { name: BString::from(*name), path: search };
+				match command_probe(k, cx, vp, &probe) {
+					Err(key) => return ControlFlow::Break(Some(Flow::Block(key))),
+					Ok(ProbeResult::Path(found)) => {
+						let found = found
+							.map(|f| absolute_on(&vp.cwd, &f, k.engine.config().platform))
+							.filter(|f| probe::dev_fd(f).is_none());
+						(*name, found)
+					},
+					Ok(_) => (*name, None),
+				}
+			},
+		};
+		last = interp.into();
+		let Some(found) = found else {
+			err = std::io::ErrorKind::NotFound.into();
+			break;
+		};
+		// A native interpreter opens no MSYS path (`/c/x`, `/tmp/x`).
+		let script = run.as_ref().unwrap_or(&name);
+		let script = crate::sys::host_path(script)
+			.map_or_else(|_| script.clone(), |p| p.as_os_str().as_encoded_bytes().into());
+		argv = launch
+			.expect("a `#!` line")
+			.argv(script.as_ref(), &argv[1..]);
+		// One that cannot be read may still start (a Microsoft Store alias).
+		let head_req = Probe::ReadHead { path: found.clone(), max: EXEC_HEADER_PROBE_BYTES };
+		head = match command_probe(k, cx, vp, &head_req) {
+			Err(key) => return ControlFlow::Break(Some(Flow::Block(key))),
+			Ok(ProbeResult::Bytes(Ok(head))) => head,
+			Ok(_) => BString::default(),
+		};
+		run = Some(found);
+	}
+	k.diag(cx, vp, line, Diag::BadInterpreter { name, interp: last, err });
+	let s = st(vp);
+	s.status = 126;
+	s.stage = Stage::Output;
+	exec_failed(k, cx, vp);
+	ControlFlow::Break(None)
 }
 
 /// The answer to `probe` for the command running in `vp` (cached in its
