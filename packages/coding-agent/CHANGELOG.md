@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Reading a video range such as `clip.mp4:10-15` now includes the matching soundtrack with the preview on models that accept images and audio ([#23695](https://github.com/can1357/oh-my-pi/pull/23695) by [@Frexxis](https://github.com/Frexxis)).
+
 ### Changed
 
 - Aligned shell visualization rows flush left and moved timing, annotations, effect glyphs, and status markers to the right
