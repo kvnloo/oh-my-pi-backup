@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Searching `git://show/<rev>:<dir>` trees with `grep`, `glob`, `ast_grep`, and `find` now reuses the Git repository handle, resolved revision, and immutable file renders across a single read-only search instead of reopening packfiles and reading blobs twice per file ([#24699](https://github.com/can1357/oh-my-pi/pull/24699) by [@baisiqi6](https://github.com/baisiqi6)).
+
 ## [19.8.16] - 2026-12-29
 
 ### Added
